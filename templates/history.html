@@ -771,17 +771,60 @@
 
        // ==========================================
         // WHAT-IF TAT SIMULATOR CLIENT-SIDE ENGINE
+        // (Directly reads the live ledger rows)
         // ==========================================
-        const rawLedgerData = {{ sim_history_json | safe }};
+        let simLedgerData = [];
         let activeSimMonth = null;
         let simState = {};
 
+        function parseFraction(text) {
+            if (!text || text.trim() === 'N/A' || text.indexOf('/') === -1) {
+                return { met: 0, total: 0 };
+            }
+            const match = text.match(/(\d+)\s*\/\s*(\d+)/);
+            if (match) {
+                return { met: parseInt(match[1]), total: parseInt(match[2]) };
+            }
+            return { met: 0, total: 0 };
+        }
+
         function initSimulation() {
+            const tableRows = document.querySelectorAll('#careerLedgerTable tbody tr');
+            simLedgerData = [];
+
+            tableRows.forEach((tr, idx) => {
+                const cells = tr.querySelectorAll('td');
+                if (cells.length < 14) return;
+
+                const monthLabel = cells[0].innerText.trim();
+                const eteText = cells[9].innerText.trim();
+                const newText = cells[10].innerText.trim();
+                const pscExtText = cells[11].innerText.trim();
+                const pscIntText = cells[12].innerText.trim();
+                const tatText = cells[13].innerText.trim();
+
+                const eteFrac = parseFraction(eteText);
+                const newFrac = parseFraction(newText);
+                const extFrac = parseFraction(pscExtText);
+                const intFrac = parseFraction(pscIntText);
+
+                simLedgerData.push({
+                    period_label: monthLabel,
+                    tat: tatText,
+                    cats: {
+                        ete: { met: eteFrac.met, total: eteFrac.total, weight: 15, label: "ETE" },
+                        new: { met: newFrac.met, total: newFrac.total, weight: 35, label: "NEW" },
+                        psc_ext: { met: extFrac.met, total: extFrac.total, weight: 35, label: "PSC_EXT" },
+                        psc_int: { met: intFrac.met, total: intFrac.total, weight: 15, label: "PSC_INT" }
+                    }
+                });
+            });
+
             const select = document.getElementById('simMonthSelect');
-            if (!select || !rawLedgerData || rawLedgerData.length === 0) return;
+            if (!select || simLedgerData.length === 0) return;
             select.innerHTML = '';
 
-            rawLedgerData.forEach((row, idx) => {
+            simLedgerData.forEach((row, idx) => {
                 const opt = document.createElement('option');
                 opt.value = idx;
                 opt.text = `${row.period_label} (Actual TAT: ${row.tat})`;
@@ -793,13 +836,12 @@
 
         function loadSimulationMonth() {
             const select = document.getElementById('simMonthSelect');
-            if (!select || !rawLedgerData || rawLedgerData.length === 0) return;
+            if (!select || simLedgerData.length === 0) return;
             const idx = parseInt(select.value) || 0;
-            activeSimMonth = rawLedgerData[idx];
+            activeSimMonth = simLedgerData[idx];
             if (!activeSimMonth) return;
 
-            // Deep copy sim_cats
-            simState = JSON.parse(JSON.stringify(activeSimMonth.sim_cats || {}));
+            simState = JSON.parse(JSON.stringify(activeSimMonth.cats));
             renderSimulationControls();
             calculateSimulation();
         }
@@ -809,25 +851,11 @@
             if (!container) return;
             container.innerHTML = '';
 
-            // Order of TAT categories with their standard weights and labels
-            const catMeta = [
-                { key: "ete", label: "ETE", weight: 15 },
-                { key: "new", label: "NEW", weight: 35 },
-                { key: "psc_ext", label: "PSC_EXT", weight: 35 },
-                { key: "psc_int", label: "PSC_INT", weight: 15 }
-            ];
-
-            catMeta.forEach(meta => {
-                const k = meta.key;
-                // Handle case-insensitive keys from simState
-                let data = simState[k] || simState[k.toUpperCase()] || null;
-                if (!data) {
-                    data = { met: 0, total: 0, weight: meta.weight, label: meta.label };
-                    simState[k] = data;
-                }
-
-                const totalUnits = parseInt(data.total) || 0;
-                const metUnits = parseInt(data.met) || 0;
+            const catKeys = ["ete", "new", "psc_ext", "psc_int"];
+            catKeys.forEach(k => {
+                const data = simState[k];
+                const totalUnits = data.total;
+                const metUnits = data.met;
                 const hasUnits = totalUnits > 0;
                 const pct = hasUnits ? Math.round((metUnits / totalUnits) * 100) : null;
 
@@ -836,7 +864,7 @@
                 row.innerHTML = `
                     <div class="d-flex justify-content-between align-items-center mb-1">
                         <div>
-                            <strong>${data.label || meta.label} (${data.weight || meta.weight}%)</strong>
+                            <strong>${data.label} (${data.weight}%)</strong>
                             <small class="ms-2">
                                 ${hasUnits ? `<span class="badge bg-secondary-subtle text-dark border">Total: ${totalUnits} units</span>` : '<span class="badge bg-secondary">No Units</span>'}
                             </small>
@@ -890,7 +918,7 @@
 
         function resetCurrentSimulation() {
             if (!activeSimMonth) return;
-            simState = JSON.parse(JSON.stringify(activeSimMonth.sim_cats || {}));
+            simState = JSON.parse(JSON.stringify(activeSimMonth.cats));
             renderSimulationControls();
             calculateSimulation();
         }
@@ -898,8 +926,6 @@
         function calculateSimulation() {
             let weightedSum = 0;
             let activeWeight = 0;
-            let totalSimMet = 0;
-            let totalSimUnits = 0;
 
             const catKeys = ["ete", "new", "psc_ext", "psc_int"];
             catKeys.forEach(k => {
@@ -908,8 +934,6 @@
                     const pct = Math.round((item.met / item.total) * 100);
                     weightedSum += pct * (item.weight / 100);
                     activeWeight += (item.weight / 100);
-                    totalSimMet += item.met;
-                    totalSimUnits += item.total;
 
                     const badge = document.getElementById(`simPct_${k}`);
                     if (badge) {
@@ -919,7 +943,13 @@
                 }
             });
 
-            const actualTatVal = activeSimMonth ? activeSimMonth.tat_num : null;
+            // Extract numeric percentage from actual TAT (e.g. "40/58 (81%)" -> 81)
+            let actualTatVal = null;
+            if (activeSimMonth && activeSimMonth.tat) {
+                const m = activeSimMonth.tat.match(/(\d+)%/);
+                if (m) actualTatVal = parseInt(m[1]);
+            }
+
             document.getElementById('simActualTat').innerText = actualTatVal !== null ? `${actualTatVal}%` : 'N/A';
             document.getElementById('simActualMetTotal').innerText = activeSimMonth ? activeSimMonth.tat : '';
 
@@ -954,16 +984,13 @@
             }
         }
 
-        // Initialize when modal is opened or page loaded
+        // Initialize when page loads or modal opens
         document.addEventListener('DOMContentLoaded', () => {
             initSimulation();
             const modalElem = document.getElementById('tatSimModal');
             if (modalElem) {
                 modalElem.addEventListener('show.bs.modal', () => {
-                    loadSimulationMonth();
+                    initSimulation();
                 });
             }
         });
-    {% endif %}
-</script>
-{% endblock %}
