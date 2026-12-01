@@ -157,10 +157,16 @@ def ingest_calibrations(file_stream):
         raise ValueError("Calibration file must contain 'CalBy' column.")
 
     # Determine effective date: CalDate first, fallback to Failed Date
-    raw_cal_series = pd.to_datetime(df[cal_date_col], errors="coerce") if cal_date_col and cal_date_col in df.columns else pd.Series(pd.NaT, index=df.index)
-    raw_fail_series = pd.to_datetime(df[failed_date_col], errors="coerce") if failed_date_col and failed_date_col in df.columns else pd.Series(pd.NaT, index=df.index)
+        # Determine effective date: Failed Date TAKES PRIORITY over CalDate
+        raw_cal_series = pd.to_datetime(df[cal_date_col],
+                                        errors="coerce") if cal_date_col and cal_date_col in df.columns else pd.Series(
+            pd.NaT, index=df.index)
+        raw_fail_series = pd.to_datetime(df[failed_date_col],
+                                         errors="coerce") if failed_date_col and failed_date_col in df.columns else pd.Series(
+            pd.NaT, index=df.index)
 
-    df["_eff_date"] = raw_cal_series.combine_first(raw_fail_series)
+        # Failed date first, fallback to CalDate
+        df["_eff_date"] = raw_fail_series.combine_first(raw_cal_series)
     df = df.dropna(subset=[cal_by_col, "_eff_date"])
 
     if df.empty:
@@ -191,12 +197,57 @@ def ingest_calibrations(file_stream):
         records = []
         for _, r in df.iterrows():
             eff_dt = r["_eff_date"]
-            
-            raw_c = pd.to_datetime(r[cal_date_col], errors="coerce") if cal_date_col and cal_date_col in df.columns else pd.NaT
-            raw_f = pd.to_datetime(r[failed_date_col], errors="coerce") if failed_date_col and failed_date_col in df.columns else pd.NaT
 
-            actual_cal_str = raw_c.strftime("%Y-%m-%d") if pd.notna(raw_c) else None
-            failed_str = raw_f.strftime("%Y-%m-%d") if pd.notna(raw_f) else None
+            raw_c = pd.to_datetime(r[cal_date_col],
+                                   errors="coerce") if cal_date_col and cal_date_col in df.columns else pd.NaT
+            raw_f = pd.to_datetime(r[failed_date_col],
+                                   errors="coerce") if failed_date_col and failed_date_col in df.columns else pd.NaT
+
+            # If Failed Date is available, that is the final status & value:
+            # - Failed Date is populated
+            # - Calibration Date is blank (None)
+            if pd.notna(raw_f):
+                actual_cal_str = None
+                failed_str = raw_f.strftime("%Y-%m-%d")
+            else:
+                actual_cal_str = raw_c.strftime("%Y-%m-%d") if pd.notna(raw_c) else None
+                failed_str = None
+
+            sender_val = str(r[sender_col]).strip() if sender_col and sender_col in df.columns and pd.notna(
+                r[sender_col]) else ""
+            model_val = str(r[model_id_col]).strip().upper() if model_id_col in df.columns and pd.notna(
+                r[model_id_col]) else ""
+            serial_val = str(r[serial_no_col]).strip() if serial_no_col in df.columns and pd.notna(
+                r[serial_no_col]) else ""
+            cat_val = str(r[cat_col]).strip() if cat_col in df.columns and pd.notna(r[cat_col]) else ""
+            svc_val = _safe_int(r[service_id_col], 0) if service_id_col in df.columns else 0
+            mos_val = _safe_int(r[mos_col], 0) if mos_col in df.columns else 0
+
+            crd_val = None
+            if crd_col and crd_col in df.columns and pd.notna(r[crd_col]):
+                try:
+                    crd_ts = pd.to_datetime(r[crd_col], errors="coerce")
+                    if pd.notna(crd_ts):
+                        crd_val = crd_ts.strftime("%Y-%m-%d")
+                except Exception:
+                    crd_val = None
+
+            records.append((
+                svc_val,
+                model_val,
+                serial_val,
+                eff_dt.strftime("%Y-%m-%d"),
+                actual_cal_str,
+                failed_str,
+                crd_val,
+                int(eff_dt.day),
+                int(eff_dt.month),
+                int(eff_dt.year),
+                str(r[cal_by_col]).strip(),
+                cat_val,
+                mos_val,
+                sender_val
+            ))
 
             sender_val = str(r[sender_col]).strip() if sender_col and sender_col in df.columns and pd.notna(r[sender_col]) else ""
             model_val = str(r[model_id_col]).strip().upper() if model_id_col in df.columns and pd.notna(r[model_id_col]) else ""
