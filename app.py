@@ -215,6 +215,8 @@ def migrate_and_clean_database():
         cal_cols = [r["name"] for r in cur.fetchall()]
         if "sender_dept" not in cal_cols:
             cur.execute("ALTER TABLE calibrations ADD COLUMN sender_dept TEXT")
+        if "crd_date" not in cal_cols and "crd" not in cal_cols:
+            cur.execute("ALTER TABLE calibrations ADD COLUMN crd_date TEXT")
 
         cur.execute("""
         CREATE TABLE IF NOT EXISTS kpi_configs (
@@ -733,20 +735,49 @@ def export_engineer_calibrations(eng_id):
         return redirect(url_for("history"))
 
     u, fn = eng["username"], eng["formal_name"]
-    df_cals = pd.read_sql("""
-        SELECT service_id as [Service ID], model_id as [Model ID], serial_no as [Serial No], 
-               cal_date as [Cal Date], cal_day as [Day], cal_month as [Month], cal_year as [Year], 
-               category as [Category], CASE WHEN mos = 1 THEN 'Met' ELSE 'Late' END as [TAT Status (MOS)], sender_dept as [Sender Dept]
-        FROM calibrations WHERE LOWER(TRIM(cal_by)) = LOWER(TRIM(?)) ORDER BY cal_date DESC
-    """, conn, params=[u])
+
+    # Check if crd_date or crd exists in calibrations table
+    cur = conn.cursor()
+    cur.execute("PRAGMA table_info(calibrations)")
+    cal_cols = [r["name"].lower() for r in cur.fetchall()]
+    crd_col = "crd_date" if "crd_date" in cal_cols else ("crd" if "crd" in cal_cols else "NULL")
+
+    query = f"""
+        SELECT 
+            service_id as [Service ID], 
+            model_id as [Model ID], 
+            serial_no as [Serial No], 
+            cal_date as [Cal Date], 
+            {crd_col} as [CRD Date],
+            cal_day as [Day], 
+            cal_month as [Month], 
+            cal_year as [Year], 
+            category as [Category], 
+            CASE WHEN mos = 1 THEN 'Met' ELSE 'Late' END as [TAT Status (MOS)], 
+            sender_dept as [Sender Dept]
+        FROM calibrations 
+        WHERE LOWER(TRIM(cal_by)) = LOWER(TRIM(?)) 
+        ORDER BY cal_date DESC, id DESC
+    """
+    df_cals = pd.read_sql(query, conn, params=[u])
     conn.close()
+
+    # Format CRD Date
+    if "CRD Date" in df_cals.columns:
+        df_cals["CRD Date"] = df_cals["CRD Date"].apply(
+            lambda v: str(v)[:10] if pd.notna(v) and str(v).strip() not in ["None", "NaT", ""] else "-")
 
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Calibrated Units"
-    navy_fill, white_font, reg_font = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid"), Font(name="Arial", size=10, bold=True, color="FFFFFF"), Font(name="Arial", size=9)
+    navy_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
+    white_font = Font(name="Arial", size=10, bold=True, color="FFFFFF")
+    reg_font = Font(name="Arial", size=9)
     center = Alignment(horizontal="center", vertical="center")
-    thin_border = Border(left=Side(style='thin', color='B0C4DE'), right=Side(style='thin', color='B0C4DE'), top=Side(style='thin', color='B0C4DE'), bottom=Side(style='thin', color='B0C4DE'))
+    thin_border = Border(
+        left=Side(style='thin', color='B0C4DE'), right=Side(style='thin', color='B0C4DE'),
+        top=Side(style='thin', color='B0C4DE'), bottom=Side(style='thin', color='B0C4DE')
+    )
 
     ws.append(list(df_cals.columns))
     for c_i in range(1, len(df_cals.columns) + 1):
@@ -761,14 +792,106 @@ def export_engineer_calibrations(eng_id):
 
     for col in ws.columns:
         max_len = max(len(str(cell.value or '')) for cell in col)
-        ws.column_dimensions[openpyxl.utils.get_column_letter(col[0].column)].width = max(max_len + 3, 12)
+        ws.column_dimensions[openpyxl.utils.get_column_letter(col[0].column)].width = max(max_len + 3, 13)
 
     excel_stream = io.BytesIO()
     wb.save(excel_stream)
     excel_stream.seek(0)
     clean_fn = re.sub(r'[^a-zA-Z0-9_]', '_', fn)
-    return send_file(excel_stream, as_attachment=True, download_name=f"Calibrations_{clean_fn}.xlsx", mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    return send_file(
+        excel_stream,
+        as_attachment=True,
+        download_name=f"Calibrations_{clean_fn}.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
 
+
+@app.route("/export_station_calibrations/<path:station_name>", strict_slashes=False)
+def export_station_calibrations(station_name):
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("PRAGMA table_info(calibrations)")
+    cal_cols = [r["name"].lower() for r in cur.fetchall()]
+    crd_col = "crd_date" if "crd_date" in cal_cols else ("crd" if "crd" in cal_cols else "NULL")
+
+    # Find engineers historically or currently linked to this station
+    all_engineers = conn.execute("SELECT id, username, formal_name, station_id FROM engineers").fetchall()
+    st_row = conn.execute("SELECT id, name FROM stations WHERE UPPER(TRIM(name)) = UPPER(TRIM(?))",
+                          (station_name,)).fetchone()
+    if not st_row:
+        conn.close()
+        flash("Station not found.", "danger")
+        return redirect(url_for("history", mode="station"))
+
+    st_id = st_row["id"]
+    query = f"""
+        SELECT 
+            c.service_id as [Service ID], 
+            c.model_id as [Model ID], 
+            c.serial_no as [Serial No], 
+            c.cal_date as [Cal Date], 
+            c.{crd_col} as [CRD Date],
+            c.cal_day as [Day], 
+            c.cal_month as [Month], 
+            c.cal_year as [Year], 
+            c.cal_by as [Calibrated By],
+            e.formal_name as [Engineer Name],
+            c.category as [Category], 
+            CASE WHEN c.mos = 1 THEN 'Met' ELSE 'Late' END as [TAT Status (MOS)], 
+            c.sender_dept as [Sender Dept]
+        FROM calibrations c
+        LEFT JOIN engineers e ON LOWER(TRIM(c.cal_by)) = LOWER(TRIM(e.username))
+        WHERE e.id IN (
+            SELECT engineer_id FROM engineer_station_history WHERE station_id = ?
+            UNION
+            SELECT id FROM engineers WHERE station_id = ?
+        )
+        ORDER BY c.cal_date DESC, c.id DESC
+    """
+    df_cals = pd.read_sql(query, conn, params=[st_id, st_id])
+    conn.close()
+
+    if "CRD Date" in df_cals.columns:
+        df_cals["CRD Date"] = df_cals["CRD Date"].apply(
+            lambda v: str(v)[:10] if pd.notna(v) and str(v).strip() not in ["None", "NaT", ""] else "-")
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = f"{station_name[:25]} Units"
+    navy_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
+    white_font = Font(name="Arial", size=10, bold=True, color="FFFFFF")
+    reg_font = Font(name="Arial", size=9)
+    center = Alignment(horizontal="center", vertical="center")
+    thin_border = Border(
+        left=Side(style='thin', color='B0C4DE'), right=Side(style='thin', color='B0C4DE'),
+        top=Side(style='thin', color='B0C4DE'), bottom=Side(style='thin', color='B0C4DE')
+    )
+
+    ws.append(list(df_cals.columns))
+    for c_i in range(1, len(df_cals.columns) + 1):
+        cell = ws.cell(row=1, column=c_i)
+        cell.fill, cell.font, cell.alignment = navy_fill, white_font, center
+
+    for r_i, row in enumerate(df_cals.itertuples(index=False), start=2):
+        ws.append(list(row))
+        for c_i in range(1, len(df_cals.columns) + 1):
+            cell = ws.cell(row=r_i, column=c_i)
+            cell.font, cell.alignment, cell.border = reg_font, center, thin_border
+
+    for col in ws.columns:
+        max_len = max(len(str(cell.value or '')) for cell in col)
+        ws.column_dimensions[openpyxl.utils.get_column_letter(col[0].column)].width = max(max_len + 3, 13)
+
+    excel_stream = io.BytesIO()
+    wb.save(excel_stream)
+    excel_stream.seek(0)
+    clean_st = re.sub(r'[^a-zA-Z0-9_]', '_', station_name)
+    return send_file(
+        excel_stream,
+        as_attachment=True,
+        download_name=f"Station_Calibrations_{clean_st}.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
 
 # =============================================================================
 # UNIFIED QUARTERLY ENGINE (OPTION B: MODEL_GROUPS + PROPORTIONAL LABOR SHARE)
@@ -1486,97 +1609,285 @@ def history():
         station_peers_ledger, station_ae_output_datasets, station_ae_pi_datasets = [], [], []
         ledger = list(reversed(ledger))
 
+
     else:
+
         target_name = request.args.get("target")
-        selected_st = target_name if (target_name and target_name in valid_station_names) else (valid_station_names[0] if valid_station_names else "Signal Analyzer")
+
+        selected_st = target_name if (target_name and target_name in valid_station_names) else (
+            valid_station_names[0] if valid_station_names else "Signal Analyzer")
+
         st_obj = next((s for s in stations if s["name"] == selected_st), None)
+
         st_target = st_obj["target_pi"] if st_obj else 3.0
+
         selected_target, entity_list, distinct_years = selected_st, stations, []
-        profile = {"id": None, "title": f"{selected_st} Station", "subtitle": f"Station Default Target P.I.: {st_target} units/day", "timeline": None, "shift": None, "joined": None, "activated": None, "resigned": None, "tenure": None, "base_target_pi": st_target}
+
+        profile = {
+
+            "id": None,
+
+            "title": f"{selected_st} Station",
+
+            "subtitle": f"Station Default Target P.I.: {st_target} units/day",
+
+            "timeline": None,
+
+            "shift": None,
+
+            "joined": None,
+
+            "activated": None,
+
+            "resigned": None,
+
+            "tenure": None,
+
+            "base_target_pi": st_target
+
+        }
+
         appraisal_summary = {}
 
-        st_peers_all = [e for e in all_engineers if e["station_name"] == selected_st or conn.execute("SELECT 1 FROM engineer_station_history WHERE engineer_id = ? AND station_id = (SELECT id FROM stations WHERE name = ?)", (e["id"], selected_st)).fetchone()]
-        st_colors = ['#0d6efd', '#20c997', '#fd7e14', '#6f42c1', '#d63384', '#0dcaf0', '#198754']
+        st_peers_all = [
+
+            e for e in all_engineers
+
+            if e["station_name"] == selected_st or conn.execute(
+
+                "SELECT 1 FROM engineer_station_history WHERE engineer_id = ? AND station_id = (SELECT id FROM stations WHERE name = ?)",
+
+                (e["id"], selected_st)
+
+            ).fetchone()
+
+        ]
+
+        st_colors = ['#0d6efd', '#20c997', '#fd7e14', '#6f42c1', '#d63384', '#0dcaf0', '#198754', '#6610f2', '#e83e8c']
+
         chart_labels = [f"{calendar.month_abbr[int(p['mo'])]} '{str(p['yr'])[-2:]}" for p in periods]
+
         station_ae_output_datasets, station_ae_pi_datasets = [], []
+
         tot_u, tot_m, pi_sum, valid_cnt = 0, 0, 0.0, 0
 
         for idx, e in enumerate(st_peers_all):
+
             ae_legend_name = e["display_name"] or e["formal_name"].split()[0]
+
             ae_color = st_colors[idx % len(st_colors)]
+
             ae_units_series, ae_pi_series = [], []
+
             act_d, res_d = parse_iso_date(e["activation_date"]), parse_iso_date(e["resigned_date"])
+
             u_clean = clean_username(e["username"])
 
             for p in periods:
+
                 yr, mo = int(p["yr"]), int(p["mo"])
+
                 p_start, p_end = date(yr, mo, 1), date(yr, mo, calendar.monthrange(yr, mo)[1])
+
                 _, st_name, _, _, _ = resolve_engineer_station(conn, e["id"], e["station_id"], yr, mo)
 
-                if (act_d and act_d > p_end) or (res_d and res_d < p_start) or (st_name != selected_st):
-                    ae_units_series.append(None); ae_pi_series.append(None)
+                p_cals = df_cals_all[(df_cals_all["cal_by_clean"] == u_clean) & (df_cals_all["cal_year"] == yr) & (
+                            df_cals_all["cal_month"] == mo)] if not df_cals_all.empty else pd.DataFrame()
+
+                units = len(p_cals)
+
+                # Show data if assigned to station OR if they performed calibrations for this station
+
+                if st_name != selected_st and units == 0:
+
+                    ae_units_series.append(None)
+
+                    ae_pi_series.append(None)
+
+                elif (act_d and act_d > p_end) or (res_d and res_d < p_start and units == 0):
+
+                    ae_units_series.append(None)
+
+                    ae_pi_series.append(None)
+
                 else:
-                    p_cals = df_cals_all[(df_cals_all["cal_by_clean"] == u_clean) & (df_cals_all["cal_year"] == yr) & (df_cals_all["cal_month"] == mo)] if not df_cals_all.empty else pd.DataFrame()
-                    units = len(p_cals)
-                    hrs = df_att_all[(df_att_all["clean_name"] == normalize_str(e["formal_name"])) & (df_att_all["year"] == yr) & (df_att_all["month"] == mo)]["capped_hours"].sum() if not df_att_all.empty else 0.0
-                    pi = round(units / (hrs / e["shift_hours"]), 1) if (hrs > 0 and e["shift_hours"] > 0) else 0.0
-                    ae_units_series.append(units); ae_pi_series.append(pi)
+
+                    hrs = df_att_all[
+                        (df_att_all["clean_name"] == normalize_str(e["formal_name"])) & (df_att_all["year"] == yr) & (
+                                    df_att_all["month"] == mo)]["capped_hours"].sum() if not df_att_all.empty else 0.0
+
+                    shift = e["shift_hours"] if e["shift_hours"] > 0 else 8.0
+
+                    pi = round(units / (hrs / shift), 1) if (hrs > 0 and shift > 0) else 0.0
+
+                    ae_units_series.append(units)
+
+                    ae_pi_series.append(pi if hrs > 0 else None)
+
                     tot_u += units
+
                     if pi > 0:
                         pi_sum += pi
+
                         valid_cnt += 1
 
-            station_ae_output_datasets.append({"label": ae_legend_name, "data": ae_units_series, "backgroundColor": ae_color, "borderRadius": 3})
-            station_ae_pi_datasets.append({"label": ae_legend_name, "data": ae_pi_series, "borderColor": ae_color, "backgroundColor": ae_color, "borderWidth": 2, "pointRadius": 3, "tension": 0.2})
+            station_ae_output_datasets.append(
+                {"label": ae_legend_name, "data": ae_units_series, "backgroundColor": ae_color, "borderRadius": 3})
 
-        station_ae_pi_datasets.append({"label": f"Station Target ({st_target})", "data": [st_target] * len(periods), "borderColor": "#dc3545", "borderWidth": 2, "borderDash": [5, 5], "pointRadius": 0, "fill": False})
+            station_ae_pi_datasets.append(
+                {"label": ae_legend_name, "data": ae_pi_series, "borderColor": ae_color, "backgroundColor": ae_color,
+                 "borderWidth": 2, "pointRadius": 3, "tension": 0.2})
+
+        station_ae_pi_datasets.append(
+            {"label": f"Station Target ({st_target})", "data": [st_target] * len(periods), "borderColor": "#dc3545",
+             "borderWidth": 2, "borderDash": [5, 5], "pointRadius": 0, "fill": False})
 
         station_peers_ledger = []
+
         tat_vals_all = []
+
         for p in reversed(periods):
+
             yr, mo = int(p["yr"]), int(p["mo"])
+
+            p_start, p_end = date(yr, mo, 1), date(yr, mo, calendar.monthrange(yr, mo)[1])
+
             month_peers = []
-            for e in st_peers_all:
+
+            for e in all_engineers:
+
+                u_clean, fn, shift = clean_username(e["username"]), normalize_str(e["formal_name"]), (
+                    e["shift_hours"] if e["shift_hours"] > 0 else 8.0)
+
                 _, st_name, _, _, _ = resolve_engineer_station(conn, e["id"], e["station_id"], yr, mo)
-                if st_name == selected_st:
-                    ind_target = e["custom_target_pi"] if e["custom_target_pi"] is not None else st_target
-                    u_clean, fn, shift = clean_username(e["username"]), normalize_str(e["formal_name"]), e["shift_hours"]
-                    u_cals = df_cals_all[(df_cals_all["cal_by_clean"] == u_clean) & (df_cals_all["cal_year"] == yr) & (df_cals_all["cal_month"] == mo)] if not df_cals_all.empty else pd.DataFrame()
-                    units = len(u_cals)
-                    hrs = df_att_all[(df_att_all["clean_name"] == fn) & (df_att_all["year"] == yr) & (df_att_all["month"] == mo)]["capped_hours"].sum() if not df_att_all.empty else 0.0
-                    equiv_days = int(round(hrs / shift)) if shift > 0 else 0
-                    pi = round(units / (hrs / shift), 1) if hrs > 0 else 0.0
 
-                    m_rows = df_mistakes_all[(df_mistakes_all["engineer_id"] == e["id"]) & (df_mistakes_all["year"] == yr) & (df_mistakes_all["month"] == mo)]
-                    mistakes = int(m_rows["mistakes"].values[0]) if not m_rows.empty else 0
-                    quality = max(0.0, round(((units - mistakes) / units) * 100.0, 1)) if units > 0 else 100.0
+                u_cals = df_cals_all[(df_cals_all["cal_by_clean"] == u_clean) & (df_cals_all["cal_year"] == yr) & (
+                            df_cals_all["cal_month"] == mo)] if not df_cals_all.empty else pd.DataFrame()
 
-                    w_num, act_w = 0.0, 0.0
-                    for cat in TAT_CATEGORIES:
-                        k, w = cat["key"], cat["weight"]
-                        c_rows = u_cals[u_cals["category"].str.strip().str.upper() == k] if not u_cals.empty else pd.DataFrame()
-                        if len(c_rows) > 0:
-                            pct = int(round(((c_rows["mos"] == 1).sum() / len(c_rows)) * 100.0))
-                            w_num += pct * (w / 100.0)
-                            act_w += (w / 100.0)
-                    tat_val = int(round(w_num / act_w)) if act_w > 0 else None
-                    if tat_val is not None:
-                        tat_vals_all.append(tat_val)
+                units = len(u_cals)
 
-                    if units > 0 or hrs > 0:
-                        month_peers.append({"name": e["formal_name"], "units": units, "hours": round(hrs, 1), "equiv_days": equiv_days, "target_pi": ind_target, "pi": pi, "pi_met": pi >= ind_target, "mistakes": mistakes, "quality": quality, "tat": f"{tat_val}%" if tat_val is not None else "N/A"})
-                        tot_m += mistakes
+                if st_name != selected_st and units == 0:
+                    continue
+
+                act_d, res_d = parse_iso_date(e["activation_date"]), parse_iso_date(e["resigned_date"])
+
+                if act_d and act_d > p_end:
+                    continue
+
+                if res_d and res_d < p_start and units == 0:
+                    continue
+
+                hrs = \
+                df_att_all[(df_att_all["clean_name"] == fn) & (df_att_all["year"] == yr) & (df_att_all["month"] == mo)][
+                    "capped_hours"].sum() if not df_att_all.empty else 0.0
+
+                equiv_days = int(round(hrs / shift)) if shift > 0 else 0
+
+                pi = round(units / (hrs / shift), 1) if hrs > 0 else 0.0
+
+                ind_target = e["custom_target_pi"] if e["custom_target_pi"] is not None else st_target
+
+                m_rows = df_mistakes_all[
+                    (df_mistakes_all["engineer_id"] == e["id"]) & (df_mistakes_all["year"] == yr) & (
+                                df_mistakes_all["month"] == mo)]
+
+                mistakes = int(m_rows["mistakes"].values[0]) if not m_rows.empty else 0
+
+                quality = max(0.0, round(((units - mistakes) / units) * 100.0, 1)) if units > 0 else 100.0
+
+                w_num, act_w = 0.0, 0.0
+
+                for cat in TAT_CATEGORIES:
+
+                    k, w = cat["key"], cat["weight"]
+
+                    c_rows = u_cals[
+                        u_cals["category"].str.strip().str.upper() == k] if not u_cals.empty else pd.DataFrame()
+
+                    if len(c_rows) > 0:
+                        pct = int(round(((c_rows["mos"] == 1).sum() / len(c_rows)) * 100.0))
+
+                        w_num += pct * (w / 100.0)
+
+                        act_w += (w / 100.0)
+
+                tat_val = int(round(w_num / act_w)) if act_w > 0 else None
+
+                if tat_val is not None:
+                    tat_vals_all.append(tat_val)
+
+                if units > 0 or hrs > 0:
+                    month_peers.append({
+
+                        "name": e["formal_name"],
+
+                        "units": units,
+
+                        "hours": round(hrs, 1),
+
+                        "equiv_days": equiv_days,
+
+                        "target_pi": ind_target,
+
+                        "pi": pi,
+
+                        "pi_met": pi >= ind_target,
+
+                        "mistakes": mistakes,
+
+                        "quality": quality,
+
+                        "tat": f"{tat_val}%" if tat_val is not None else "N/A"
+
+                    })
+
+                    tot_m += mistakes
 
             if month_peers:
                 st_month_units = sum(p["units"] for p in month_peers)
+
                 st_month_days = sum(p["equiv_days"] for p in month_peers)
+
                 st_month_pi = round(st_month_units / st_month_days, 1) if st_month_days > 0 else 0.0
-                station_peers_ledger.append({"period_label": f"{calendar.month_name[mo]} {yr}", "station_units": st_month_units, "station_pi": st_month_pi, "station_pi_met": st_month_pi >= st_target, "peers": month_peers})
+
+                station_peers_ledger.append({
+
+                    "period_label": f"{calendar.month_name[mo]} {yr}",
+
+                    "station_units": st_month_units,
+
+                    "station_pi": st_month_pi,
+
+                    "station_pi_met": st_month_pi >= st_target,
+
+                    "peers": month_peers
+
+                })
 
         st_avg_quality = max(0.0, round(((tot_u - tot_m) / tot_u) * 100.0, 1)) if tot_u > 0 else 100.0
+
         st_avg_tat = round(sum(tat_vals_all) / len(tat_vals_all), 1) if tat_vals_all else 0.0
-        lifetime = {"total_units": tot_u, "total_mistakes": tot_m, "avg_pi": round(pi_sum / valid_cnt, 1) if valid_cnt > 0 else 0.0, "avg_quality": st_avg_quality, "avg_tat": st_avg_tat, "pi_diff": 0.0, "tat_diff": 0.0}
+
+        lifetime = {
+
+            "total_units": tot_u,
+
+            "total_mistakes": tot_m,
+
+            "avg_pi": round(pi_sum / valid_cnt, 1) if valid_cnt > 0 else 0.0,
+
+            "avg_quality": st_avg_quality,
+
+            "avg_tat": st_avg_tat,
+
+            "pi_diff": 0.0,
+
+            "tat_diff": 0.0
+
+        }
+
         ledger, chart_units, chart_pis, chart_qualities, chart_tats = [], [], [], [], []
+
         chart_ete, chart_new, chart_psc_ext, chart_psc_int = [], [], [], []
 
     conn.close()

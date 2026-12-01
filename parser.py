@@ -148,6 +148,7 @@ def ingest_calibrations(file_stream):
     cat_col = _resolve_col(cols, ["category", "cat"], "Category")
     mos_col = _resolve_col(cols, ["mos"], "MOS")
     sender_col = _resolve_col(cols, ["senderdept", "sender dept", "sender_dept", "department", "sender"], None)
+    crd_col = _resolve_col(cols, ["crd", "crd date", "crd_date", "customer required date", "cust req date", "crd delivery date"], None)
 
     if cal_by_col not in df.columns or cal_date_col not in df.columns:
         raise ValueError("Calibration file must contain 'CalBy' and 'CalDate' columns.")
@@ -159,6 +160,12 @@ def ingest_calibrations(file_stream):
     conn = get_connection()
     try:
         cur = conn.cursor()
+
+        # Ensure crd_date column exists in SQLite
+        cur.execute("PRAGMA table_info(calibrations)")
+        cal_cols_db = [r[1].lower() for r in cur.fetchall()]
+        if "crd_date" not in cal_cols_db:
+            cur.execute("ALTER TABLE calibrations ADD COLUMN crd_date TEXT")
 
         distinct_periods = df[[cal_date_col]].copy()
         distinct_periods["y"] = distinct_periods[cal_date_col].dt.year
@@ -178,11 +185,21 @@ def ingest_calibrations(file_stream):
             svc_val = _safe_int(r[service_id_col], 0) if service_id_col in df.columns else 0
             mos_val = _safe_int(r[mos_col], 0) if mos_col in df.columns else 0
 
+            crd_val = None
+            if crd_col and crd_col in df.columns and pd.notna(r[crd_col]):
+                try:
+                    crd_ts = pd.to_datetime(r[crd_col], errors="coerce")
+                    if pd.notna(crd_ts):
+                        crd_val = crd_ts.strftime("%Y-%m-%d")
+                except Exception:
+                    crd_val = None
+
             records.append((
                 svc_val,
                 model_val,
                 serial_val,
                 c_date.strftime("%Y-%m-%d"),
+                crd_val,
                 int(c_date.day),
                 int(c_date.month),
                 int(c_date.year),
@@ -193,9 +210,9 @@ def ingest_calibrations(file_stream):
             ))
 
         cur.executemany("""
-                        INSERT INTO calibrations (service_id, model_id, serial_no, cal_date, cal_day, cal_month, cal_year,
+                        INSERT INTO calibrations (service_id, model_id, serial_no, cal_date, crd_date, cal_day, cal_month, cal_year,
                                                   cal_by, category, mos, sender_dept)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """, records)
 
         conn.commit()
