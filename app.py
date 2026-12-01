@@ -1942,9 +1942,29 @@ def upload_inspect():
             cal_file.save(cal_path)
             df_cal = pd.read_excel(cal_path)
             cols = {str(c).strip().lower(): c for c in df_cal.columns}
-            cal_date_col = _resolve_col(cols, ["caldate", "cal date", "cal_date"], "CalDate")
+            cal_date_col = _resolve_col(cols, ["caldate", "cal date", "cal_date"], None)
+            failed_date_col = _resolve_col(cols, ["failed date", "faileddate", "fail date", "fail_date"], None)
             cal_by_col = _resolve_col(cols, ["calby", "cal by", "cal_by", "calibrated by"], "CalBy")
             model_col = _resolve_col(cols, ["modelid", "model id", "model_id"], "ModelID")
+
+            if cal_by_col not in df_cal.columns:
+                raise ValueError(f"Calibration file '{cal_file.filename}' is missing 'CalBy' column.")
+
+            # Effective date: CalDate first, fallback to Failed Date
+            df_cal["_eff_date"] = pd.NaT
+            if cal_date_col and cal_date_col in df_cal.columns:
+                df_cal["_eff_date"] = pd.to_datetime(df_cal[cal_date_col], errors="coerce")
+            if failed_date_col and failed_date_col in df_cal.columns:
+                df_cal["_eff_date"] = df_cal["_eff_date"].combine_first(
+                    pd.to_datetime(df_cal[failed_date_col], errors="coerce"))
+
+            df_cal = df_cal.dropna(subset=[cal_by_col, "_eff_date"])
+            if df_cal.empty:
+                raise ValueError(
+                    f"Calibration file '{cal_file.filename}' has no valid rows with CalDate or Failed Date.")
+
+            latest_date = df_cal["_eff_date"].max()
+            period_label = f"{calendar.month_name[latest_date.month]} {latest_date.year}"
 
             if cal_by_col not in df_cal.columns or cal_date_col not in df_cal.columns:
                 raise ValueError(f"Calibration file '{cal_file.filename}' is missing 'CalBy' or 'CalDate' columns.")
