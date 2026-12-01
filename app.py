@@ -1711,8 +1711,26 @@ def history():
     stations = conn.execute(
         "SELECT id, name, sort_order, target_pi FROM stations WHERE is_active = 1 ORDER BY sort_order ASC, name ASC").fetchall()
     valid_station_names = [s["name"] for s in stations]
-    periods = conn.execute(
-        "SELECT DISTINCT cal_year as yr, cal_month as mo FROM calibrations WHERE cal_year IS NOT NULL UNION SELECT DISTINCT year as yr, month as mo FROM attendance WHERE year IS NOT NULL ORDER BY yr ASC, mo ASC").fetchall()
+    periods_raw = conn.execute("""
+            SELECT DISTINCT CAST(cal_year AS INTEGER) as yr, CAST(cal_month AS INTEGER) as mo 
+            FROM calibrations 
+            WHERE cal_year IS NOT NULL AND cal_month IS NOT NULL
+            UNION 
+            SELECT DISTINCT CAST(year AS INTEGER) as yr, CAST(month AS INTEGER) as mo 
+            FROM attendance 
+            WHERE year IS NOT NULL AND month IS NOT NULL
+            ORDER BY yr ASC, mo ASC
+        """).fetchall()
+
+    # Deduplicate strictly in Python as well
+    seen_periods = set()
+    periods = []
+    for r in periods_raw:
+        if r["yr"] and r["mo"]:
+            pair = (int(r["yr"]), int(r["mo"]))
+            if pair not in seen_periods:
+                seen_periods.add(pair)
+                periods.append({"yr": pair[0], "mo": pair[1]})
 
     df_cals_all = pd.read_sql(
         "SELECT LOWER(TRIM(cal_by)) as cal_by_clean, category, mos, cal_year, cal_month FROM calibrations", conn)
