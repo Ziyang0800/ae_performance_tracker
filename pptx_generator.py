@@ -1952,19 +1952,32 @@ def generate_quarterly_deck(conn, selected_quarter):
                     if pct is None or pct >= t_val:
                         continue
 
+                    ae_total_units = len(u_cals)
                     c1_key, c1_lbl = comp_defs[key][0]
                     c2_key, c2_lbl = comp_defs[key][1]
                     c1_pct, c1_met, c1_mis, c1_tot = _calc_cat_stats(_filter_df_for_kpi_metric(u_cals, c1_key))
                     c2_pct, c2_met, c2_mis, c2_tot = _calc_cat_stats(_filter_df_for_kpi_metric(u_cals, c2_key))
 
+                    comp_tot = c1_tot + c2_tot
+                    comp_met = c1_met + c2_met
+                    comp_share = (comp_tot / float(ae_total_units)) if ae_total_units > 0 else 0.0
+                    comp_rate = (comp_met / float(comp_tot) * 100.0) if comp_tot > 0 else 0.0
+                    missed_share = (tot / float(ae_total_units)) if ae_total_units > 0 else 0.0
+
+                    c1_str = f"{c1_pct}%" if c1_pct is not None else "N/A"
+                    c2_str = f"{c2_pct}%" if c2_pct is not None else "N/A"
+
                     if is_resigned_mo:
                         just_txt = "Unjustifiable, no containment action required since already resigned."
                         just_red = True
-                    elif (c1_pct is not None and c1_pct >= 90 and c1_tot >= 15) or (c2_pct is not None and c2_pct >= 90 and c2_tot >= 15):
-                        just_txt = f"Prioritized {c1_lbl} and {c2_lbl} orders. High volume contributed to the miss of {s_title} due to resources available."
+                    elif comp_tot > 0 and comp_share >= 0.50 and comp_rate >= 90.0:
+                        just_txt = f"Prioritized {c1_lbl} and {c2_lbl} ({c1_str} & {c2_str}). High share of orders ({comp_tot} of {ae_total_units} units) contributed to the miss of {s_title} due to resources available."
                         just_red = False
-                    elif tot <= 15:
-                        just_txt = f"Prioritized other orders. The low quantity of {s_title} units ({tot}) also contributed to a higher weightage impact."
+                    elif missed_share <= 0.25 or missed <= 2:
+                        just_txt = f"Prioritized other orders. The low quantity of {s_title} units ({tot}) contributed to a higher weightage impact."
+                        just_red = False
+                    elif pct >= (t_val - 3):
+                        just_txt = f"Slight miss only ({pct}% vs {int(t_val)}% target)."
                         just_red = False
                     else:
                         just_txt = "Unjustifiable, pending containment / justification."

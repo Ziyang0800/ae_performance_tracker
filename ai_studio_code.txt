@@ -28,7 +28,19 @@ Here is the operational context, business logic, and current project state:
    - Weights: CRD_ETE (15%), CRD_NEW (35%), PSC_EXT (35%), PSC_INT (15%).
    - Weighted average of MOS = 1 completion rate. Used identically on Dashboard, History, Analytics, Slides, and Excel.
 
-4. STAFF ROSTER, DASHBOARD & LIFECYCLE RULES:
+4. QUARTERLY PPTX DECK (`generate_quarterly_deck` in `pptx_generator.py`):
+   - 12-slide+ executive review deck:
+     * Slide 1: Cover (`Cal Lab <Q_KEY> Review`, `Brought to you by Pentrac Itron`)
+     * Slide 2: `Meeting Outline`
+     * Slides 3-4: `Resource Level Report` divider + horizontal quarterly table (Month 1-3 + Remarks; HEADCOUNT Target vs Actual, GOAL MET %, RESIGNEE, NEW HIRE)
+     * Slide 5: `Performance Review` divider
+     * Slide 6: `OUTPUT & TAT PERFORMANCE OF <Q_KEY>` (stacked Output chart + dashed AVERAGE line; clustered TAT chart + dashed 90% Target line; summary tables below)
+     * Slide 7: `PRODUCTIVITY INDEX <Q_KEY>` (clustered P.I. chart + dashed AVERAGE line + P.I. table below)
+     * Slide 8: `KPI METRICS <Q_KEY>` (6 KPIs across 3 quarter months + AVERAGED column, `*` on missed months, footnote)
+     * Slides 9+: Auto-generated `CONTRIBUTORS TO MISSED <METRIC>` slides for any missed (red) month on Slide 8, with top-right mini KPI summary, per-month AE contributor breakdown, and station-agnostic proportional auto-justification (1. Resigned, 2. >=50% companion share at >=90% rate, 3. <=25% share or <=2 missed units, 4. Slight miss within 3%, 5. Fallback pending).
+     * Final Slide: `Thank You` closing slide.
+
+5. STAFF ROSTER, DASHBOARD & LIFECYCLE RULES:
    - `track_performance = 1` for AEs (calibrating engineers); `0` for Admins/Support (status badge is "Admin", username optional).
    - Engineers require an `activation_date <= month_end` to appear on Dashboard/Analytics/Slides.
    - Resigned members remain included in historical months/quarters up through their resignation month (`resigned_date >= month_start`, or if they calibrated units in that month).
