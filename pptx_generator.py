@@ -12,7 +12,7 @@ from pptx.dml.color import RGBColor
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.dml import MSO_LINE
-from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION, XL_DATA_LABEL_POSITION
+from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION, XL_DATA_LABEL_POSITION, XL_TICK_LABEL_POSITION
 from pptx.chart.data import CategoryChartData
 from pptx.oxml import parse_xml
 
@@ -1090,7 +1090,143 @@ def generate_monthly_deck(conn, year, month):
 
 
 # =============================================================================
-# GENERATE QUARTERLY PRESENTATION DECK (2 SLIDES - OPTION B ALIGNED)
+# QUARTERLY DECK HELPERS
+# =============================================================================
+def _get_quarter_months(q_key):
+    """Parses 'Q1 FY'26' -> [(2025, 11), (2025, 12), (2026, 1)]."""
+    m = re.match(r"Q([1-4])\s+FY'(\d{2})", str(q_key).strip(), re.IGNORECASE)
+    if not m:
+        return []
+    q_num = int(m.group(1))
+    fy = 2000 + int(m.group(2))
+    if q_num == 1:
+        return [(fy - 1, 11), (fy - 1, 12), (fy, 1)]
+    elif q_num == 2:
+        return [(fy, 2), (fy, 3), (fy, 4)]
+    elif q_num == 3:
+        return [(fy, 5), (fy, 6), (fy, 7)]
+    return [(fy, 8), (fy, 9), (fy, 10)]
+
+
+def _make_chart_transparent(line_chart):
+    """Strips chart and plotArea fill so a line chart can overlay a column chart."""
+    try:
+        sp_pr = line_chart._element.find('{http://schemas.openxmlformats.org/drawingml/2006/chart}spPr')
+        if sp_pr is None:
+            line_chart._element.insert(0, parse_xml('<c:spPr xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><a:noFill xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/></c:spPr>'))
+        else:
+            sp_pr.append(parse_xml('<a:noFill xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>'))
+        plot_area = line_chart._element.find('{http://schemas.openxmlformats.org/drawingml/2006/chart}plotArea')
+        if plot_area is not None:
+            pa_sp_pr = plot_area.find('{http://schemas.openxmlformats.org/drawingml/2006/chart}spPr')
+            if pa_sp_pr is None:
+                plot_area.insert(0, parse_xml('<c:spPr xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><a:noFill xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/></c:spPr>'))
+            else:
+                pa_sp_pr.append(parse_xml('<a:noFill xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>'))
+    except Exception:
+        pass
+
+
+def _set_right_axis(line_chart, show_labels=True, min_scale=None, max_scale=None):
+    """Positions the overlay line chart's value axis on the right (or hides its labels)."""
+    val_ax = line_chart.value_axis
+    val_ax.has_major_gridlines = False
+    if min_scale is not None:
+        val_ax.minimum_scale = min_scale
+    if max_scale is not None:
+        val_ax.maximum_scale = max_scale
+    if show_labels:
+        val_ax.tick_labels.font.name = "Aptos"
+        val_ax.tick_labels.font.size = Pt(7.5)
+        try:
+            el = val_ax._element
+            ax_pos = el.find('{http://schemas.openxmlformats.org/drawingml/2006/chart}axPos')
+            if ax_pos is not None:
+                ax_pos.set('val', 'r')
+            crosses = el.find('{http://schemas.openxmlformats.org/drawingml/2006/chart}crosses')
+            if crosses is not None:
+                crosses.set('val', 'max')
+        except Exception:
+            pass
+    else:
+        val_ax.tick_label_position = XL_TICK_LABEL_POSITION.NONE
+        val_ax.format.line.fill.background()
+    line_chart.category_axis.visible = False
+
+
+def _filter_df_for_kpi_metric(df_c, kpi_key):
+    """Returns subset of calibrations DataFrame corresponding to a KPI key."""
+    if df_c.empty:
+        return df_c
+    cat = df_c["category"].astype(str).str.strip().str.upper()
+    if kpi_key == "ete_crd_tat":
+        return df_c[cat == "CRD_ETE"]
+    if kpi_key in ("trade_unit", "krs_unit"):
+        df_new = df_c[cat == "CRD_NEW"]
+        mask_krs = df_new["sender_dept"].astype(str).str.upper().str.contains(r"AX63/RSD|AX63/RSD/AC", regex=True)
+        return df_new[mask_krs] if kpi_key == "krs_unit" else df_new[~mask_krs]
+    if kpi_key == "kgso_ext":
+        return df_c[cat == "PSC_EXT"]
+    return pd.DataFrame()
+
+
+def _calc_cat_stats(df_sub):
+    """Returns (pct_int_or_None, met_cnt, missed_cnt, total_cnt)."""
+    tot = len(df_sub)
+    if tot == 0:
+        return None, 0, 0, 0
+    met = int((df_sub["mos"] == 1).sum())
+    missed = tot - met
+    pct = int(round((met / tot) * 100.0))
+    return pct, met, missed, tot
+
+
+def _add_mini_kpi_summary(slide, q_key, k_cfg, month_cols, month_vals, avg_val):
+    """Adds the top-right mini KPI summary table on contributor slides."""
+    t_val = k_cfg["target_value"]
+    t_unit = k_cfg["unit"]
+    tbl = slide.shapes.add_table(3, 6, Inches(8.15), Inches(0.25), Inches(4.85), Inches(0.95)).table
+    set_native_table_grid_style(tbl)
+    col_widths = [Inches(1.35), Inches(0.90), Inches(0.65), Inches(0.65), Inches(0.65), Inches(0.65)]
+    for i, w in enumerate(col_widths):
+        tbl.columns[i].width = w
+
+    c0 = tbl.cell(0, 0); c0.merge(tbl.cell(1, 0))
+    format_cell_native(c0, PURPLE_HEADER, "Metrics", font_size=8.5, bold=True, text_color=WHITE_TEXT)
+    c1 = tbl.cell(0, 1); c1.merge(tbl.cell(1, 1))
+    format_cell_native(c1, PURPLE_HEADER, f"{q_key} Target", font_size=8.5, bold=True, text_color=WHITE_TEXT)
+    c2 = tbl.cell(0, 2); c2.merge(tbl.cell(0, 4))
+    format_cell_native(c2, PURPLE_HEADER, "ACTUAL", font_size=8.5, bold=True, text_color=WHITE_TEXT)
+    c5 = tbl.cell(0, 5); c5.merge(tbl.cell(1, 5))
+    format_cell_native(c5, PURPLE_HEADER, "AVG'D", font_size=8.5, bold=True, text_color=WHITE_TEXT)
+
+    for i, m_lbl in enumerate(month_cols):
+        format_cell_native(tbl.cell(1, 2 + i), PURPLE_HEADER, m_lbl, font_size=8, bold=True, text_color=WHITE_TEXT)
+
+    format_cell_native(tbl.cell(2, 0), LAVENDER_TARGET, k_cfg["kpi_name"], font_size=8, bold=False, text_color=TEXT_BLACK)
+    t_disp = f"≥ {t_val:.1f}" if t_unit == "units" else f"≥ {int(t_val)}%"
+    format_cell_native(tbl.cell(2, 1), LAVENDER_TARGET, t_disp, font_size=8, bold=False, text_color=TEXT_BLACK)
+
+    for i, val in enumerate(month_vals):
+        if val is None:
+            format_cell_native(tbl.cell(2, 2 + i), WHITE_TEXT, "-", font_size=8, text_color=TEXT_BLACK)
+        else:
+            is_met = val >= t_val
+            bg = KPI_GREEN if is_met else KPI_RED
+            disp = f"{val:.1f}" if t_unit == "units" else (f"{int(round(val))}%" if is_met else f"{int(round(val))}%*")
+            format_cell_native(tbl.cell(2, 2 + i), bg, disp, font_size=8, bold=not is_met, text_color=TEXT_BLACK)
+
+    if avg_val is None:
+        format_cell_native(tbl.cell(2, 5), WHITE_TEXT, "-", font_size=8, text_color=TEXT_BLACK)
+    else:
+        avg_met = avg_val >= t_val
+        bg = KPI_GREEN if avg_met else KPI_RED
+        disp = f"{avg_val:.1f}" if t_unit == "units" else f"{int(round(avg_val))}%"
+        format_cell_native(tbl.cell(2, 5), bg, disp, font_size=8, bold=True, text_color=TEXT_BLACK)
+
+
+# =============================================================================
+# GENERATE QUARTERLY PRESENTATION DECK (12-SLIDE+ EXECUTIVE REVIEW)
 # =============================================================================
 def generate_quarterly_deck(conn, selected_quarter):
     prs = Presentation()
@@ -1098,23 +1234,157 @@ def generate_quarterly_deck(conn, selected_quarter):
     prs.slide_height = Inches(7.5)
     blank_layout = prs.slide_layouts[6]
 
-    periods_db = conn.execute("SELECT DISTINCT cal_year as yr, cal_month as mo FROM calibrations WHERE cal_year IS NOT NULL AND cal_month IS NOT NULL ORDER BY yr ASC, mo ASC").fetchall()
-    fiscal_quarters_map = {}
+    periods_db = conn.execute(
+        "SELECT DISTINCT cal_year as yr, cal_month as mo FROM calibrations WHERE cal_year IS NOT NULL AND cal_month IS NOT NULL ORDER BY yr ASC, mo ASC"
+    ).fetchall()
+    fiscal_quarters = []
+    seen_q = set()
     for r in periods_db:
         cal_y, m = int(r["yr"]), int(r["mo"])
         q_label, fiscal_yr, _ = get_keysight_fiscal_info(cal_y, m)
-        q_key = f"{q_label} FY'{str(fiscal_yr)[-2:]}"
-        if q_key not in fiscal_quarters_map:
-            fiscal_quarters_map[q_key] = []
-        fiscal_quarters_map[q_key].append((cal_y, m))
+        q_key_cand = f"{q_label} FY'{str(fiscal_yr)[-2:]}"
+        if q_key_cand not in seen_q:
+            seen_q.add(q_key_cand)
+            fiscal_quarters.append(q_key_cand)
 
-    if not fiscal_quarters_map:
+    if not fiscal_quarters:
         return io.BytesIO()
 
-    q_key = selected_quarter if selected_quarter in fiscal_quarters_map else list(fiscal_quarters_map.keys())[-1]
-    quarter_months = fiscal_quarters_map[q_key]
-    month_names = [calendar.month_abbr[m].upper() for (_, m) in quarter_months]
+    q_key = selected_quarter if selected_quarter in seen_q else fiscal_quarters[-1]
+    quarter_months = _get_quarter_months(q_key)
+    if not quarter_months:
+        return io.BytesIO()
 
+    month_abbrs = [calendar.month_abbr[m].upper() for (_, m) in quarter_months]
+    month_cols_kpi = [f"{calendar.month_abbr[m].upper()}'{str(y)[-2:]}" for (y, m) in quarter_months]
+    month_cols_res = [f"{calendar.month_abbr[m]} {str(y)[-2:]}" for (y, m) in quarter_months]
+
+    # -------------------------------------------------------------------------
+    # SLIDE 1: COVER
+    # -------------------------------------------------------------------------
+    slide1 = prs.slides.add_slide(blank_layout)
+    set_slide_background(slide1, prs, "title with watermark.png", BG_COLOR)
+
+    t_box1 = slide1.shapes.add_textbox(Inches(1.0), Inches(2.6), Inches(11.33), Inches(2.5))
+    tf1 = t_box1.text_frame
+    p_main = tf1.paragraphs[0]
+    p_main.text = f"Cal Lab {q_key} Review"
+    p_main.font.name, p_main.font.bold, p_main.font.size, p_main.font.color.rgb = "Aptos", True, Pt(56), WHITE_TEXT
+    p_main.alignment = PP_ALIGN.CENTER
+
+    p_sub1 = tf1.add_paragraph()
+    p_sub1.text = "Brought to you by Pentrac Itron"
+    p_sub1.font.name, p_sub1.font.size, p_sub1.font.italic, p_sub1.font.color.rgb = "Arial", Pt(11), True, CORAL_TITLE
+    p_sub1.alignment = PP_ALIGN.CENTER
+
+    # -------------------------------------------------------------------------
+    # SLIDE 2: MEETING OUTLINE
+    # -------------------------------------------------------------------------
+    slide2 = prs.slides.add_slide(blank_layout)
+    set_slide_background(slide2, prs, "Black wave.png", PURE_BLACK)
+
+    t_box2 = slide2.shapes.add_textbox(Inches(0.63), Inches(1.15), Inches(11.5), Inches(5.5))
+    tf2 = t_box2.text_frame
+    p2_title = tf2.paragraphs[0]
+    p2_title.text = "Meeting Outline"
+    p2_title.font.name, p2_title.font.bold, p2_title.font.size, p2_title.font.underline, p2_title.font.color.rgb = "Arial", True, Pt(42), True, CORAL_TITLE
+
+    for item in ["1. Resource Level Report", "2. Performance Review", "3. Highlights", "4. Q & A"]:
+        p_item = tf2.add_paragraph()
+        p_item.text = item
+        p_item.font.name, p_item.font.size, p_item.font.color.rgb = "Arial", Pt(20), WHITE_TEXT
+        p_item.space_before = Pt(16)
+
+    # -------------------------------------------------------------------------
+    # SLIDE 3: RESOURCE LEVEL REPORT DIVIDER
+    # -------------------------------------------------------------------------
+    slide3 = prs.slides.add_slide(blank_layout)
+    set_slide_background(slide3, prs, "Black.png", PURE_BLACK)
+    p3 = slide3.shapes.add_textbox(Inches(1.0), Inches(3.0), Inches(11.33), Inches(1.5)).text_frame.paragraphs[0]
+    p3.text = "Resource Level Report"
+    p3.font.name, p3.font.bold, p3.font.size, p3.font.color.rgb = "Arial", True, Pt(48), WHITE_TEXT
+    p3.alignment = PP_ALIGN.CENTER
+
+    # -------------------------------------------------------------------------
+    # SLIDE 4: RESOURCE LEVEL REPORT (HORIZONTAL QUARTERLY TABLE)
+    # -------------------------------------------------------------------------
+    slide4 = prs.slides.add_slide(blank_layout)
+    set_slide_background(slide4, prs, "Grey Wave.png", BG_COLOR)
+
+    p4 = slide4.shapes.add_textbox(Inches(1.51), Inches(0.37), Inches(11.5), Inches(0.65)).text_frame.paragraphs[0]
+    p4.text = "RESOURCE LEVEL REPORT"
+    p4.font.name, p4.font.bold, p4.font.size, p4.font.color.rgb = "Arial", True, Pt(26), CORAL_TITLE
+
+    target_hc_row = conn.execute("SELECT setting_val FROM system_settings WHERE setting_key = 'target_headcount'").fetchone()
+    target_headcount = int(target_hc_row[0]) if target_hc_row else 23
+    all_staff_hc = conn.execute("SELECT formal_name, display_name, joined_date, activation_date, resigned_date FROM engineers").fetchall()
+
+    res_header_gold = RGBColor(191, 144, 0)
+    res_row_lav = RGBColor(242, 238, 248)
+    res_row_cream = RGBColor(255, 242, 204)
+
+    tbl_res = slide4.shapes.add_table(5, 5, Inches(0.65), Inches(1.55), Inches(12.0), Inches(4.0)).table
+    set_native_table_grid_style(tbl_res)
+    res_widths = [Inches(1.9), Inches(2.15), Inches(2.15), Inches(2.15), Inches(3.65)]
+    for i, w in enumerate(res_widths):
+        tbl_res.columns[i].width = w
+
+    format_cell_native(tbl_res.cell(0, 0), res_header_gold, "", font_size=13, bold=True, text_color=WHITE_TEXT)
+    for m_i, m_lbl in enumerate(month_cols_res):
+        format_cell_native(tbl_res.cell(0, m_i + 1), res_header_gold, m_lbl, font_size=14, bold=True, text_color=WHITE_TEXT)
+    format_cell_native(tbl_res.cell(0, 4), res_header_gold, "Remarks", font_size=14, bold=True, text_color=WHITE_TEXT)
+
+    row_labels_res = ["HEADCOUNT", "GOAL MET:", "RESIGNEE:", "NEW HIRE"]
+    for r_i, r_lbl in enumerate(row_labels_res, start=1):
+        bg = res_row_lav if r_i % 2 == 1 else res_row_cream
+        format_cell_native(tbl_res.cell(r_i, 0), bg, r_lbl, font_size=12, bold=True, text_color=TEXT_BLACK)
+        format_cell_native(tbl_res.cell(r_i, 4), bg, "", font_size=11, text_color=TEXT_BLACK, align=PP_ALIGN.LEFT, margin_left=0.12)
+
+    for m_i, (y_val, m_val) in enumerate(quarter_months):
+        _, m_days = calendar.monthrange(y_val, m_val)
+        m_start, m_end = date(y_val, m_val, 1), date(y_val, m_val, m_days)
+        actual_hc, new_hires, resignees = 0, [], []
+
+        for stf in all_staff_hc:
+            start_d = parse_iso_date(stf["joined_date"]) or parse_iso_date(stf["activation_date"])
+            res_d = parse_iso_date(stf["resigned_date"])
+
+            if (not start_d or start_d <= m_end) and not (res_d and res_d < m_start):
+                actual_hc += 1
+            if start_d and m_start <= start_d <= m_end:
+                new_hires.append(stf["formal_name"])
+            if res_d and m_start <= res_d <= m_end:
+                resignees.append(stf["formal_name"])
+
+        goal_pct = min(100, int(round((actual_hc / target_headcount) * 100))) if target_headcount > 0 else 100
+        hc_str = f"Target: {target_headcount}\nActual: {actual_hc}"
+        res_str = ", ".join(resignees) if resignees else "-"
+        nh_str = ", ".join(new_hires) if new_hires else "-"
+
+        format_cell_native(tbl_res.cell(1, m_i + 1), res_row_lav, hc_str, font_size=12, text_color=TEXT_BLACK)
+        format_cell_native(tbl_res.cell(2, m_i + 1), res_row_cream, f"{goal_pct}%", font_size=12, text_color=TEXT_BLACK)
+        format_cell_native(tbl_res.cell(3, m_i + 1), res_row_lav, res_str, font_size=10.5, text_color=TEXT_BLACK)
+        format_cell_native(tbl_res.cell(4, m_i + 1), res_row_cream, nh_str, font_size=10.5, text_color=TEXT_BLACK)
+
+    # -------------------------------------------------------------------------
+    # SLIDE 5: PERFORMANCE REVIEW DIVIDER
+    # -------------------------------------------------------------------------
+    slide5 = prs.slides.add_slide(blank_layout)
+    set_slide_background(slide5, prs, "Black.png", PURE_BLACK)
+    t_box5 = slide5.shapes.add_textbox(Inches(1.0), Inches(2.6), Inches(11.33), Inches(2.3))
+    tf5 = t_box5.text_frame
+    p5_main = tf5.paragraphs[0]
+    p5_main.text = "Performance Review"
+    p5_main.font.name, p5_main.font.bold, p5_main.font.size, p5_main.font.color.rgb = "Arial", True, Pt(48), WHITE_TEXT
+    p5_main.alignment = PP_ALIGN.CENTER
+    p5_sub = tf5.add_paragraph()
+    p5_sub.text = "Summary on AE Performance by Group"
+    p5_sub.font.name, p5_sub.font.size, p5_sub.font.bold, p5_sub.font.color.rgb = "Arial", Pt(19), True, CORAL_TITLE
+    p5_sub.alignment = PP_ALIGN.CENTER
+
+    # -------------------------------------------------------------------------
+    # OPTION B DATA AGGREGATION (SHARED FOR SLIDES 6, 7, 8, 9+)
+    # -------------------------------------------------------------------------
     mec_active = conn.execute("SELECT 1 FROM stations WHERE is_active = 1 AND UPPER(name) LIKE '%MEC%'").fetchone() is not None
     target_groups = list(CORE_GROUPS)
     if mec_active:
@@ -1127,7 +1397,7 @@ def generate_quarterly_deck(conn, selected_quarter):
     station_group_map = {r["id"]: canonicalize_group_name(r["group_name"]) for r in station_group_rows}
 
     all_engineers = conn.execute("""
-        SELECT e.id, e.formal_name, e.username, e.station_id, e.shift_hours, e.activation_date, e.resigned_date
+        SELECT e.id, e.formal_name, e.username, e.station_id, e.shift_hours, e.custom_target_pi, e.activation_date, e.resigned_date
         FROM engineers e
         WHERE (e.track_performance = 1 OR e.track_performance IS NULL)
     """).fetchall()
@@ -1137,7 +1407,10 @@ def generate_quarterly_deck(conn, selected_quarter):
 
     df_cals_q = pd.DataFrame()
     for (cy, cm) in quarter_months:
-        df_m = pd.read_sql("SELECT service_id, model_id, serial_no, cal_date, cal_day, cal_month, cal_year, cal_by, category, mos FROM calibrations WHERE cal_year = ? AND cal_month = ?", conn, params=[cy, cm])
+        df_m = pd.read_sql(
+            "SELECT service_id, model_id, serial_no, cal_date, cal_day, cal_month, cal_year, cal_by, category, mos, sender_dept FROM calibrations WHERE cal_year = ? AND cal_month = ?",
+            conn, params=[cy, cm]
+        )
         if not df_m.empty:
             df_cals_q = pd.concat([df_cals_q, df_m], ignore_index=True)
 
@@ -1155,7 +1428,6 @@ def generate_quarterly_deck(conn, selected_quarter):
     if not df_att_q.empty:
         df_att_q["clean_name"] = df_att_q["formal_name"].apply(normalize_str)
 
-    # Option B: Monthly proportional labor share + model_groups unit mapping
     group_monthly = {grp: {"vols": [], "days": [], "pis": [], "tats": []} for grp in target_groups}
 
     for (cy, cm) in quarter_months:
@@ -1251,101 +1523,68 @@ def generate_quarterly_deck(conn, selected_quarter):
             "m_tats": m_tats, "quarter_tat": quarter_tat
         }
 
-    num_q_months = len(quarter_months)
-
-    # SLIDE 1: PRODUCTIVITY INDEX OF <QUARTER>
-    slide1 = prs.slides.add_slide(blank_layout)
-    set_slide_background(slide1, prs, "Grey Wave.png", BG_COLOR)
-
-    t_box1 = slide1.shapes.add_textbox(Inches(1.51), Inches(0.37), Inches(11.5), Inches(0.65))
-    p1 = t_box1.text_frame.paragraphs[0]
-    p1.text = f"PRODUCTIVITY INDEX {q_key}"
-    p1.font.name, p1.font.bold, p1.font.size, p1.font.color.rgb = "Arial", True, Pt(26), CORAL_TITLE
-
-    c1_x, c1_y, c1_w, c1_h = Inches(2.2), Inches(1.15), Inches(8.9), Inches(3.8)
-    card1 = slide1.shapes.add_shape(MSO_SHAPE.RECTANGLE, c1_x, c1_y, c1_w, c1_h)
-    card1.fill.solid(); card1.fill.fore_color.rgb, card1.line.color.rgb = RGBColor(255, 255, 255), RGBColor(210, 210, 210)
-
-    data_c1 = CategoryChartData()
-    data_c1.categories = target_groups
-    for m_i, m_name in enumerate(month_names):
-        data_c1.add_series(m_name, [group_stats[g]["m_pis"][m_i] for g in target_groups])
-
-    ch_shape1 = slide1.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, c1_x + Inches(0.12), c1_y + Inches(0.08), c1_w - Inches(0.24), c1_h - Inches(0.48), data_c1)
-    ch1 = ch_shape1.chart
-    ch1.has_title = True; ch1.chart_title.text_frame.text = f"PRODUCTIVITY INDEX OF {q_key}"
-    ch1.chart_title.text_frame.paragraphs[0].font.name, ch1.chart_title.text_frame.paragraphs[0].font.size, ch1.chart_title.text_frame.paragraphs[0].font.bold = "Aptos", Pt(16), True
-
-    blue_palette = [RGBColor(160, 200, 240), RGBColor(46, 117, 182), RGBColor(24, 43, 73)]
-    for s_idx, s in enumerate(ch1.series):
-        s.format.fill.solid(); s.format.fill.fore_color.rgb = blue_palette[s_idx % len(blue_palette)]
-        s.has_data_labels = True
-        s.data_labels.font.name = "Aptos"
-        s.data_labels.font.size = Pt(7.5)
-
-    ch1.has_legend = True
-    ch1.legend.position = XL_LEGEND_POSITION.BOTTOM
-    ch1.legend.font.name, ch1.legend.font.size = "Aptos", Pt(8)
-
     rows_t1 = 2 + len(target_groups)
-    tbl1 = slide1.shapes.add_table(rows_t1, 5, Inches(2.2), Inches(5.15), Inches(8.9), Inches(1.9)).table
-    set_native_table_grid_style(tbl1)
-    tbl1.columns[0].width = Inches(3.7)
-    for c_i in range(1, 5):
-        tbl1.columns[c_i].width = Inches(1.3)
+    dash_purple = RGBColor(102, 51, 153)
 
-    c_m1 = tbl1.cell(0, 0); c_m1.merge(tbl1.cell(0, 4))
-    format_cell_native(c_m1, BLUE_HEADER, "PRODUCTIVITY INDEX (P.I.)", font_size=12, bold=True, text_color=WHITE_TEXT)
+    # -------------------------------------------------------------------------
+    # SLIDE 6: OUTPUT & TAT PERFORMANCE OF <Q_KEY>
+    # -------------------------------------------------------------------------
+    slide6 = prs.slides.add_slide(blank_layout)
+    set_slide_background(slide6, prs, "Grey Wave.png", BG_COLOR)
 
-    format_cell_native(tbl1.cell(1, 0), BLUE_HEADER, "GROUP", font_size=11, bold=True, text_color=WHITE_TEXT)
-    for m_i in range(3):
-        hdr_lbl = month_names[m_i] if m_i < num_q_months else "-"
-        format_cell_native(tbl1.cell(1, m_i + 1), BLUE_HEADER, hdr_lbl, font_size=11, bold=True, text_color=WHITE_TEXT)
-    format_cell_native(tbl1.cell(1, 4), BLUE_HEADER, "AVERAGE", font_size=11, bold=True, text_color=WHITE_TEXT)
+    p6 = slide6.shapes.add_textbox(Inches(1.51), Inches(0.37), Inches(11.5), Inches(0.65)).text_frame.paragraphs[0]
+    p6.text = f"OUTPUT & TAT PERFORMANCE OF {q_key}"
+    p6.font.name, p6.font.bold, p6.font.size, p6.font.color.rgb = "Arial", True, Pt(26), CORAL_TITLE
 
-    for r_i, grp in enumerate(target_groups, start=2):
-        format_cell_native(tbl1.cell(r_i, 0), RGBColor(255, 255, 255), grp, font_size=10, bold=True, text_color=TEXT_BLACK, align=PP_ALIGN.CENTER)
-        for m_i in range(3):
-            val_str = f"{group_stats[grp]['m_pis'][m_i]:.1f}" if m_i < num_q_months else "-"
-            format_cell_native(tbl1.cell(r_i, m_i + 1), RGBColor(255, 255, 255), val_str, font_size=11, text_color=TEXT_BLACK)
-        format_cell_native(tbl1.cell(r_i, 4), RGBColor(190, 218, 245), f"{group_stats[grp]['quarter_pi']:.1f}", font_size=12, bold=True, text_color=TEXT_BLACK)
-
-    # SLIDE 2: OUTPUT & TAT PERFORMANCE OF <QUARTER>
-    slide2 = prs.slides.add_slide(blank_layout)
-    set_slide_background(slide2, prs, "Grey Wave.png", BG_COLOR)
-
-    t_box2 = slide2.shapes.add_textbox(Inches(1.51), Inches(0.37), Inches(11.5), Inches(0.65))
-    p2 = t_box2.text_frame.paragraphs[0]
-    p2.text = f"OUTPUT & TAT PERFORMANCE OF {q_key}"
-    p2.font.name, p2.font.bold, p2.font.size, p2.font.color.rgb = "Arial", True, Pt(26), CORAL_TITLE
-
+    # --- LEFT: OUTPUT STACKED BAR + DASHED AVERAGE LINE ---
     c_out_x, c_out_y, c_out_w, c_out_h = Inches(0.4), Inches(1.15), Inches(6.0), Inches(3.8)
-    card_out = slide2.shapes.add_shape(MSO_SHAPE.RECTANGLE, c_out_x, c_out_y, c_out_w, c_out_h)
+    card_out = slide6.shapes.add_shape(MSO_SHAPE.RECTANGLE, c_out_x, c_out_y, c_out_w, c_out_h)
     card_out.fill.solid(); card_out.fill.fore_color.rgb, card_out.line.color.rgb = RGBColor(255, 255, 255), RGBColor(210, 210, 210)
 
     data_out = CategoryChartData()
     data_out.categories = target_groups
-    for m_i, m_name in enumerate(month_names):
+    for m_i, m_name in enumerate(month_abbrs):
         data_out.add_series(m_name, [group_stats[g]["m_vols"][m_i] for g in target_groups])
 
-    ch_shape_out = slide2.shapes.add_chart(XL_CHART_TYPE.COLUMN_STACKED, c_out_x + Inches(0.1), c_out_y + Inches(0.08), c_out_w - Inches(0.2), c_out_h - Inches(0.45), data_out)
-    ch_out = ch_shape_out.chart
+    ch_out = slide6.shapes.add_chart(
+        XL_CHART_TYPE.COLUMN_STACKED, c_out_x + Inches(0.1), c_out_y + Inches(0.08), c_out_w - Inches(0.2), c_out_h - Inches(0.45), data_out
+    ).chart
     ch_out.has_title = True; ch_out.chart_title.text_frame.text = f"OUTPUT OF {q_key}"
     p_to = ch_out.chart_title.text_frame.paragraphs[0]
     p_to.font.name, p_to.font.bold, p_to.font.size, p_to.font.color.rgb = "Aptos", True, Pt(14), RGBColor(60, 60, 60)
 
-    teal_palette = [RGBColor(122, 210, 210), RGBColor(46, 139, 139), RGBColor(21, 75, 75)]
+    teal_palette = [RGBColor(153, 230, 230), RGBColor(0, 139, 139), RGBColor(0, 64, 64)]
     for s_idx, s in enumerate(ch_out.series):
         s.format.fill.solid(); s.format.fill.fore_color.rgb = teal_palette[s_idx % len(teal_palette)]
         s.has_data_labels = True
-        s.data_labels.font.name = "Aptos"
-        s.data_labels.font.size = Pt(7)
+        s.data_labels.font.name, s.data_labels.font.size = "Aptos", Pt(7)
+    ch_out.has_legend = False
+    ch_out.category_axis.tick_labels.font.name, ch_out.category_axis.tick_labels.font.size = "Aptos", Pt(7)
+    ch_out.value_axis.tick_labels.font.name, ch_out.value_axis.tick_labels.font.size = "Aptos", Pt(7)
 
-    ch_out.has_legend = True
-    ch_out.legend.position = XL_LEGEND_POSITION.BOTTOM
-    ch_out.legend.font.name, ch_out.legend.font.size = "Aptos", Pt(7.5)
+    data_out_line = CategoryChartData()
+    data_out_line.categories = target_groups
+    data_out_line.add_series("AVERAGE", [group_stats[g]["avg_mo_vol"] for g in target_groups])
+    ch_out_line = slide6.shapes.add_chart(
+        XL_CHART_TYPE.LINE, c_out_x + Inches(0.1), c_out_y + Inches(0.08), c_out_w - Inches(0.2), c_out_h - Inches(0.45), data_out_line
+    ).chart
+    ch_out_line.has_title = False; ch_out_line.has_legend = False
+    _make_chart_transparent(ch_out_line)
+    _set_right_axis(ch_out_line, show_labels=True)
+    s_out_avg = ch_out_line.series[0]
+    s_out_avg.format.line.color.rgb, s_out_avg.format.line.width, s_out_avg.format.line.dash_style = dash_purple, Pt(1.75), MSO_LINE.DASH_DOT
+    s_out_avg.has_data_labels = True
+    s_out_avg.data_labels.position = XL_DATA_LABEL_POSITION.ABOVE
+    s_out_avg.data_labels.font.name, s_out_avg.data_labels.font.size = "Aptos", Pt(7)
 
-    tbl_o = slide2.shapes.add_table(rows_t1, 6, Inches(0.4), Inches(5.15), Inches(6.0), Inches(1.9)).table
+    leg_out = slide6.shapes.add_textbox(c_out_x, c_out_y + c_out_h - Inches(0.36), c_out_w, Inches(0.32))
+    p_lo = leg_out.text_frame.paragraphs[0]; p_lo.alignment = PP_ALIGN.CENTER
+    for m_i, m_name in enumerate(month_abbrs):
+        rl = p_lo.add_run(); rl.text = f"■ {m_name}    "; rl.font.bold, rl.font.size, rl.font.color.rgb = True, Pt(7.5), teal_palette[m_i % len(teal_palette)]
+    rl_avg = p_lo.add_run(); rl_avg.text = "— · — AVERAGE"; rl_avg.font.bold, rl_avg.font.size, rl_avg.font.color.rgb = True, Pt(7.5), dash_purple
+
+    # Output Table
+    tbl_o = slide6.shapes.add_table(rows_t1, 6, Inches(0.4), Inches(5.15), Inches(6.0), Inches(1.9)).table
     set_native_table_grid_style(tbl_o)
     tbl_o.columns[0].width = Inches(2.2)
     for c_i in range(1, 6):
@@ -1353,32 +1592,33 @@ def generate_quarterly_deck(conn, selected_quarter):
 
     c_mo = tbl_o.cell(0, 0); c_mo.merge(tbl_o.cell(0, 5))
     format_cell_native(c_mo, TEAL_HEADER, "OUTPUT", font_size=11, bold=True, text_color=WHITE_TEXT)
-
     format_cell_native(tbl_o.cell(1, 0), TEAL_HEADER, "GROUP", font_size=9, bold=True, text_color=WHITE_TEXT)
-    for m_i in range(3):
-        hdr_lbl = month_names[m_i] if m_i < num_q_months else "-"
-        format_cell_native(tbl_o.cell(1, m_i + 1), TEAL_HEADER, hdr_lbl, font_size=9, bold=True, text_color=WHITE_TEXT)
+    for m_i, m_name in enumerate(month_abbrs):
+        format_cell_native(tbl_o.cell(1, m_i + 1), TEAL_HEADER, m_name, font_size=9, bold=True, text_color=WHITE_TEXT)
     format_cell_native(tbl_o.cell(1, 4), TEAL_HEADER, "TOTAL", font_size=9, bold=True, text_color=WHITE_TEXT)
     format_cell_native(tbl_o.cell(1, 5), TEAL_HEADER, "AVERAGE", font_size=9, bold=True, text_color=WHITE_TEXT)
 
     for r_i, grp in enumerate(target_groups, start=2):
-        format_cell_native(tbl_o.cell(r_i, 0), RGBColor(255, 255, 255), grp, font_size=8, bold=True, text_color=TEXT_BLACK, align=PP_ALIGN.CENTER)
+        row_bg = RGBColor(255, 255, 255) if r_i % 2 == 0 else RGBColor(225, 244, 245)
+        format_cell_native(tbl_o.cell(r_i, 0), row_bg, grp, font_size=8, bold=True, text_color=TEXT_BLACK)
         for m_i in range(3):
-            val_str = str(group_stats[grp]["m_vols"][m_i]) if m_i < num_q_months else "-"
-            format_cell_native(tbl_o.cell(r_i, m_i + 1), RGBColor(255, 255, 255), val_str, font_size=9, text_color=TEXT_BLACK)
-        format_cell_native(tbl_o.cell(r_i, 4), RGBColor(220, 240, 240), str(group_stats[grp]["tot_vol"]), font_size=9.5, bold=True, text_color=TEXT_BLACK)
-        format_cell_native(tbl_o.cell(r_i, 5), RGBColor(200, 230, 230), str(group_stats[grp]["avg_mo_vol"]), font_size=9.5, bold=True, text_color=TEXT_BLACK)
+            format_cell_native(tbl_o.cell(r_i, m_i + 1), row_bg, str(group_stats[grp]["m_vols"][m_i]), font_size=9, text_color=TEXT_BLACK)
+        format_cell_native(tbl_o.cell(r_i, 4), RGBColor(200, 235, 236), str(group_stats[grp]["tot_vol"]), font_size=9.5, bold=True, text_color=TEXT_BLACK)
+        format_cell_native(tbl_o.cell(r_i, 5), RGBColor(180, 225, 228), str(group_stats[grp]["avg_mo_vol"]), font_size=9.5, bold=True, text_color=TEXT_BLACK)
 
+    # --- RIGHT: TAT CLUSTERED BAR + DASHED 90% TARGET LINE ---
     c_tat_x, c_tat_y, c_tat_w, c_tat_h = Inches(6.9), Inches(1.15), Inches(6.0), Inches(3.8)
-    card_tat = slide2.shapes.add_shape(MSO_SHAPE.RECTANGLE, c_tat_x, c_tat_y, c_tat_w, c_tat_h)
+    card_tat = slide6.shapes.add_shape(MSO_SHAPE.RECTANGLE, c_tat_x, c_tat_y, c_tat_w, c_tat_h)
     card_tat.fill.solid(); card_tat.fill.fore_color.rgb, card_tat.line.color.rgb = RGBColor(255, 255, 255), RGBColor(210, 210, 210)
 
     data_tat = CategoryChartData()
     data_tat.categories = target_groups
-    for m_i, m_name in enumerate(month_names):
+    for m_i, m_name in enumerate(month_abbrs):
         data_tat.add_series(m_name, [group_stats[g]["m_tats"][m_i] for g in target_groups])
 
-    ch_tat = slide2.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, c_tat_x + Inches(0.1), c_tat_y + Inches(0.08), c_tat_w - Inches(0.2), c_tat_h - Inches(0.45), data_tat).chart
+    ch_tat = slide6.shapes.add_chart(
+        XL_CHART_TYPE.COLUMN_CLUSTERED, c_tat_x + Inches(0.1), c_tat_y + Inches(0.08), c_tat_w - Inches(0.2), c_tat_h - Inches(0.45), data_tat
+    ).chart
     ch_tat.has_title = True; ch_tat.chart_title.text_frame.text = f"TURNAROUND TIME OF {q_key}"
     p_tt = ch_tat.chart_title.text_frame.paragraphs[0]
     p_tt.font.name, p_tt.font.bold, p_tt.font.size, p_tt.font.color.rgb = "Aptos", True, Pt(14), RGBColor(60, 60, 60)
@@ -1387,14 +1627,35 @@ def generate_quarterly_deck(conn, selected_quarter):
     for s_idx, s in enumerate(ch_tat.series):
         s.format.fill.solid(); s.format.fill.fore_color.rgb = green_palette[s_idx % len(green_palette)]
         s.has_data_labels = True
-        s.data_labels.font.name = "Aptos"
-        s.data_labels.font.size = Pt(7)
+        s.data_labels.number_format = '0"%"'
+        s.data_labels.font.name, s.data_labels.font.size = "Aptos", Pt(7)
+    ch_tat.has_legend = False
+    ch_tat.category_axis.tick_labels.font.name, ch_tat.category_axis.tick_labels.font.size = "Aptos", Pt(7)
+    ch_tat.value_axis.minimum_scale = 0
+    ch_tat.value_axis.maximum_scale = 120
+    ch_tat.value_axis.tick_labels.number_format = '0"%"'
+    ch_tat.value_axis.tick_labels.font.name, ch_tat.value_axis.tick_labels.font.size = "Aptos", Pt(7)
 
-    ch_tat.has_legend = True
-    ch_tat.legend.position = XL_LEGEND_POSITION.BOTTOM
-    ch_tat.legend.font.name, ch_tat.legend.font.size = "Aptos", Pt(7.5)
+    data_tat_line = CategoryChartData()
+    data_tat_line.categories = target_groups
+    data_tat_line.add_series("Target", [90] * len(target_groups))
+    ch_tat_line = slide6.shapes.add_chart(
+        XL_CHART_TYPE.LINE, c_tat_x + Inches(0.1), c_tat_y + Inches(0.08), c_tat_w - Inches(0.2), c_tat_h - Inches(0.45), data_tat_line
+    ).chart
+    ch_tat_line.has_title = False; ch_tat_line.has_legend = False
+    _make_chart_transparent(ch_tat_line)
+    _set_right_axis(ch_tat_line, show_labels=False, min_scale=0, max_scale=120)
+    s_tat_tgt = ch_tat_line.series[0]
+    s_tat_tgt.format.line.color.rgb, s_tat_tgt.format.line.width, s_tat_tgt.format.line.dash_style = dash_purple, Pt(1.75), MSO_LINE.DASH_DOT
 
-    tbl_t = slide2.shapes.add_table(rows_t1, 5, Inches(6.9), Inches(5.15), Inches(6.0), Inches(1.9)).table
+    leg_tat = slide6.shapes.add_textbox(c_tat_x, c_tat_y + c_tat_h - Inches(0.36), c_tat_w, Inches(0.32))
+    p_lt = leg_tat.text_frame.paragraphs[0]; p_lt.alignment = PP_ALIGN.CENTER
+    for m_i, m_name in enumerate(month_abbrs):
+        rl = p_lt.add_run(); rl.text = f"■ {m_name}    "; rl.font.bold, rl.font.size, rl.font.color.rgb = True, Pt(7.5), green_palette[m_i % len(green_palette)]
+    rl_tgt = p_lt.add_run(); rl_tgt.text = "— · — Target (90%)"; rl_tgt.font.bold, rl_tgt.font.size, rl_tgt.font.color.rgb = True, Pt(7.5), dash_purple
+
+    # TAT Table
+    tbl_t = slide6.shapes.add_table(rows_t1, 5, Inches(6.9), Inches(5.15), Inches(6.0), Inches(1.9)).table
     set_native_table_grid_style(tbl_t)
     tbl_t.columns[0].width = Inches(2.2)
     for c_i in range(1, 5):
@@ -1402,19 +1663,438 @@ def generate_quarterly_deck(conn, selected_quarter):
 
     c_mt = tbl_t.cell(0, 0); c_mt.merge(tbl_t.cell(0, 4))
     format_cell_native(c_mt, RGBColor(0, 176, 80), "TURNAROUND TIME (TAT)", font_size=11, bold=True, text_color=WHITE_TEXT)
-
     format_cell_native(tbl_t.cell(1, 0), RGBColor(0, 176, 80), "GROUP", font_size=9, bold=True, text_color=WHITE_TEXT)
-    for m_i in range(3):
-        hdr_lbl = month_names[m_i] if m_i < num_q_months else "-"
-        format_cell_native(tbl_t.cell(1, m_i + 1), RGBColor(0, 176, 80), hdr_lbl, font_size=9, bold=True, text_color=WHITE_TEXT)
+    for m_i, m_name in enumerate(month_abbrs):
+        format_cell_native(tbl_t.cell(1, m_i + 1), RGBColor(0, 176, 80), m_name, font_size=9, bold=True, text_color=WHITE_TEXT)
     format_cell_native(tbl_t.cell(1, 4), RGBColor(0, 176, 80), "AVERAGE", font_size=9, bold=True, text_color=WHITE_TEXT)
 
     for r_i, grp in enumerate(target_groups, start=2):
-        format_cell_native(tbl_t.cell(r_i, 0), RGBColor(255, 255, 255), grp, font_size=8, bold=True, text_color=TEXT_BLACK, align=PP_ALIGN.CENTER)
+        row_bg = RGBColor(255, 255, 255) if r_i % 2 == 0 else RGBColor(225, 245, 230)
+        format_cell_native(tbl_t.cell(r_i, 0), row_bg, grp, font_size=8, bold=True, text_color=TEXT_BLACK)
         for m_i in range(3):
-            val_str = f"{group_stats[grp]['m_tats'][m_i]}%" if m_i < num_q_months else "-"
-            format_cell_native(tbl_t.cell(r_i, m_i + 1), RGBColor(255, 255, 255), val_str, font_size=9, text_color=TEXT_BLACK)
-        format_cell_native(tbl_t.cell(r_i, 4), RGBColor(200, 235, 210), f"{group_stats[grp]['quarter_tat']}%", font_size=9.5, bold=True, text_color=TEXT_BLACK)
+            format_cell_native(tbl_t.cell(r_i, m_i + 1), row_bg, f"{group_stats[grp]['m_tats'][m_i]}%", font_size=9, text_color=TEXT_BLACK)
+        format_cell_native(tbl_t.cell(r_i, 4), RGBColor(195, 235, 205), f"{group_stats[grp]['quarter_tat']}%", font_size=9.5, bold=True, text_color=TEXT_BLACK)
+
+    # -------------------------------------------------------------------------
+    # SLIDE 7: PRODUCTIVITY INDEX <Q_KEY>
+    # -------------------------------------------------------------------------
+    slide7 = prs.slides.add_slide(blank_layout)
+    set_slide_background(slide7, prs, "Grey Wave.png", BG_COLOR)
+
+    p7 = slide7.shapes.add_textbox(Inches(1.51), Inches(0.37), Inches(11.5), Inches(0.65)).text_frame.paragraphs[0]
+    p7.text = f"PRODUCTIVITY INDEX {q_key}"
+    p7.font.name, p7.font.bold, p7.font.size, p7.font.color.rgb = "Arial", True, Pt(26), CORAL_TITLE
+
+    c1_x, c1_y, c1_w, c1_h = Inches(2.2), Inches(1.15), Inches(8.9), Inches(3.8)
+    card7 = slide7.shapes.add_shape(MSO_SHAPE.RECTANGLE, c1_x, c1_y, c1_w, c1_h)
+    card7.fill.solid(); card7.fill.fore_color.rgb, card7.line.color.rgb = RGBColor(255, 255, 255), RGBColor(210, 210, 210)
+
+    all_pi_vals = [v for g in target_groups for v in group_stats[g]["m_pis"]] + [group_stats[g]["quarter_pi"] for g in target_groups]
+    max_pi_scale = max(5.0, float(int(max(all_pi_vals) + 1.0))) if all_pi_vals else 5.0
+
+    data_c7 = CategoryChartData()
+    data_c7.categories = target_groups
+    for m_i, m_name in enumerate(month_abbrs):
+        data_c7.add_series(m_name, [group_stats[g]["m_pis"][m_i] for g in target_groups])
+
+    ch7 = slide7.shapes.add_chart(
+        XL_CHART_TYPE.COLUMN_CLUSTERED, c1_x + Inches(0.12), c1_y + Inches(0.08), c1_w - Inches(0.24), c1_h - Inches(0.45), data_c7
+    ).chart
+    ch7.has_title = True; ch7.chart_title.text_frame.text = f"PRODUCTIVITY INDEX OF {q_key}"
+    ch7.chart_title.text_frame.paragraphs[0].font.name, ch7.chart_title.text_frame.paragraphs[0].font.size, ch7.chart_title.text_frame.paragraphs[0].font.bold = "Aptos", Pt(16), True
+
+    blue_palette = [RGBColor(160, 200, 240), RGBColor(46, 117, 182), RGBColor(24, 43, 73)]
+    for s_idx, s in enumerate(ch7.series):
+        s.format.fill.solid(); s.format.fill.fore_color.rgb = blue_palette[s_idx % len(blue_palette)]
+        s.has_data_labels = True
+        s.data_labels.font.name, s.data_labels.font.size = "Aptos", Pt(7.5)
+    ch7.has_legend = False
+    ch7.category_axis.tick_labels.font.name, ch7.category_axis.tick_labels.font.size = "Aptos", Pt(8)
+    ch7.value_axis.minimum_scale = 0.0
+    ch7.value_axis.maximum_scale = max_pi_scale
+    ch7.value_axis.tick_labels.font.name, ch7.value_axis.tick_labels.font.size = "Aptos", Pt(8)
+
+    data_pi_line = CategoryChartData()
+    data_pi_line.categories = target_groups
+    data_pi_line.add_series("AVERAGE", [group_stats[g]["quarter_pi"] for g in target_groups])
+    ch7_line = slide7.shapes.add_chart(
+        XL_CHART_TYPE.LINE, c1_x + Inches(0.12), c1_y + Inches(0.08), c1_w - Inches(0.24), c1_h - Inches(0.45), data_pi_line
+    ).chart
+    ch7_line.has_title = False; ch7_line.has_legend = False
+    _make_chart_transparent(ch7_line)
+    _set_right_axis(ch7_line, show_labels=False, min_scale=0.0, max_scale=max_pi_scale)
+    s_pi_avg = ch7_line.series[0]
+    s_pi_avg.format.line.color.rgb, s_pi_avg.format.line.width, s_pi_avg.format.line.dash_style = dash_purple, Pt(1.75), MSO_LINE.DASH_DOT
+    s_pi_avg.has_data_labels = True
+    s_pi_avg.data_labels.position = XL_DATA_LABEL_POSITION.RIGHT
+    s_pi_avg.data_labels.font.name, s_pi_avg.data_labels.font.size = "Aptos", Pt(8)
+
+    leg_pi = slide7.shapes.add_textbox(c1_x, c1_y + c1_h - Inches(0.36), c1_w, Inches(0.32))
+    p_lpi = leg_pi.text_frame.paragraphs[0]; p_lpi.alignment = PP_ALIGN.CENTER
+    for m_i, m_name in enumerate(month_abbrs):
+        rl = p_lpi.add_run(); rl.text = f"■ {m_name}    "; rl.font.bold, rl.font.size, rl.font.color.rgb = True, Pt(8), blue_palette[m_i % len(blue_palette)]
+    rl_pavg = p_lpi.add_run(); rl_pavg.text = "— · — AVERAGE"; rl_pavg.font.bold, rl_pavg.font.size, rl_pavg.font.color.rgb = True, Pt(8), dash_purple
+
+    tbl7 = slide7.shapes.add_table(rows_t1, 5, Inches(2.2), Inches(5.15), Inches(8.9), Inches(1.9)).table
+    set_native_table_grid_style(tbl7)
+    tbl7.columns[0].width = Inches(3.7)
+    for c_i in range(1, 5):
+        tbl7.columns[c_i].width = Inches(1.3)
+
+    c_m7 = tbl7.cell(0, 0); c_m7.merge(tbl7.cell(0, 4))
+    format_cell_native(c_m7, BLUE_HEADER, "PRODUCTIVITY INDEX (P.I.)", font_size=12, bold=True, text_color=WHITE_TEXT)
+    format_cell_native(tbl7.cell(1, 0), BLUE_HEADER, "GROUP", font_size=11, bold=True, text_color=WHITE_TEXT)
+    for m_i, m_name in enumerate(month_abbrs):
+        format_cell_native(tbl7.cell(1, m_i + 1), BLUE_HEADER, m_name, font_size=11, bold=True, text_color=WHITE_TEXT)
+    format_cell_native(tbl7.cell(1, 4), BLUE_HEADER, "AVERAGE", font_size=11, bold=True, text_color=WHITE_TEXT)
+
+    for r_i, grp in enumerate(target_groups, start=2):
+        row_bg = RGBColor(255, 255, 255) if r_i % 2 == 0 else RGBColor(225, 238, 250)
+        format_cell_native(tbl7.cell(r_i, 0), row_bg, grp, font_size=10, bold=True, text_color=TEXT_BLACK)
+        for m_i in range(3):
+            format_cell_native(tbl7.cell(r_i, m_i + 1), row_bg, f"{group_stats[grp]['m_pis'][m_i]:.1f}", font_size=11, text_color=TEXT_BLACK)
+        format_cell_native(tbl7.cell(r_i, 4), RGBColor(190, 218, 245), f"{group_stats[grp]['quarter_pi']:.1f}", font_size=12, bold=True, text_color=TEXT_BLACK)
+
+    # -------------------------------------------------------------------------
+    # SLIDE 8: KPI METRICS <Q_KEY>
+    # -------------------------------------------------------------------------
+    slide8 = prs.slides.add_slide(blank_layout)
+    set_slide_background(slide8, prs, "Grey Wave.png", BG_COLOR)
+
+    p8 = slide8.shapes.add_textbox(Inches(1.51), Inches(0.37), Inches(11.5), Inches(0.65)).text_frame.paragraphs[0]
+    p8.text = f"KPI METRICS {q_key}"
+    p8.font.name, p8.font.bold, p8.font.size, p8.font.color.rgb = "Arial", True, Pt(26), CORAL_TITLE
+
+    kpi_rows = conn.execute("SELECT kpi_key, kpi_name, target_label, target_value, unit FROM kpi_configs ORDER BY rowid").fetchall()
+    kpi_map = {r["kpi_key"]: r for r in kpi_rows}
+    metric_keys = ["ete_priority", "ete_crd_tat", "trade_unit", "krs_unit", "kgso_ext", "pi"]
+
+    kpi_actuals = {k: [] for k in metric_keys}
+    kpi_month_dfs = {}
+
+    for (y_num, m_num) in quarter_months:
+        _, m_days = calendar.monthrange(y_num, m_num)
+        m_start, m_end = date(y_num, m_num, 1), date(y_num, m_num, m_days)
+        active_ae_usernames = []
+        for e in all_engineers:
+            u_clean = clean_username(e["username"])
+            if not u_clean or u_clean in muted_users:
+                continue
+            act_d, res_d = parse_iso_date(e["activation_date"]), parse_iso_date(e["resigned_date"])
+            if not act_d or act_d > m_end:
+                continue
+            if res_d and res_d < m_start:
+                continue
+            _, _, _, _, st_active = resolve_engineer_station(conn, e["id"], e["station_id"], y_num, m_num)
+            if st_active:
+                active_ae_usernames.append(u_clean)
+
+        if active_ae_usernames:
+            placeholders = ",".join(["?"] * len(active_ae_usernames))
+            df_m_cals = pd.read_sql(
+                f"SELECT LOWER(TRIM(cal_by)) as cal_by_clean, category, mos, sender_dept FROM calibrations WHERE cal_year = ? AND cal_month = ? AND LOWER(TRIM(cal_by)) IN ({placeholders})",
+                conn, params=[y_num, m_num] + active_ae_usernames
+            )
+        else:
+            df_m_cals = pd.DataFrame()
+        kpi_month_dfs[(y_num, m_num)] = df_m_cals
+
+        if df_m_cals.empty:
+            for k in metric_keys:
+                kpi_actuals[k].append(None)
+        else:
+            kpi_actuals["ete_priority"].append(100.0)
+            for k in ["ete_crd_tat", "trade_unit", "krs_unit", "kgso_ext"]:
+                df_sub = _filter_df_for_kpi_metric(df_m_cals, k)
+                pct, _, _, _ = _calc_cat_stats(df_sub)
+                kpi_actuals[k].append(float(pct) if pct is not None else 100.0)
+            kpi_actuals["pi"].append(compute_month_dept_avg_pi(conn, y_num, m_num))
+
+    tbl8 = slide8.shapes.add_table(8, 6, Inches(0.45), Inches(1.15), Inches(12.43), Inches(5.35)).table
+    set_native_table_grid_style(tbl8)
+    w8 = [Inches(3.2), Inches(2.2), Inches(1.75), Inches(1.75), Inches(1.75), Inches(1.78)]
+    for i, w in enumerate(w8):
+        tbl8.columns[i].width = w
+
+    c8_m = tbl8.cell(0, 0); c8_m.merge(tbl8.cell(1, 0))
+    format_cell_native(c8_m, PURPLE_HEADER, "Metrics", font_size=14, bold=True, text_color=WHITE_TEXT)
+    c8_t = tbl8.cell(0, 1); c8_t.merge(tbl8.cell(1, 1))
+    format_cell_native(c8_t, PURPLE_HEADER, f"{q_key} Target", font_size=14, bold=True, text_color=WHITE_TEXT)
+    c8_a = tbl8.cell(0, 2); c8_a.merge(tbl8.cell(0, 4))
+    format_cell_native(c8_a, PURPLE_HEADER, "ACTUAL", font_size=14, bold=True, text_color=WHITE_TEXT)
+    c8_v = tbl8.cell(0, 5); c8_v.merge(tbl8.cell(1, 5))
+    format_cell_native(c8_v, PURPLE_HEADER, "AVERAGED", font_size=14, bold=True, text_color=WHITE_TEXT)
+
+    for i, m_lbl in enumerate(month_cols_kpi):
+        format_cell_native(tbl8.cell(1, 2 + i), PURPLE_HEADER, m_lbl, font_size=13, bold=True, text_color=WHITE_TEXT)
+
+    missed_kpis = {}  # {kpi_key: [(y, m), ...]}
+    kpi_averages = {}
+
+    for row_idx, key in enumerate(metric_keys, start=2):
+        k_cfg = kpi_map.get(key, {"kpi_name": key, "target_value": 90.0, "unit": "%"})
+        t_val, t_unit = k_cfg["target_value"], k_cfg["unit"]
+
+        format_cell_native(tbl8.cell(row_idx, 0), RGBColor(236, 228, 246), k_cfg["kpi_name"], font_size=12, bold=False, text_color=TEXT_BLACK)
+        t_disp = f"≥ {t_val:.1f}" if t_unit == "units" else f"≥ {int(t_val)}%"
+        format_cell_native(tbl8.cell(row_idx, 1), LAVENDER_TARGET, t_disp, font_size=12, bold=False, text_color=TEXT_BLACK)
+
+        valid_vals = []
+        for col_i, (y_num, m_num) in enumerate(quarter_months):
+            val = kpi_actuals[key][col_i]
+            if val is None:
+                format_cell_native(tbl8.cell(row_idx, 2 + col_i), WHITE_TEXT, "-", font_size=13, text_color=TEXT_BLACK)
+            else:
+                valid_vals.append(val)
+                is_met = val >= t_val
+                if not is_met:
+                    missed_kpis.setdefault(key, []).append((y_num, m_num))
+                bg = KPI_GREEN if is_met else KPI_RED
+                disp = f"{val:.1f}" if t_unit == "units" else f"{int(round(val))}%"
+                if not is_met:
+                    disp += "*"
+                format_cell_native(tbl8.cell(row_idx, 2 + col_i), bg, disp, font_size=13, bold=not is_met, text_color=TEXT_BLACK)
+
+        if valid_vals:
+            avg_v = round(sum(valid_vals) / len(valid_vals), 1) if t_unit == "units" else float(round(sum(valid_vals) / len(valid_vals)))
+            kpi_averages[key] = avg_v
+            avg_met = avg_v >= t_val
+            bg = KPI_GREEN if avg_met else KPI_RED
+            disp = f"{avg_v:.1f}" if t_unit == "units" else f"{int(round(avg_v))}%"
+            format_cell_native(tbl8.cell(row_idx, 5), bg, disp, font_size=13, bold=True, text_color=TEXT_BLACK)
+        else:
+            kpi_averages[key] = None
+            format_cell_native(tbl8.cell(row_idx, 5), WHITE_TEXT, "-", font_size=13, text_color=TEXT_BLACK)
+
+    fn_box = slide8.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.45), Inches(6.72), Inches(4.55), Inches(0.38))
+    fn_box.fill.solid(); fn_box.fill.fore_color.rgb = RGBColor(255, 242, 204)
+    fn_box.line.color.rgb = RGBColor(192, 0, 0); fn_box.line.width = Pt(1.0)
+    p_fn = fn_box.text_frame.paragraphs[0]
+    p_fn.text = "* - Justification will be provided in the following slides."
+    p_fn.font.name, p_fn.font.size, p_fn.font.color.rgb = "Arial", Pt(11), RGBColor(192, 0, 0)
+
+    # -------------------------------------------------------------------------
+    # SLIDES 9+: AUTO-GENERATED CONTRIBUTORS TO MISSED <METRIC>
+    # -------------------------------------------------------------------------
+    short_titles = {
+        "ete_crd_tat": "ETE CRD",
+        "trade_unit": "TRADE CRD",
+        "krs_unit": "KRS CRD",
+        "kgso_ext": "KGSO EXTERNAL",
+        "pi": "PRODUCTIVITY INDEX",
+    }
+    comp_defs = {
+        "ete_crd_tat": [("trade_unit", "TRADE CRD"), ("kgso_ext", "PSC EXTERNAL")],
+        "trade_unit": [("ete_crd_tat", "ETE CRD"), ("kgso_ext", "PSC EXTERNAL")],
+        "krs_unit": [("ete_crd_tat", "ETE CRD"), ("kgso_ext", "PSC EXTERNAL")],
+        "kgso_ext": [("ete_crd_tat", "ETE CRD"), ("trade_unit", "TRADE CRD")],
+    }
+    light_blue_hdr = RGBColor(0, 176, 240)
+    sub_blue_hdr = RGBColor(142, 169, 219)
+    row_alt_blue = RGBColor(217, 225, 242)
+
+    for key in ["ete_crd_tat", "trade_unit", "krs_unit", "kgso_ext", "pi"]:
+        missed_months = missed_kpis.get(key, [])
+        if not missed_months:
+            continue
+
+        k_cfg = kpi_map.get(key, {"kpi_name": key, "target_value": 90.0, "unit": "%"})
+        t_val = k_cfg["target_value"]
+        s_title = short_titles.get(key, k_cfg["kpi_name"].upper())
+
+        # Collect contributor rows per missed month
+        month_blocks = []
+        for (ym_y, ym_m) in missed_months:
+            _, m_days = calendar.monthrange(ym_y, ym_m)
+            m_start, m_end = date(ym_y, ym_m, 1), date(ym_y, ym_m, m_days)
+            df_m = kpi_month_dfs.get((ym_y, ym_m), pd.DataFrame())
+            rows_for_month = []
+
+            for e in all_engineers:
+                u_clean = clean_username(e["username"])
+                if not u_clean or u_clean in muted_users:
+                    continue
+                act_d, res_d = parse_iso_date(e["activation_date"]), parse_iso_date(e["resigned_date"])
+                if not act_d or act_d > m_end:
+                    continue
+                if res_d and res_d < m_start:
+                    continue
+                _, st_name, _, st_target, st_active = resolve_engineer_station(conn, e["id"], e["station_id"], ym_y, ym_m)
+                if not st_active:
+                    continue
+
+                is_resigned_mo = bool(res_d and res_d <= m_end)
+
+                if key == "pi":
+                    u_cals = df_m[df_m["cal_by_clean"] == u_clean] if not df_m.empty else pd.DataFrame()
+                    units = len(u_cals)
+                    fn_norm = normalize_str(e["formal_name"])
+                    shift = e["shift_hours"] if e["shift_hours"] > 0 else 8.0
+                    hrs = df_att_q[(df_att_q["clean_name"] == fn_norm) & (df_att_q["year"] == ym_y) & (df_att_q["month"] == ym_m)]["capped_hours"].sum() if not df_att_q.empty else 0.0
+                    eff_d = hrs / shift
+                    ind_target = e["custom_target_pi"] if e["custom_target_pi"] is not None else st_target
+                    act_pi = round(units / eff_d, 1) if eff_d > 0 else 0.0
+                    if eff_d > 0 and act_pi < ind_target:
+                        just_txt = "Unjustifiable, no containment action required since already resigned." if is_resigned_mo else "Pending justification / containment action."
+                        rows_for_month.append({
+                            "ae": u_clean, "station": st_name, "target": f"{ind_target:.1f}",
+                            "actual": f"{act_pi:.1f}", "units": str(units), "days": f"{eff_d:.1f}",
+                            "just": just_txt, "is_red": True, "sort_val": act_pi
+                        })
+                else:
+                    if df_m.empty:
+                        continue
+                    u_cals = df_m[df_m["cal_by_clean"] == u_clean]
+                    if u_cals.empty:
+                        continue
+                    main_sub = _filter_df_for_kpi_metric(u_cals, key)
+                    pct, met, missed, tot = _calc_cat_stats(main_sub)
+                    if pct is None or pct >= t_val:
+                        continue
+
+                    c1_key, c1_lbl = comp_defs[key][0]
+                    c2_key, c2_lbl = comp_defs[key][1]
+                    c1_pct, c1_met, c1_mis, c1_tot = _calc_cat_stats(_filter_df_for_kpi_metric(u_cals, c1_key))
+                    c2_pct, c2_met, c2_mis, c2_tot = _calc_cat_stats(_filter_df_for_kpi_metric(u_cals, c2_key))
+
+                    if is_resigned_mo:
+                        just_txt = "Unjustifiable, no containment action required since already resigned."
+                        just_red = True
+                    elif (c1_pct is not None and c1_pct >= 90 and c1_tot >= 15) or (c2_pct is not None and c2_pct >= 90 and c2_tot >= 15):
+                        just_txt = f"Prioritized {c1_lbl} and {c2_lbl} orders. High volume contributed to the miss of {s_title} due to resources available."
+                        just_red = False
+                    elif tot <= 15:
+                        just_txt = f"Prioritized other orders. The low quantity of {s_title} units ({tot}) also contributed to a higher weightage impact."
+                        just_red = False
+                    else:
+                        just_txt = "Unjustifiable, pending containment / justification."
+                        just_red = True
+
+                    rows_for_month.append({
+                        "ae": u_clean, "station": st_name,
+                        "m_pct": f"{pct}%", "m_met": str(met), "m_mis": str(missed),
+                        "c1_pct": f"{c1_pct}%" if c1_pct is not None else "N/A", "c1_met": str(c1_met), "c1_mis": str(c1_mis), "c1_ok": (c1_pct is None or c1_pct >= 90),
+                        "c2_pct": f"{c2_pct}%" if c2_pct is not None else "N/A", "c2_met": str(c2_met), "c2_mis": str(c2_mis), "c2_ok": (c2_pct is None or c2_pct >= 90),
+                        "just": just_txt, "is_red": just_red, "sort_val": pct
+                    })
+
+            rows_for_month.sort(key=lambda x: x["sort_val"])
+            if rows_for_month:
+                month_blocks.append((f"{calendar.month_name[ym_m].upper()} {ym_y}", rows_for_month))
+
+        if not month_blocks:
+            continue
+
+        # Render contributor slides (fit ~18 data rows per slide)
+        slide_c = prs.slides.add_slide(blank_layout)
+        set_slide_background(slide_c, prs, "Grey Wave.png", BG_COLOR)
+        pc = slide_c.shapes.add_textbox(Inches(1.51), Inches(0.35), Inches(6.6), Inches(0.6)).text_frame.paragraphs[0]
+        pc.text = f"CONTRIBUTORS TO MISSED {s_title}"
+        pc.font.name, pc.font.bold, pc.font.size, pc.font.color.rgb = "Arial", True, Pt(24), CORAL_TITLE
+        _add_mini_kpi_summary(slide_c, q_key, k_cfg, month_cols_kpi, kpi_actuals[key], kpi_averages[key])
+
+        curr_y = 1.35
+        for blk_title, blk_rows in month_blocks:
+            # Paginate if block won't fit on current slide
+            est_h = 0.4 + (len(blk_rows) + 3) * 0.22
+            if curr_y > 1.5 and curr_y + est_h > 7.2:
+                slide_c = prs.slides.add_slide(blank_layout)
+                set_slide_background(slide_c, prs, "Grey Wave.png", BG_COLOR)
+                pc = slide_c.shapes.add_textbox(Inches(1.51), Inches(0.35), Inches(6.6), Inches(0.6)).text_frame.paragraphs[0]
+                pc.text = f"CONTRIBUTORS TO MISSED {s_title} (CONT.)"
+                pc.font.name, pc.font.bold, pc.font.size, pc.font.color.rgb = "Arial", True, Pt(24), CORAL_TITLE
+                _add_mini_kpi_summary(slide_c, q_key, k_cfg, month_cols_kpi, kpi_actuals[key], kpi_averages[key])
+                curr_y = 1.35
+
+            p_blk = slide_c.shapes.add_textbox(Inches(0.3), Inches(curr_y), Inches(4.0), Inches(0.35)).text_frame.paragraphs[0]
+            p_blk.text = blk_title
+            p_blk.font.name, p_blk.font.bold, p_blk.font.underline, p_blk.font.size, p_blk.font.color.rgb = "Arial", True, True, Pt(15), CORAL_TITLE
+            curr_y += 0.35
+
+            if key == "pi":
+                n_rows = 2 + len(blk_rows)
+                t_h = min(5.5, 0.23 * n_rows)
+                tbl_c = slide_c.shapes.add_table(n_rows, 7, Inches(0.3), Inches(curr_y), Inches(12.73), Inches(t_h)).table
+                set_native_table_grid_style(tbl_c)
+                c_ws = [Inches(2.1), Inches(1.4), Inches(1.0), Inches(1.0), Inches(0.9), Inches(1.0), Inches(5.33)]
+                for i, w in enumerate(c_ws):
+                    tbl_c.columns[i].width = w
+                c_top = tbl_c.cell(0, 0); c_top.merge(tbl_c.cell(0, 6))
+                format_cell_native(c_top, light_blue_hdr, blk_title, font_size=9, bold=True, text_color=TEXT_BLACK)
+                for i, h_t in enumerate(["AE NAME", "STATION", "TARGET P.I.", "ACTUAL P.I.", "UNITS", "EFF. DAYS", "JUSTIFICATION FOR MISSED P.I."]):
+                    format_cell_native(tbl_c.cell(1, i), light_blue_hdr, h_t, font_size=8, bold=True, text_color=TEXT_BLACK)
+                for r_i, rw in enumerate(blk_rows, start=2):
+                    bg = WHITE_TEXT if r_i % 2 == 0 else row_alt_blue
+                    format_cell_native(tbl_c.cell(r_i, 0), bg, rw["ae"], font_size=7.5, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 1), bg, rw["station"], font_size=7.5, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 2), bg, rw["target"], font_size=7.5, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 3), bg, rw["actual"], font_size=7.5, bold=True, text_color=KPI_RED)
+                    format_cell_native(tbl_c.cell(r_i, 4), bg, rw["units"], font_size=7.5, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 5), bg, rw["days"], font_size=7.5, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 6), bg, rw["just"], font_size=7.5, text_color=KPI_RED if rw["is_red"] else TEXT_BLACK, align=PP_ALIGN.LEFT, margin_left=0.06)
+            else:
+                n_rows = 3 + len(blk_rows)
+                t_h = min(5.5, 0.21 * n_rows)
+                tbl_c = slide_c.shapes.add_table(n_rows, 12, Inches(0.25), Inches(curr_y), Inches(12.83), Inches(t_h)).table
+                set_native_table_grid_style(tbl_c)
+                c_ws = [Inches(1.85), Inches(1.10), Inches(0.55), Inches(0.52), Inches(0.58), Inches(0.55), Inches(0.52), Inches(0.58), Inches(0.55), Inches(0.52), Inches(0.58), Inches(4.93)]
+                for i, w in enumerate(c_ws):
+                    tbl_c.columns[i].width = w
+
+                c_top = tbl_c.cell(0, 0); c_top.merge(tbl_c.cell(0, 11))
+                format_cell_native(c_top, light_blue_hdr, blk_title, font_size=8.5, bold=True, text_color=TEXT_BLACK)
+
+                c_ae = tbl_c.cell(1, 0); c_ae.merge(tbl_c.cell(2, 0))
+                format_cell_native(c_ae, light_blue_hdr, "AE NAME", font_size=8, bold=True, text_color=TEXT_BLACK)
+                c_st = tbl_c.cell(1, 1); c_st.merge(tbl_c.cell(2, 1))
+                format_cell_native(c_st, light_blue_hdr, "STATION", font_size=8, bold=True, text_color=TEXT_BLACK)
+
+                c_g1 = tbl_c.cell(1, 2); c_g1.merge(tbl_c.cell(1, 4))
+                format_cell_native(c_g1, light_blue_hdr, f"{s_title} ≥ {int(t_val)}%", font_size=7.5, bold=True, text_color=TEXT_BLACK)
+                c_g2 = tbl_c.cell(1, 5); c_g2.merge(tbl_c.cell(1, 7))
+                format_cell_native(c_g2, light_blue_hdr, comp_defs[key][0][1], font_size=7.5, bold=True, text_color=TEXT_BLACK)
+                c_g3 = tbl_c.cell(1, 8); c_g3.merge(tbl_c.cell(1, 10))
+                format_cell_native(c_g3, light_blue_hdr, comp_defs[key][1][1], font_size=7.5, bold=True, text_color=TEXT_BLACK)
+                c_ju = tbl_c.cell(1, 11); c_ju.merge(tbl_c.cell(2, 11))
+                format_cell_native(c_ju, light_blue_hdr, f"JUSTIFICATION FOR MISSED {s_title}", font_size=7.5, bold=True, text_color=TEXT_BLACK)
+
+                for blk_col in [2, 5, 8]:
+                    format_cell_native(tbl_c.cell(2, blk_col), sub_blue_hdr if blk_col == 2 else light_blue_hdr, "CRD", font_size=7, bold=True, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(2, blk_col + 1), sub_blue_hdr if blk_col == 2 else light_blue_hdr, "MEET", font_size=7, bold=True, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(2, blk_col + 2), sub_blue_hdr if blk_col == 2 else light_blue_hdr, "MISSED", font_size=7, bold=True, text_color=TEXT_BLACK)
+
+                for r_i, rw in enumerate(blk_rows, start=3):
+                    bg = WHITE_TEXT if r_i % 2 == 1 else row_alt_blue
+                    format_cell_native(tbl_c.cell(r_i, 0), bg, rw["ae"], font_size=7, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 1), bg, rw["station"], font_size=7, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 2), RGBColor(217, 225, 242), rw["m_pct"], font_size=7, bold=True, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 3), RGBColor(217, 225, 242), rw["m_met"], font_size=7, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 4), RGBColor(217, 225, 242), rw["m_mis"], font_size=7, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 5), bg, rw["c1_pct"], font_size=7, text_color=KPI_GREEN if rw["c1_ok"] else KPI_RED)
+                    format_cell_native(tbl_c.cell(r_i, 6), bg, rw["c1_met"], font_size=7, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 7), bg, rw["c1_mis"], font_size=7, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 8), bg, rw["c2_pct"], font_size=7, text_color=KPI_GREEN if rw["c2_ok"] else KPI_RED)
+                    format_cell_native(tbl_c.cell(r_i, 9), bg, rw["c2_met"], font_size=7, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 10), bg, rw["c2_mis"], font_size=7, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 11), bg, rw["just"], font_size=6.8, text_color=KPI_RED if rw["is_red"] else TEXT_BLACK, align=PP_ALIGN.LEFT, margin_left=0.05)
+
+            curr_y += t_h + 0.25
+
+    # -------------------------------------------------------------------------
+    # FINAL SLIDE: THANK YOU
+    # -------------------------------------------------------------------------
+    slide_end = prs.slides.add_slide(blank_layout)
+    set_slide_background(slide_end, prs, "Grey Wave.png", BG_COLOR)
+
+    p_end = slide_end.shapes.add_textbox(Inches(1.0), Inches(3.1), Inches(11.33), Inches(1.5)).text_frame.paragraphs[0]
+    p_end.text = "Thank You"
+    p_end.font.name, p_end.font.size, p_end.font.color.rgb = "Arial", Pt(56), WHITE_TEXT
+    p_end.alignment = PP_ALIGN.CENTER
+
+    p_end_sub = slide_end.shapes.add_textbox(Inches(9.5), Inches(6.95), Inches(3.6), Inches(0.35)).text_frame.paragraphs[0]
+    p_end_sub.text = "Brought to you by Pentrac Itron"
+    p_end_sub.font.name, p_end_sub.font.size, p_end_sub.font.italic, p_end_sub.font.color.rgb = "Arial", Pt(11), True, CORAL_TITLE
+    p_end_sub.alignment = PP_ALIGN.RIGHT
 
     output_stream = io.BytesIO()
     prs.save(output_stream)
