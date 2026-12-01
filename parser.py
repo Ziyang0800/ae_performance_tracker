@@ -149,34 +149,26 @@ def ingest_calibrations(file_stream):
     cat_col = _resolve_col(cols, ["category", "cat"], "Category")
     mos_col = _resolve_col(cols, ["mos"], "MOS")
     sender_col = _resolve_col(cols, ["senderdept", "sender dept", "sender_dept", "department", "sender"], None)
-    
-    # Resolves SSDDATE as first priority for CRD
     crd_col = _resolve_col(cols, ["ssddate", "ssd date", "ssd_date", "crd", "crd date", "crd_date", "customer required date", "cust req date"], None)
 
     if cal_by_col not in df.columns:
         raise ValueError("Calibration file must contain 'CalBy' column.")
 
-    # Determine effective date: CalDate first, fallback to Failed Date
-        # Determine effective date: Failed Date TAKES PRIORITY over CalDate
-        raw_cal_series = pd.to_datetime(df[cal_date_col],
-                                        errors="coerce") if cal_date_col and cal_date_col in df.columns else pd.Series(
-            pd.NaT, index=df.index)
-        raw_fail_series = pd.to_datetime(df[failed_date_col],
-                                         errors="coerce") if failed_date_col and failed_date_col in df.columns else pd.Series(
-            pd.NaT, index=df.index)
+    raw_cal_series = pd.to_datetime(df[cal_date_col], errors="coerce") if cal_date_col and cal_date_col in df.columns else pd.Series(pd.NaT, index=df.index)
+    raw_fail_series = pd.to_datetime(df[failed_date_col], errors="coerce") if failed_date_col and failed_date_col in df.columns else pd.Series(pd.NaT, index=df.index)
 
-        # Failed date first, fallback to CalDate
-        df["_eff_date"] = raw_fail_series.combine_first(raw_cal_series)
+    # STRICT RULE: Failed Date TAKES COMPLETE PRECEDENCE
+    eff_series = raw_fail_series.combine_first(raw_cal_series)
+    df["_eff_date"] = eff_series
+
     df = df.dropna(subset=[cal_by_col, "_eff_date"])
-
     if df.empty:
-        raise ValueError("No valid rows found with CalBy and either CalDate or Failed Date.")
+        raise ValueError("No valid rows found with CalBy and either Failed Date or CalDate.")
 
     conn = get_connection()
     try:
         cur = conn.cursor()
 
-        # Ensure crd_date, actual_cal_date, and failed_date columns exist in SQLite
         cur.execute("PRAGMA table_info(calibrations)")
         cal_cols_db = [r[1].lower() for r in cur.fetchall()]
         if "crd_date" not in cal_cols_db:
@@ -197,57 +189,17 @@ def ingest_calibrations(file_stream):
         records = []
         for _, r in df.iterrows():
             eff_dt = r["_eff_date"]
+            
+            raw_c = pd.to_datetime(r[cal_date_col], errors="coerce") if cal_date_col and cal_date_col in df.columns else pd.NaT
+            raw_f = pd.to_datetime(r[failed_date_col], errors="coerce") if failed_date_col and failed_date_col in df.columns else pd.NaT
 
-            raw_c = pd.to_datetime(r[cal_date_col],
-                                   errors="coerce") if cal_date_col and cal_date_col in df.columns else pd.NaT
-            raw_f = pd.to_datetime(r[failed_date_col],
-                                   errors="coerce") if failed_date_col and failed_date_col in df.columns else pd.NaT
-
-            # If Failed Date is available, that is the final status & value:
-            # - Failed Date is populated
-            # - Calibration Date is blank (None)
+            # RULE: If failed date is present, it's strictly Failed. CalDate is ignored.
             if pd.notna(raw_f):
                 actual_cal_str = None
                 failed_str = raw_f.strftime("%Y-%m-%d")
             else:
                 actual_cal_str = raw_c.strftime("%Y-%m-%d") if pd.notna(raw_c) else None
                 failed_str = None
-
-            sender_val = str(r[sender_col]).strip() if sender_col and sender_col in df.columns and pd.notna(
-                r[sender_col]) else ""
-            model_val = str(r[model_id_col]).strip().upper() if model_id_col in df.columns and pd.notna(
-                r[model_id_col]) else ""
-            serial_val = str(r[serial_no_col]).strip() if serial_no_col in df.columns and pd.notna(
-                r[serial_no_col]) else ""
-            cat_val = str(r[cat_col]).strip() if cat_col in df.columns and pd.notna(r[cat_col]) else ""
-            svc_val = _safe_int(r[service_id_col], 0) if service_id_col in df.columns else 0
-            mos_val = _safe_int(r[mos_col], 0) if mos_col in df.columns else 0
-
-            crd_val = None
-            if crd_col and crd_col in df.columns and pd.notna(r[crd_col]):
-                try:
-                    crd_ts = pd.to_datetime(r[crd_col], errors="coerce")
-                    if pd.notna(crd_ts):
-                        crd_val = crd_ts.strftime("%Y-%m-%d")
-                except Exception:
-                    crd_val = None
-
-            records.append((
-                svc_val,
-                model_val,
-                serial_val,
-                eff_dt.strftime("%Y-%m-%d"),
-                actual_cal_str,
-                failed_str,
-                crd_val,
-                int(eff_dt.day),
-                int(eff_dt.month),
-                int(eff_dt.year),
-                str(r[cal_by_col]).strip(),
-                cat_val,
-                mos_val,
-                sender_val
-            ))
 
             sender_val = str(r[sender_col]).strip() if sender_col and sender_col in df.columns and pd.notna(r[sender_col]) else ""
             model_val = str(r[model_id_col]).strip().upper() if model_id_col in df.columns and pd.notna(r[model_id_col]) else ""
@@ -289,7 +241,7 @@ def ingest_calibrations(file_stream):
         """, records)
 
         conn.commit()
-        print(f"--> [Calibrations] Successfully stored {len(records)} units (including failed units) for {len(unique_months)} month(s).")
+        print(f"--> [Calibrations] Successfully stored {len(records)} units for {len(unique_months)} month(s).")
         return len(records)
     finally:
         conn.close()
@@ -321,13 +273,10 @@ def ingest_rejections(file_stream):
     df[date_col] = pd.to_datetime(df[date_col], errors="coerce")
     df = df.dropna(subset=[date_col])
 
-    # Capture periods BEFORE filtering out "wrong reject" / non-rejected rows
-    # so a corrected re-upload with 0 valid errors properly clears stale mistakes.
     df["y"] = df[date_col].dt.year
     df["m"] = df[date_col].dt.month
     unique_periods = df[["y", "m"]].drop_duplicates().values.tolist()
 
-    # 1. FILTER OUT NON-REJECTIONS & "WRONG REJECT" ENTRIES
     if status_col and status_col in df.columns:
         df = df[df[status_col].astype(str).str.strip().str.lower() == "rejected"]
 
@@ -338,7 +287,6 @@ def ingest_rejections(file_stream):
     try:
         cur = conn.cursor()
 
-        # 2. PROPERLY DELETE FROM BOTH TABLES TO PREVENT GHOST MISTAKES
         for y, m in unique_periods:
             cur.execute("DELETE FROM rejection_logs WHERE reject_year = ? AND reject_month = ?", (int(y), int(m)))
             cur.execute("DELETE FROM quality_logs WHERE year = ? AND month = ?", (int(y), int(m)))
@@ -367,7 +315,6 @@ def ingest_rejections(file_stream):
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, records)
 
-        # 3. SYNC TO QUALITY_LOGS (ONLY FOR TRACKED ROSTER MEMBERS)
         for y, m in unique_periods:
             month_df = df[(df["y"] == y) & (df["m"] == m)]
             if month_df.empty:

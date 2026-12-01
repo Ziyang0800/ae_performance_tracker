@@ -481,22 +481,30 @@ def dashboard():
         raw_att_list = [str(att_map.get(d, "-")) for d in days_list]
         working_flags = [is_working_day_status(raw_att_list[i]) for i in range(num_days)]
 
+        # BACKWARD MOVEMENT: Non-working day outputs move BACKWARD to nearest preceding working day
         adj_out_list = list(raw_out_list)
-        carry = 0
+        first_work_idx = next((i for i, w in enumerate(working_flags) if w), None)
+
         for i in range(num_days):
-            if not working_flags[i]:
-                if adj_out_list[i] > 0:
-                    carry += adj_out_list[i]
-                    adj_out_list[i] = 0
-            else:
-                if carry > 0:
-                    adj_out_list[i] += carry
-                    carry = 0
-        if carry > 0:
-            for i in range(num_days - 1, -1, -1):
-                if working_flags[i]:
-                    adj_out_list[i] += carry
-                    break
+            if not working_flags[i] and adj_out_list[i] > 0:
+                val_to_move = adj_out_list[i]
+                adj_out_list[i] = 0
+
+                # Look backwards for the nearest working day
+                target_idx = None
+                for prev_i in range(i - 1, -1, -1):
+                    if working_flags[prev_i]:
+                        target_idx = prev_i
+                        break
+
+                # If no preceding working day in this month, attach to first working day
+                if target_idx is None:
+                    target_idx = first_work_idx
+
+                if target_idx is not None:
+                    adj_out_list[target_idx] += val_to_move
+                else:
+                    adj_out_list[i] = val_to_move
 
         formatted_att_list = [
             "" if (raw_att_list[i] in ["NW", "-", "0", "0.0", "", "None"]) and not working_flags[i] else raw_att_list[i]
@@ -803,9 +811,12 @@ def export_engineer_calibrations(eng_id):
     has_failed = "failed_date" in cal_cols
     crd_dt_expr = "crd_date" if "crd_date" in cal_cols else "NULL"
 
+    # STRICT RULE:
+    # If failed_date exists: Status='Failed', Failed Date=failed_date, Calibration Date=NULL
+    # Otherwise: Status='Calibrated', Failed Date=NULL, Calibration Date=actual_cal_date/cal_date
     if has_failed:
         status_expr = "CASE WHEN failed_date IS NOT NULL AND TRIM(failed_date) != '' THEN 'Failed' ELSE 'Calibrated' END"
-        fail_dt_expr = "failed_date"
+        fail_dt_expr = "CASE WHEN failed_date IS NOT NULL AND TRIM(failed_date) != '' THEN failed_date ELSE NULL END"
         cal_dt_expr = f"CASE WHEN failed_date IS NOT NULL AND TRIM(failed_date) != '' THEN NULL ELSE {'actual_cal_date' if has_actual else 'cal_date'} END"
     else:
         status_expr = "'Calibrated'"
@@ -813,25 +824,26 @@ def export_engineer_calibrations(eng_id):
         cal_dt_expr = "actual_cal_date" if has_actual else "cal_date"
 
     query = f"""
-            SELECT 
-                service_id as [Service ID], 
-                model_id as [Model ID], 
-                serial_no as [Serial No], 
-                {status_expr} as [Status],
-                {cal_dt_expr} as [Calibration Date], 
-                {fail_dt_expr} as [Failed Date],
-                {crd_dt_expr} as [CRD (SSDDATE)],
-                category as [Category], 
-                CASE WHEN mos = 1 THEN 'Met' ELSE 'Late' END as [TAT Status (MOS)], 
-                sender_dept as [Sender Dept]
-            FROM calibrations 
-            WHERE LOWER(TRIM(cal_by)) = LOWER(TRIM(?)) 
-            ORDER BY cal_date DESC, id DESC
-        """
+        SELECT 
+            service_id as [Service ID], 
+            model_id as [Model ID], 
+            serial_no as [Serial No], 
+            {status_expr} as [Status],
+            {cal_dt_expr} as [Calibration Date], 
+            {fail_dt_expr} as [Failed Date],
+            {crd_dt_expr} as [CRD (SSDDATE)],
+            cal_month as [Month],
+            cal_year as [Year],
+            category as [Category], 
+            CASE WHEN mos = 1 THEN 'Met' ELSE 'Late' END as [TAT Status (MOS)], 
+            sender_dept as [Sender Dept]
+        FROM calibrations 
+        WHERE LOWER(TRIM(cal_by)) = LOWER(TRIM(?)) 
+        ORDER BY cal_date DESC, id DESC
+    """
     df_cals = pd.read_sql(query, conn, params=[u])
     conn.close()
 
-    # Clean date formatting
     for d_col in ["Calibration Date", "Failed Date", "CRD (SSDDATE)"]:
         if d_col in df_cals.columns:
             df_cals[d_col] = df_cals[d_col].apply(
@@ -844,10 +856,8 @@ def export_engineer_calibrations(eng_id):
     white_font = Font(name="Arial", size=10, bold=True, color="FFFFFF")
     reg_font = Font(name="Arial", size=9)
     center = Alignment(horizontal="center", vertical="center")
-    thin_border = Border(
-        left=Side(style='thin', color='B0C4DE'), right=Side(style='thin', color='B0C4DE'),
-        top=Side(style='thin', color='B0C4DE'), bottom=Side(style='thin', color='B0C4DE')
-    )
+    thin_border = Border(left=Side(style='thin', color='B0C4DE'), right=Side(style='thin', color='B0C4DE'),
+                         top=Side(style='thin', color='B0C4DE'), bottom=Side(style='thin', color='B0C4DE'))
 
     ws.append(list(df_cals.columns))
     for c_i in range(1, len(df_cals.columns) + 1):
@@ -889,9 +899,17 @@ def export_station_calibrations(station_name):
     has_failed = "failed_date" in cal_cols
     crd_dt_expr = "crd_date" if "crd_date" in cal_cols else "NULL"
 
+    st_row = conn.execute("SELECT id, name FROM stations WHERE UPPER(TRIM(name)) = UPPER(TRIM(?))",
+                          (station_name,)).fetchone()
+    if not st_row:
+        conn.close()
+        flash("Station not found.", "danger")
+        return redirect(url_for("history", mode="station"))
+
+    st_id = st_row["id"]
     if has_failed:
         status_expr = "CASE WHEN c.failed_date IS NOT NULL AND TRIM(c.failed_date) != '' THEN 'Failed' ELSE 'Calibrated' END"
-        fail_dt_expr = "c.failed_date"
+        fail_dt_expr = "CASE WHEN c.failed_date IS NOT NULL AND TRIM(c.failed_date) != '' THEN c.failed_date ELSE NULL END"
         cal_dt_expr = f"CASE WHEN c.failed_date IS NOT NULL AND TRIM(c.failed_date) != '' THEN NULL ELSE {'c.actual_cal_date' if has_actual else 'c.cal_date'} END"
     else:
         status_expr = "'Calibrated'"
@@ -899,28 +917,30 @@ def export_station_calibrations(station_name):
         cal_dt_expr = "c.actual_cal_date" if has_actual else "c.cal_date"
 
     query = f"""
-            SELECT 
-                c.service_id as [Service ID], 
-                c.model_id as [Model ID], 
-                c.serial_no as [Serial No], 
-                {status_expr} as [Status],
-                {cal_dt_expr} as [Calibration Date], 
-                {fail_dt_expr} as [Failed Date],
-                {crd_dt_expr} as [CRD (SSDDATE)],
-                c.cal_by as [Calibrated By],
-                e.formal_name as [Engineer Name],
-                c.category as [Category], 
-                CASE WHEN c.mos = 1 THEN 'Met' ELSE 'Late' END as [TAT Status (MOS)], 
-                c.sender_dept as [Sender Dept]
-            FROM calibrations c
-            LEFT JOIN engineers e ON LOWER(TRIM(c.cal_by)) = LOWER(TRIM(e.username))
-            WHERE e.id IN (
-                SELECT engineer_id FROM engineer_station_history WHERE station_id = ?
-                UNION
-                SELECT id FROM engineers WHERE station_id = ?
-            )
-            ORDER BY c.cal_date DESC, c.id DESC
-        """
+        SELECT 
+            c.service_id as [Service ID], 
+            c.model_id as [Model ID], 
+            c.serial_no as [Serial No], 
+            {status_expr} as [Status],
+            {cal_dt_expr} as [Calibration Date], 
+            {fail_dt_expr} as [Failed Date],
+            {crd_dt_expr} as [CRD (SSDDATE)],
+            c.cal_month as [Month],
+            c.cal_year as [Year],
+            c.cal_by as [Calibrated By],
+            e.formal_name as [Engineer Name],
+            c.category as [Category], 
+            CASE WHEN c.mos = 1 THEN 'Met' ELSE 'Late' END as [TAT Status (MOS)], 
+            c.sender_dept as [Sender Dept]
+        FROM calibrations c
+        LEFT JOIN engineers e ON LOWER(TRIM(c.cal_by)) = LOWER(TRIM(e.username))
+        WHERE e.id IN (
+            SELECT engineer_id FROM engineer_station_history WHERE station_id = ?
+            UNION
+            SELECT id FROM engineers WHERE station_id = ?
+        )
+        ORDER BY c.cal_date DESC, c.id DESC
+    """
     df_cals = pd.read_sql(query, conn, params=[st_id, st_id])
     conn.close()
 
@@ -936,10 +956,8 @@ def export_station_calibrations(station_name):
     white_font = Font(name="Arial", size=10, bold=True, color="FFFFFF")
     reg_font = Font(name="Arial", size=9)
     center = Alignment(horizontal="center", vertical="center")
-    thin_border = Border(
-        left=Side(style='thin', color='B0C4DE'), right=Side(style='thin', color='B0C4DE'),
-        top=Side(style='thin', color='B0C4DE'), bottom=Side(style='thin', color='B0C4DE')
-    )
+    thin_border = Border(left=Side(style='thin', color='B0C4DE'), right=Side(style='thin', color='B0C4DE'),
+                         top=Side(style='thin', color='B0C4DE'), bottom=Side(style='thin', color='B0C4DE'))
 
     ws.append(list(df_cals.columns))
     for c_i in range(1, len(df_cals.columns) + 1):
@@ -1144,7 +1162,6 @@ def calculate_quarterly_engine(conn, selected_quarter):
                             round(hrs, 1), shift, round(ae_days, 2), fb_grp, "100.0% (Fallback)"
                         ])
 
-        # Map rejections to report_groups
         if not df_r.empty:
             for _, r in df_r.iterrows():
                 r_grp = r["seg_group"]
@@ -1585,7 +1602,7 @@ def export_quarterly_data():
     ])
     for c_i in range(1, 12):
         cell = ws_sum.cell(row=r_idx, column=c_i)
-        cell.fill, cell.font, cell.alignment, cell.border = overall_fill, bold_dark, center, thin_border
+        cell.fill, cell.font, cell.alignment = overall_fill, bold_dark, center, thin_border
 
     ws_cal = wb.create_sheet(title="Calibrations Breakdown")
     ws_cal.append(["Service ID", "Model ID", "Serial No", "Cal Date", "Month", "Year", "CalBy", "Category", "MOS",
@@ -2114,12 +2131,14 @@ def upload_inspect():
             raw_f_s = pd.to_datetime(df_cal[fail_date_col],
                                      errors="coerce") if fail_date_col and fail_date_col in df_cal.columns else pd.Series(
                 pd.NaT, index=df_cal.index)
-            df_cal["_effective_date"] = raw_c_s.combine_first(raw_f_s)
+
+            # Failed Date takes complete priority
+            df_cal["_effective_date"] = raw_f_s.combine_first(raw_c_s)
 
             df_cal = df_cal.dropna(subset=[cal_by_col, "_effective_date"])
             if df_cal.empty:
                 raise ValueError(
-                    f"Calibration file '{cal_file.filename}' has no valid rows with CalDate or Failed Date.")
+                    f"Calibration file '{cal_file.filename}' has no valid rows with Failed Date or CalDate.")
 
             latest_date = df_cal["_effective_date"].max()
             period_label = f"{calendar.month_name[latest_date.month]} {latest_date.year}"
