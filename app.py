@@ -799,29 +799,35 @@ def export_engineer_calibrations(eng_id):
     cur.execute("PRAGMA table_info(calibrations)")
     cal_cols = [r["name"].lower() for r in cur.fetchall()]
 
-    cal_dt_expr = "actual_cal_date" if "actual_cal_date" in cal_cols else "cal_date"
-    fail_dt_expr = "failed_date" if "failed_date" in cal_cols else "NULL"
+    has_actual = "actual_cal_date" in cal_cols
+    has_failed = "failed_date" in cal_cols
     crd_dt_expr = "crd_date" if "crd_date" in cal_cols else "NULL"
 
+    if has_failed:
+        status_expr = "CASE WHEN failed_date IS NOT NULL AND TRIM(failed_date) != '' THEN 'Failed' ELSE 'Calibrated' END"
+        fail_dt_expr = "failed_date"
+        cal_dt_expr = f"CASE WHEN failed_date IS NOT NULL AND TRIM(failed_date) != '' THEN NULL ELSE {'actual_cal_date' if has_actual else 'cal_date'} END"
+    else:
+        status_expr = "'Calibrated'"
+        fail_dt_expr = "NULL"
+        cal_dt_expr = "actual_cal_date" if has_actual else "cal_date"
+
     query = f"""
-        SELECT 
-            service_id as [Service ID], 
-            model_id as [Model ID], 
-            serial_no as [Serial No], 
-            CASE 
-                WHEN {fail_dt_expr} IS NOT NULL AND TRIM({fail_dt_expr}) != '' THEN 'Failed'
-                ELSE 'Calibrated'
-            END as [Status],
-            {cal_dt_expr} as [Calibration Date], 
-            {fail_dt_expr} as [Failed Date],
-            {crd_dt_expr} as [CRD (SSDDATE)],
-            category as [Category], 
-            CASE WHEN mos = 1 THEN 'Met' ELSE 'Late' END as [TAT Status (MOS)], 
-            sender_dept as [Sender Dept]
-        FROM calibrations 
-        WHERE LOWER(TRIM(cal_by)) = LOWER(TRIM(?)) 
-        ORDER BY cal_date DESC, id DESC
-    """
+            SELECT 
+                service_id as [Service ID], 
+                model_id as [Model ID], 
+                serial_no as [Serial No], 
+                {status_expr} as [Status],
+                {cal_dt_expr} as [Calibration Date], 
+                {fail_dt_expr} as [Failed Date],
+                {crd_dt_expr} as [CRD (SSDDATE)],
+                category as [Category], 
+                CASE WHEN mos = 1 THEN 'Met' ELSE 'Late' END as [TAT Status (MOS)], 
+                sender_dept as [Sender Dept]
+            FROM calibrations 
+            WHERE LOWER(TRIM(cal_by)) = LOWER(TRIM(?)) 
+            ORDER BY cal_date DESC, id DESC
+        """
     df_cals = pd.read_sql(query, conn, params=[u])
     conn.close()
 
@@ -879,44 +885,42 @@ def export_station_calibrations(station_name):
     cur.execute("PRAGMA table_info(calibrations)")
     cal_cols = [r["name"].lower() for r in cur.fetchall()]
 
-    cal_dt_expr = "actual_cal_date" if "actual_cal_date" in cal_cols else "cal_date"
-    fail_dt_expr = "failed_date" if "failed_date" in cal_cols else "NULL"
+    has_actual = "actual_cal_date" in cal_cols
+    has_failed = "failed_date" in cal_cols
     crd_dt_expr = "crd_date" if "crd_date" in cal_cols else "NULL"
 
-    st_row = conn.execute("SELECT id, name FROM stations WHERE UPPER(TRIM(name)) = UPPER(TRIM(?))",
-                          (station_name,)).fetchone()
-    if not st_row:
-        conn.close()
-        flash("Station not found.", "danger")
-        return redirect(url_for("history", mode="station"))
+    if has_failed:
+        status_expr = "CASE WHEN c.failed_date IS NOT NULL AND TRIM(c.failed_date) != '' THEN 'Failed' ELSE 'Calibrated' END"
+        fail_dt_expr = "c.failed_date"
+        cal_dt_expr = f"CASE WHEN c.failed_date IS NOT NULL AND TRIM(c.failed_date) != '' THEN NULL ELSE {'c.actual_cal_date' if has_actual else 'c.cal_date'} END"
+    else:
+        status_expr = "'Calibrated'"
+        fail_dt_expr = "NULL"
+        cal_dt_expr = "c.actual_cal_date" if has_actual else "c.cal_date"
 
-    st_id = st_row["id"]
     query = f"""
-        SELECT 
-            c.service_id as [Service ID], 
-            c.model_id as [Model ID], 
-            c.serial_no as [Serial No], 
-            CASE 
-                WHEN c.{fail_dt_expr} IS NOT NULL AND TRIM(c.{fail_dt_expr}) != '' THEN 'Failed'
-                ELSE 'Calibrated'
-            END as [Status],
-            c.{cal_dt_expr} as [Calibration Date], 
-            c.{fail_dt_expr} as [Failed Date],
-            c.{crd_dt_expr} as [CRD (SSDDATE)],
-            c.cal_by as [Calibrated By],
-            e.formal_name as [Engineer Name],
-            c.category as [Category], 
-            CASE WHEN c.mos = 1 THEN 'Met' ELSE 'Late' END as [TAT Status (MOS)], 
-            c.sender_dept as [Sender Dept]
-        FROM calibrations c
-        LEFT JOIN engineers e ON LOWER(TRIM(c.cal_by)) = LOWER(TRIM(e.username))
-        WHERE e.id IN (
-            SELECT engineer_id FROM engineer_station_history WHERE station_id = ?
-            UNION
-            SELECT id FROM engineers WHERE station_id = ?
-        )
-        ORDER BY c.cal_date DESC, c.id DESC
-    """
+            SELECT 
+                c.service_id as [Service ID], 
+                c.model_id as [Model ID], 
+                c.serial_no as [Serial No], 
+                {status_expr} as [Status],
+                {cal_dt_expr} as [Calibration Date], 
+                {fail_dt_expr} as [Failed Date],
+                {crd_dt_expr} as [CRD (SSDDATE)],
+                c.cal_by as [Calibrated By],
+                e.formal_name as [Engineer Name],
+                c.category as [Category], 
+                CASE WHEN c.mos = 1 THEN 'Met' ELSE 'Late' END as [TAT Status (MOS)], 
+                c.sender_dept as [Sender Dept]
+            FROM calibrations c
+            LEFT JOIN engineers e ON LOWER(TRIM(c.cal_by)) = LOWER(TRIM(e.username))
+            WHERE e.id IN (
+                SELECT engineer_id FROM engineer_station_history WHERE station_id = ?
+                UNION
+                SELECT id FROM engineers WHERE station_id = ?
+            )
+            ORDER BY c.cal_date DESC, c.id DESC
+        """
     df_cals = pd.read_sql(query, conn, params=[st_id, st_id])
     conn.close()
 
