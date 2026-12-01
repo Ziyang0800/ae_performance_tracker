@@ -769,7 +769,7 @@
             document.getElementById('ledgerRowCount').innerText = `${visibleCount} month(s) displayed`;
         }
 
-        // ==========================================
+       // ==========================================
         // WHAT-IF TAT SIMULATOR CLIENT-SIDE ENGINE
         // ==========================================
         const rawLedgerData = {{ sim_history_json | safe }};
@@ -793,10 +793,12 @@
 
         function loadSimulationMonth() {
             const select = document.getElementById('simMonthSelect');
-            const idx = select.value;
+            if (!select || !rawLedgerData || rawLedgerData.length === 0) return;
+            const idx = parseInt(select.value) || 0;
             activeSimMonth = rawLedgerData[idx];
             if (!activeSimMonth) return;
 
+            // Deep copy sim_cats
             simState = JSON.parse(JSON.stringify(activeSimMonth.sim_cats || {}));
             renderSimulationControls();
             calculateSimulation();
@@ -804,36 +806,61 @@
 
         function renderSimulationControls() {
             const container = document.getElementById('simControlsContainer');
+            if (!container) return;
             container.innerHTML = '';
 
-            const catKeys = ["ete", "new", "psc_ext", "psc_int"];
-            catKeys.forEach(k => {
-                const data = simState[k] || { met: 0, total: 0, weight: 15, label: k.toUpperCase() };
-                const hasUnits = data.total > 0;
+            // Order of TAT categories with their standard weights and labels
+            const catMeta = [
+                { key: "ete", label: "ETE", weight: 15 },
+                { key: "new", label: "NEW", weight: 35 },
+                { key: "psc_ext", label: "PSC_EXT", weight: 35 },
+                { key: "psc_int", label: "PSC_INT", weight: 15 }
+            ];
+
+            catMeta.forEach(meta => {
+                const k = meta.key;
+                // Handle case-insensitive keys from simState
+                let data = simState[k] || simState[k.toUpperCase()] || null;
+                if (!data) {
+                    data = { met: 0, total: 0, weight: meta.weight, label: meta.label };
+                    simState[k] = data;
+                }
+
+                const totalUnits = parseInt(data.total) || 0;
+                const metUnits = parseInt(data.met) || 0;
+                const hasUnits = totalUnits > 0;
+                const pct = hasUnits ? Math.round((metUnits / totalUnits) * 100) : null;
 
                 const row = document.createElement('div');
                 row.className = 'mb-3 pb-3 border-bottom';
                 row.innerHTML = `
                     <div class="d-flex justify-content-between align-items-center mb-1">
                         <div>
-                            <strong>${data.label} (${data.weight}%)</strong>
-                            <small class="text-muted ms-2">${hasUnits ? `Total: ${data.total} units` : '<span class="badge bg-secondary">No Units</span>'}</small>
+                            <strong>${data.label || meta.label} (${data.weight || meta.weight}%)</strong>
+                            <small class="ms-2">
+                                ${hasUnits ? `<span class="badge bg-secondary-subtle text-dark border">Total: ${totalUnits} units</span>` : '<span class="badge bg-secondary">No Units</span>'}
+                            </small>
                         </div>
                         <div class="d-flex align-items-center gap-2">
                             <span class="small text-muted">Met:</span>
-                            <input type="number" min="0" max="${data.total}" value="${data.met}" 
-                                   class="form-control form-control-sm text-center fw-bold ${hasUnits ? '' : 'bg-light'}" 
-                                   style="width: 70px;" id="simNum_${k}" ${hasUnits ? '' : 'disabled'}
+                            <input type="number" min="0" max="${totalUnits}" value="${metUnits}"
+                                   class="form-control form-control-sm text-center fw-bold ${hasUnits ? 'border-primary' : 'bg-light'}"
+                                   style="width: 75px;" id="simNum_${k}" ${hasUnits ? '' : 'disabled'}
                                    oninput="updateSimFromInput('${k}', this.value)">
-                            <span class="small fw-bold text-secondary">/ ${data.total}</span>
-                            <span class="badge ${hasUnits ? 'bg-primary' : 'bg-light text-muted'}" style="width: 60px;" id="simPct_${k}">
-                                ${hasUnits ? Math.round((data.met / data.total) * 100) + '%' : 'N/A'}
+                            <span class="small fw-bold text-secondary">/ ${totalUnits}</span>
+                            <span class="badge ${hasUnits ? (pct >= 90 ? 'bg-success' : (pct >= 75 ? 'bg-warning text-dark' : 'bg-danger')) : 'bg-light text-muted border'}"
+                                  style="width: 65px; font-size: 0.85rem;" id="simPct_${k}">
+                                ${hasUnits ? pct + '%' : 'N/A'}
                             </span>
                         </div>
                     </div>
                     ${hasUnits ? `
-                        <input type="range" class="form-range" min="0" max="${data.total}" value="${data.met}" 
-                               id="simRange_${k}" oninput="updateSimFromRange('${k}', this.value)">
+                        <div class="d-flex align-items-center gap-3 mt-2">
+                            <small class="text-muted" style="width: 25px;">0</small>
+                            <input type="range" class="form-range flex-grow-1" min="0" max="${totalUnits}" value="${metUnits}"
+                                   id="simRange_${k}" oninput="updateSimFromRange('${k}', this.value)">
+                            <small class="text-muted" style="width: 25px; text-align: right;">${totalUnits}</small>
+                        </div>
                     ` : ''}
                 `;
                 container.appendChild(row);
@@ -842,18 +869,22 @@
 
         function updateSimFromRange(catKey, val) {
             val = parseInt(val) || 0;
+            if (!simState[catKey]) return;
             simState[catKey].met = val;
-            document.getElementById(`simNum_${catKey}`).value = val;
+            const inputElem = document.getElementById(`simNum_${catKey}`);
+            if (inputElem) inputElem.value = val;
             calculateSimulation();
         }
 
         function updateSimFromInput(catKey, val) {
             val = parseInt(val);
             if (isNaN(val)) val = 0;
+            if (!simState[catKey]) return;
             if (val > simState[catKey].total) val = simState[catKey].total;
             if (val < 0) val = 0;
             simState[catKey].met = val;
-            document.getElementById(`simRange_${catKey}`).value = val;
+            const rangeElem = document.getElementById(`simRange_${catKey}`);
+            if (rangeElem) rangeElem.value = val;
             calculateSimulation();
         }
 
@@ -879,8 +910,12 @@
                     activeWeight += (item.weight / 100);
                     totalSimMet += item.met;
                     totalSimUnits += item.total;
+
                     const badge = document.getElementById(`simPct_${k}`);
-                    if (badge) badge.innerText = `${pct}%`;
+                    if (badge) {
+                        badge.innerText = `${pct}%`;
+                        badge.className = `badge ${pct >= 90 ? 'bg-success' : (pct >= 75 ? 'bg-warning text-dark' : 'bg-danger')}`;
+                    }
                 }
             });
 
@@ -891,21 +926,25 @@
             if (activeWeight > 0) {
                 const simTat = Math.round(weightedSum / activeWeight);
                 document.getElementById('simResultTat').innerText = `${simTat}%`;
-                
+
                 const badge = document.getElementById('simStatusBadge');
-                if (simTat >= 90) {
-                    badge.className = 'badge bg-success';
-                    badge.innerText = 'Target SLA Met (≥90%)';
-                } else {
-                    badge.className = 'badge bg-danger';
-                    badge.innerText = 'Missed Target SLA (<90%)';
+                if (badge) {
+                    if (simTat >= 90) {
+                        badge.className = 'badge bg-success';
+                        badge.innerText = 'Target SLA Met (≥90%)';
+                    } else {
+                        badge.className = 'badge bg-danger';
+                        badge.innerText = 'Missed Target SLA (<90%)';
+                    }
                 }
 
                 if (actualTatVal !== null) {
                     const delta = simTat - actualTatVal;
                     const deltaElem = document.getElementById('simDeltaTat');
-                    deltaElem.innerText = (delta >= 0 ? `+${delta}%` : `${delta}%`);
-                    deltaElem.className = `fw-bold mb-0 ${delta > 0 ? 'text-success' : (delta < 0 ? 'text-danger' : 'text-secondary')}`;
+                    if (deltaElem) {
+                        deltaElem.innerText = (delta >= 0 ? `+${delta}%` : `${delta}%`);
+                        deltaElem.className = `fw-bold mb-0 ${delta > 0 ? 'text-success' : (delta < 0 ? 'text-danger' : 'text-secondary')}`;
+                    }
                 } else {
                     document.getElementById('simDeltaTat').innerText = '0%';
                 }
@@ -915,8 +954,15 @@
             }
         }
 
+        // Initialize when modal is opened or page loaded
         document.addEventListener('DOMContentLoaded', () => {
             initSimulation();
+            const modalElem = document.getElementById('tatSimModal');
+            if (modalElem) {
+                modalElem.addEventListener('show.bs.modal', () => {
+                    loadSimulationMonth();
+                });
+            }
         });
     {% endif %}
 </script>

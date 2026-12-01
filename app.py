@@ -1809,10 +1809,20 @@ def history():
                         act_w += (w / 100.0)
                         tot_met_units += m_cnt
                         tot_tat_units += t_cnt
-                        sim_cats[lbl] = {"met": m_cnt, "total": t_cnt, "weight": w, "label": cat["label"]}
+                        sim_cats[lbl] = {
+                            "met": int(m_cnt),
+                            "total": int(t_cnt),
+                            "weight": float(w),
+                            "label": cat["label"]
+                        }
                     else:
                         cat_scores[lbl], cat_numeric[lbl] = "N/A", None
-                        sim_cats[lbl] = {"met": 0, "total": 0, "weight": w, "label": cat["label"]}
+                        sim_cats[lbl] = {
+                            "met": 0,
+                            "total": 0,
+                            "weight": float(w),
+                            "label": cat["label"]
+                        }
 
                 tat_val = int(round(w_num / act_w)) if act_w > 0 else None
                 tat_str = f"{tot_met_units}/{tot_tat_units} ({tat_val}%)" if tat_val is not None else "N/A"
@@ -1830,7 +1840,6 @@ def history():
                         "tat": tat_str, "tat_num": tat_val,
                         "sim_cats": sim_cats
                     })
-
                 tat_val = int(round(w_num / act_w)) if act_w > 0 else None
                 tat_str = f"{tot_met_units}/{tot_tat_units} ({tat_val}%)" if tat_val is not None else "N/A"
 
@@ -1909,12 +1918,13 @@ def history():
                     "tat_diff": round(avg_tat - 90.0, 1)}
         station_peers_ledger, station_ae_output_datasets, station_ae_pi_datasets = [], [], []
         ledger = list(reversed(ledger))
-        # Build clean, lightweight simulation payload (safe from JSON serialization errors)
+
+        # Build clean simulation JSON directly from the final ledger
         sim_history = []
         for r in ledger:
             sim_history.append({
-                "period_label": r["period_label"],
-                "tat": r["tat"],
+                "period_label": str(r["period_label"]),
+                "tat": str(r["tat"]),
                 "tat_num": r["tat_num"],
                 "sim_cats": r.get("sim_cats", {})
             })
