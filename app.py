@@ -1909,6 +1909,16 @@ def history():
                     "tat_diff": round(avg_tat - 90.0, 1)}
         station_peers_ledger, station_ae_output_datasets, station_ae_pi_datasets = [], [], []
         ledger = list(reversed(ledger))
+        # Build clean, lightweight simulation payload (safe from JSON serialization errors)
+        sim_history = []
+        for r in ledger:
+            sim_history.append({
+                "period_label": r["period_label"],
+                "tat": r["tat"],
+                "tat_num": r["tat_num"],
+                "sim_cats": r.get("sim_cats", {})
+            })
+        sim_history_json = json.dumps(sim_history)
 
     else:
         target_name = request.args.get("target")
@@ -2081,6 +2091,9 @@ def history():
         ledger, chart_units, chart_pis, chart_qualities, chart_tats = [], [], [], [], []
         chart_ete, chart_new, chart_psc_ext, chart_psc_int = [], [], [], []
 
+        sim_history_json = json.dumps([])  # <--- ADD IT RIGHT HERE!
+
+
     conn.close()
     return render_template(
         "history.html", mode=mode, selected_target=selected_target, show_resigned=show_resigned,
@@ -2091,7 +2104,8 @@ def history():
         chart_labels=json.dumps(chart_labels), chart_units=json.dumps(chart_units), chart_pis=json.dumps(chart_pis),
         chart_qualities=json.dumps(chart_qualities), chart_tats=json.dumps(chart_tats),
         chart_ete=json.dumps(chart_ete), chart_new=json.dumps(chart_new), chart_psc_ext=json.dumps(chart_psc_ext),
-        chart_psc_int=json.dumps(chart_psc_int)
+        chart_psc_int=json.dumps(chart_psc_int),
+        sim_history_json=sim_history_json  # <--- ADD THIS LINE
     )
 
 
