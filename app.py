@@ -1793,6 +1793,7 @@ def history():
                 cat_scores, cat_numeric = {}, {}
                 w_num, act_w = 0.0, 0.0
                 tot_met_units, tot_tat_units = 0, 0
+                sim_cats = {}
 
                 for cat in TAT_CATEGORIES:
                     k, w, lbl = cat["key"], cat["weight"], cat["label"].lower()
@@ -1808,8 +1809,27 @@ def history():
                         act_w += (w / 100.0)
                         tot_met_units += m_cnt
                         tot_tat_units += t_cnt
+                        sim_cats[lbl] = {"met": m_cnt, "total": t_cnt, "weight": w, "label": cat["label"]}
                     else:
                         cat_scores[lbl], cat_numeric[lbl] = "N/A", None
+                        sim_cats[lbl] = {"met": 0, "total": 0, "weight": w, "label": cat["label"]}
+
+                tat_val = int(round(w_num / act_w)) if act_w > 0 else None
+                tat_str = f"{tot_met_units}/{tot_tat_units} ({tat_val}%)" if tat_val is not None else "N/A"
+
+                if units > 0 or hrs > 0:
+                    ledger.append({
+                        "year": yr, "month_num": mo, "period_label": f"{calendar.month_name[mo]} {yr}",
+                        "station": st_name, "transfer_note": transfer_note, "target_pi": ind_target,
+                        "units": units, "hours": round(hrs, 1), "equiv_days": equiv_days,
+                        "pi": pi, "pi_met": pi >= ind_target, "mistakes": mistakes, "quality": quality,
+                        "ete": cat_scores.get("ete", "N/A"), "ete_num": cat_numeric.get("ete"),
+                        "new": cat_scores.get("new", "N/A"), "new_num": cat_numeric.get("new"),
+                        "psc_ext": cat_scores.get("psc_ext", "N/A"), "psc_ext_num": cat_numeric.get("psc_ext"),
+                        "psc_int": cat_scores.get("psc_int", "N/A"), "psc_int_num": cat_numeric.get("psc_int"),
+                        "tat": tat_str, "tat_num": tat_val,
+                        "sim_cats": sim_cats
+                    })
 
                 tat_val = int(round(w_num / act_w)) if act_w > 0 else None
                 tat_str = f"{tot_met_units}/{tot_tat_units} ({tat_val}%)" if tat_val is not None else "N/A"

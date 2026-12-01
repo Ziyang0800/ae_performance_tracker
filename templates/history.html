@@ -11,8 +11,26 @@
     .badge-soft-green { background-color: #d1e7dd; color: #0f5132; font-weight: bold; border: 1px solid #badbcc; }
     .badge-soft-amber { background-color: #fff3cd; color: #664d03; font-weight: bold; border: 1px solid #ffecb5; }
     .badge-soft-red   { background-color: #f8d7da; color: #842029; font-weight: bold; border: 1px solid #f5c2c7; }
+
+    /* Floating Action Button (FAB) for Simulator */
+    .fab-simulate {
+        position: fixed;
+        bottom: 30px;
+        right: 30px;
+        z-index: 1050;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+        border-radius: 50px;
+        padding: 12px 24px;
+        font-weight: bold;
+        transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+    .fab-simulate:hover {
+        transform: translateY(-3px) scale(1.03);
+        box-shadow: 0 12px 24px rgba(0, 0, 0, 0.3);
+    }
+
     @media print {
-        nav, .navbar, .btn, form, select, .btn-group, #rosterSearch, .nav-tabs {
+        nav, .navbar, .btn, form, select, .btn-group, #rosterSearch, .nav-tabs, .fab-simulate, .modal {
             display: none !important;
         }
         body {
@@ -119,7 +137,7 @@
             <div class="bg-light p-3 rounded shadow-sm h-100">
                 <small class="text-muted fw-bold d-block mb-1">TOTAL OUTPUT</small>
                 <h3 class="fw-bold text-primary mb-0">{{ lifetime.total_units }}</h3>
-                <small style="color: #495057;">units calibrated</small>
+                <small style="color: #495057;">units calibrated / failed</small>
             </div>
         </div>
         <div class="col">
@@ -350,6 +368,77 @@
                 {% endfor %}
             </tbody>
         </table>
+    </div>
+</div>
+
+<!-- FLOATING ACTION BUTTON (SIMULATE TAT) -->
+<button type="button" class="btn btn-primary fab-simulate" data-bs-toggle="modal" data-bs-target="#tatSimModal">
+    🧮 Simulate TAT What-If
+</button>
+
+<!-- SIMULATION MODAL -->
+<div class="modal fade" id="tatSimModal" tabindex="-1" aria-labelledby="tatSimModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content shadow border-0">
+            <div class="modal-header bg-dark text-white">
+                <h5 class="modal-title fw-bold" id="tatSimModalLabel">
+                    🧮 What-If TAT Simulator &mdash; {{ profile.title }}
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4">
+                <div class="d-flex justify-content-between align-items-center mb-4 pb-2 border-bottom">
+                    <div>
+                        <label class="form-label fw-bold text-secondary mb-1">Select Historical Month to Simulate:</label>
+                        <select id="simMonthSelect" class="form-select form-select-sm fw-bold border-primary" style="width: 250px;" onchange="loadSimulationMonth()">
+                            <!-- Populated dynamically via JS -->
+                        </select>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" onclick="resetCurrentSimulation()">
+                        ↺ Reset to Actuals
+                    </button>
+                </div>
+
+                <!-- Live Score Cards -->
+                <div class="row g-3 text-center mb-4">
+                    <div class="col-md-4">
+                        <div class="p-3 bg-light rounded border">
+                            <small class="text-muted fw-bold d-block mb-1">ACTUAL TAT</small>
+                            <h3 class="fw-bold mb-0" id="simActualTat">-</h3>
+                            <small class="text-muted" id="simActualMetTotal">-</small>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="p-3 rounded border" id="simTargetCard" style="background-color: #f8f9fa;">
+                            <small class="text-muted fw-bold d-block mb-1">SIMULATED TAT</small>
+                            <h3 class="fw-bold mb-0" id="simResultTat">-</h3>
+                            <span class="badge mt-1" id="simStatusBadge">-</span>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="p-3 bg-light rounded border">
+                            <small class="text-muted fw-bold d-block mb-1">VARIANCE (Δ)</small>
+                            <h3 class="fw-bold mb-0" id="simDeltaTat">-</h3>
+                            <small class="text-muted">Target SLA &ge; 90%</small>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Category Sliders & Controls -->
+                <div class="card p-3 border-0 bg-light rounded">
+                    <h6 class="fw-bold text-dark mb-3">Adjust Category Units Met (SLA = 1):</h6>
+                    <div id="simControlsContainer">
+                        <!-- Populated by JS -->
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer bg-light">
+                <small class="text-muted me-auto">
+                    Formula: Weighted avg of active categories: ETE (15%), NEW (35%), PSC_EXT (35%), PSC_INT (15%).
+                </small>
+                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+            </div>
+        </div>
     </div>
 </div>
 
@@ -679,6 +768,156 @@
 
             document.getElementById('ledgerRowCount').innerText = `${visibleCount} month(s) displayed`;
         }
+
+        // ==========================================
+        // WHAT-IF TAT SIMULATOR CLIENT-SIDE ENGINE
+        // ==========================================
+        const rawLedgerData = {{ ledger | tojson | safe }};
+        let activeSimMonth = null;
+        let simState = {};
+
+        function initSimulation() {
+            const select = document.getElementById('simMonthSelect');
+            if (!select || !rawLedgerData || rawLedgerData.length === 0) return;
+            select.innerHTML = '';
+
+            rawLedgerData.forEach((row, idx) => {
+                const opt = document.createElement('option');
+                opt.value = idx;
+                opt.text = `${row.period_label} (Actual TAT: ${row.tat})`;
+                select.appendChild(opt);
+            });
+
+            loadSimulationMonth();
+        }
+
+        function loadSimulationMonth() {
+            const select = document.getElementById('simMonthSelect');
+            const idx = select.value;
+            activeSimMonth = rawLedgerData[idx];
+            if (!activeSimMonth) return;
+
+            simState = JSON.parse(JSON.stringify(activeSimMonth.sim_cats || {}));
+            renderSimulationControls();
+            calculateSimulation();
+        }
+
+        function renderSimulationControls() {
+            const container = document.getElementById('simControlsContainer');
+            container.innerHTML = '';
+
+            const catKeys = ["ete", "new", "psc_ext", "psc_int"];
+            catKeys.forEach(k => {
+                const data = simState[k] || { met: 0, total: 0, weight: 15, label: k.toUpperCase() };
+                const hasUnits = data.total > 0;
+
+                const row = document.createElement('div');
+                row.className = 'mb-3 pb-3 border-bottom';
+                row.innerHTML = `
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <div>
+                            <strong>${data.label} (${data.weight}%)</strong>
+                            <small class="text-muted ms-2">${hasUnits ? `Total: ${data.total} units` : '<span class="badge bg-secondary">No Units</span>'}</small>
+                        </div>
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="small text-muted">Met:</span>
+                            <input type="number" min="0" max="${data.total}" value="${data.met}" 
+                                   class="form-control form-control-sm text-center fw-bold ${hasUnits ? '' : 'bg-light'}" 
+                                   style="width: 70px;" id="simNum_${k}" ${hasUnits ? '' : 'disabled'}
+                                   oninput="updateSimFromInput('${k}', this.value)">
+                            <span class="small fw-bold text-secondary">/ ${data.total}</span>
+                            <span class="badge ${hasUnits ? 'bg-primary' : 'bg-light text-muted'}" style="width: 60px;" id="simPct_${k}">
+                                ${hasUnits ? Math.round((data.met / data.total) * 100) + '%' : 'N/A'}
+                            </span>
+                        </div>
+                    </div>
+                    ${hasUnits ? `
+                        <input type="range" class="form-range" min="0" max="${data.total}" value="${data.met}" 
+                               id="simRange_${k}" oninput="updateSimFromRange('${k}', this.value)">
+                    ` : ''}
+                `;
+                container.appendChild(row);
+            });
+        }
+
+        function updateSimFromRange(catKey, val) {
+            val = parseInt(val) || 0;
+            simState[catKey].met = val;
+            document.getElementById(`simNum_${catKey}`).value = val;
+            calculateSimulation();
+        }
+
+        function updateSimFromInput(catKey, val) {
+            val = parseInt(val);
+            if (isNaN(val)) val = 0;
+            if (val > simState[catKey].total) val = simState[catKey].total;
+            if (val < 0) val = 0;
+            simState[catKey].met = val;
+            document.getElementById(`simRange_${catKey}`).value = val;
+            calculateSimulation();
+        }
+
+        function resetCurrentSimulation() {
+            if (!activeSimMonth) return;
+            simState = JSON.parse(JSON.stringify(activeSimMonth.sim_cats || {}));
+            renderSimulationControls();
+            calculateSimulation();
+        }
+
+        function calculateSimulation() {
+            let weightedSum = 0;
+            let activeWeight = 0;
+            let totalSimMet = 0;
+            let totalSimUnits = 0;
+
+            const catKeys = ["ete", "new", "psc_ext", "psc_int"];
+            catKeys.forEach(k => {
+                const item = simState[k];
+                if (item && item.total > 0) {
+                    const pct = Math.round((item.met / item.total) * 100);
+                    weightedSum += pct * (item.weight / 100);
+                    activeWeight += (item.weight / 100);
+                    totalSimMet += item.met;
+                    totalSimUnits += item.total;
+                    const badge = document.getElementById(`simPct_${k}`);
+                    if (badge) badge.innerText = `${pct}%`;
+                }
+            });
+
+            const actualTatVal = activeSimMonth ? activeSimMonth.tat_num : null;
+            document.getElementById('simActualTat').innerText = actualTatVal !== null ? `${actualTatVal}%` : 'N/A';
+            document.getElementById('simActualMetTotal').innerText = activeSimMonth ? activeSimMonth.tat : '';
+
+            if (activeWeight > 0) {
+                const simTat = Math.round(weightedSum / activeWeight);
+                document.getElementById('simResultTat').innerText = `${simTat}%`;
+                
+                const badge = document.getElementById('simStatusBadge');
+                if (simTat >= 90) {
+                    badge.className = 'badge bg-success';
+                    badge.innerText = 'Target SLA Met (≥90%)';
+                } else {
+                    badge.className = 'badge bg-danger';
+                    badge.innerText = 'Missed Target SLA (<90%)';
+                }
+
+                if (actualTatVal !== null) {
+                    const delta = simTat - actualTatVal;
+                    const deltaElem = document.getElementById('simDeltaTat');
+                    deltaElem.innerText = (delta >= 0 ? `+${delta}%` : `${delta}%`);
+                    deltaElem.className = `fw-bold mb-0 ${delta > 0 ? 'text-success' : (delta < 0 ? 'text-danger' : 'text-secondary')}`;
+                } else {
+                    document.getElementById('simDeltaTat').innerText = '0%';
+                }
+            } else {
+                document.getElementById('simResultTat').innerText = 'N/A';
+                document.getElementById('simDeltaTat').innerText = '0%';
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            initSimulation();
+        });
     {% endif %}
 </script>
 {% endblock %}
