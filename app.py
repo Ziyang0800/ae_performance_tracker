@@ -1858,21 +1858,6 @@ def history():
                         "tat": tat_str, "tat_num": tat_val,
                         "sim_cats": sim_cats
                     })
-                tat_val = int(round(w_num / act_w)) if act_w > 0 else None
-                tat_str = f"{tot_met_units}/{tot_tat_units} ({tat_val}%)" if tat_val is not None else "N/A"
-
-                if units > 0 or hrs > 0:
-                    ledger.append({
-                        "year": yr, "month_num": mo, "period_label": f"{calendar.month_name[mo]} {yr}",
-                        "station": st_name, "transfer_note": transfer_note, "target_pi": ind_target,
-                        "units": units, "hours": round(hrs, 1), "equiv_days": equiv_days,
-                        "pi": pi, "pi_met": pi >= ind_target, "mistakes": mistakes, "quality": quality,
-                        "ete": cat_scores.get("ete", "N/A"), "ete_num": cat_numeric.get("ete"),
-                        "new": cat_scores.get("new", "N/A"), "new_num": cat_numeric.get("new"),
-                        "psc_ext": cat_scores.get("psc_ext", "N/A"), "psc_ext_num": cat_numeric.get("psc_ext"),
-                        "psc_int": cat_scores.get("psc_int", "N/A"), "psc_int_num": cat_numeric.get("psc_int"),
-                        "tat": tat_str, "tat_num": tat_val
-                    })
                     chart_labels.append(p_label);
                     chart_units.append(units);
                     chart_pis.append(pi);
@@ -1941,6 +1926,7 @@ def history():
         sim_history = []
         for r in ledger:
             sim_history.append({
+                "year": r["year"], "month": r["month_num"],
                 "period_label": str(r["period_label"]),
                 "tat": str(r["tat"]),
                 "tat_num": r["tat_num"],
@@ -1990,7 +1976,7 @@ def history():
                             df_cals_all["cal_month"] == mo)] if not df_cals_all.empty else pd.DataFrame()
                 units = len(p_cals)
 
-                if st_name != selected_st and units == 0:
+                if st_name != selected_st:
                     ae_units_series.append(None)
                     ae_pi_series.append(None)
                 elif (act_d and act_d > p_end and units == 0) or (res_d and res_d < p_start and units == 0):
@@ -2036,7 +2022,7 @@ def history():
                             df_cals_all["cal_month"] == mo)] if not df_cals_all.empty else pd.DataFrame()
                 units = len(u_cals)
 
-                if st_name != selected_st and units == 0:
+                if st_name != selected_st:
                     continue
 
                 act_d, res_d = parse_iso_date(e["activation_date"]), parse_iso_date(e["resigned_date"])
@@ -2049,6 +2035,7 @@ def history():
                 df_att_all[(df_att_all["clean_name"] == fn) & (df_att_all["year"] == yr) & (df_att_all["month"] == mo)][
                     "capped_hours"].sum() if not df_att_all.empty else 0.0
                 equiv_days = int(round(hrs / shift)) if shift > 0 else 0
+                raw_equiv_days = hrs / shift
                 pi = round(units / (hrs / shift), 1) if hrs > 0 else 0.0
 
                 ind_target = e["custom_target_pi"] if e["custom_target_pi"] is not None else st_target
@@ -2084,6 +2071,7 @@ def history():
                         "units": units,
                         "hours": round(hrs, 1),
                         "equiv_days": equiv_days,
+                        "raw_equiv_days": raw_equiv_days,
                         "target_pi": ind_target,
                         "pi": pi,
                         "pi_met": pi >= ind_target,
@@ -2095,7 +2083,7 @@ def history():
 
             if month_peers:
                 st_month_units = sum(p["units"] for p in month_peers)
-                st_month_days = sum(p["equiv_days"] for p in month_peers)
+                st_month_days = sum(p["raw_equiv_days"] for p in month_peers)
                 st_month_pi = round(st_month_units / st_month_days, 1) if st_month_days > 0 else 0.0
                 station_peers_ledger.append({
                     "period_label": f"{calendar.month_name[mo]} {yr}",
@@ -2119,7 +2107,7 @@ def history():
         ledger, chart_units, chart_pis, chart_qualities, chart_tats = [], [], [], [], []
         chart_ete, chart_new, chart_psc_ext, chart_psc_int = [], [], [], []
 
-        sim_history_json = json.dumps([])  # <--- ADD IT RIGHT HERE!
+        sim_history_json = json.dumps([])
 
 
     conn.close()
@@ -2133,7 +2121,7 @@ def history():
         chart_qualities=json.dumps(chart_qualities), chart_tats=json.dumps(chart_tats),
         chart_ete=json.dumps(chart_ete), chart_new=json.dumps(chart_new), chart_psc_ext=json.dumps(chart_psc_ext),
         chart_psc_int=json.dumps(chart_psc_int),
-        sim_history_json=sim_history_json  # <--- ADD THIS LINE
+        sim_history_json=sim_history_json
     )
 
 
@@ -2307,47 +2295,48 @@ def upload_inspect():
 @app.route("/upload/confirm", methods=["POST"])
 def upload_confirm():
     conn = get_db()
+    committed_items = []
     try:
-        cur = conn.cursor()
+        # Model mappings and every selected file must succeed together.
+        conn.execute("BEGIN")
         assigned_models = request.form.getlist("new_model_id")
         for m in assigned_models:
             group_val = request.form.get(f"group_for_{m}", "").strip()
             custom_group = request.form.get(f"custom_group_for_{m}", "").strip()
             final_group = custom_group if group_val == "__NEW__" and custom_group else group_val
             if m and final_group:
-                cur.execute(
+                conn.execute(
                     "INSERT INTO model_groups (model_id, group_name) VALUES (?, ?) ON CONFLICT(model_id) DO UPDATE SET group_name = excluded.group_name",
                     (m.strip().upper(), final_group.strip()))
+
+        imports = [
+            ("pending_cal.xlsx", ingest_calibrations, "Calibrations"),
+            ("pending_att.xlsx", ingest_attendance, "Attendance"),
+            ("pending_rej.xlsx", ingest_rejections, "Outgoing Inspection Errors"),
+        ]
+        for filename, importer, label in imports:
+            path = os.path.join(TEMP_UPLOAD_DIR, filename)
+            if os.path.exists(path):
+                with open(path, "rb") as f:
+                    importer(f, conn=conn)
+                committed_items.append(label)
+        if not committed_items:
+            conn.rollback()
+            flash("No pending files to import. Please upload your files again.", "warning")
+            return redirect(url_for("upload"))
         conn.commit()
+    except Exception as e:
+        conn.rollback()
+        flash(f"Import failed; no changes were saved: {e}. Please upload your files again.", "danger")
+        return redirect(url_for("upload"))
     finally:
         conn.close()
+        try:
+            _clear_pending_uploads()
+        except OSError:
+            app.logger.exception("Could not remove pending upload files")
 
-    cal_path, att_path, rej_path = os.path.join(TEMP_UPLOAD_DIR, "pending_cal.xlsx"), os.path.join(TEMP_UPLOAD_DIR,
-                                                                                                   "pending_att.xlsx"), os.path.join(
-        TEMP_UPLOAD_DIR, "pending_rej.xlsx")
-    committed_items = []
-    try:
-        if os.path.exists(cal_path):
-            with open(cal_path, "rb") as f:
-                ingest_calibrations(f)
-            os.remove(cal_path)
-            committed_items.append("Calibrations")
-        if os.path.exists(att_path):
-            with open(att_path, "rb") as f:
-                ingest_attendance(f)
-            os.remove(att_path)
-            committed_items.append("Attendance")
-        if os.path.exists(rej_path):
-            with open(rej_path, "rb") as f:
-                ingest_rejections(f)
-            os.remove(rej_path)
-            committed_items.append("Outgoing Inspection Errors")
-    except Exception as e:
-        _clear_pending_uploads()
-        flash(f"❌ Commit failed: {e}", "danger")
-        return redirect(url_for("upload"))
-
-    flash(f"✅ Success! {' and '.join(committed_items)} committed to database.", "success")
+    flash(f"Success! {' and '.join(committed_items)} committed to database.", "success")
     return redirect(url_for("dashboard"))
 
 

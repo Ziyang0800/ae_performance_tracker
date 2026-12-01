@@ -68,7 +68,7 @@ def find_attendance_header_and_period(file_stream):
     return header_idx, year, month
 
 
-def ingest_attendance(file_stream):
+def ingest_attendance(file_stream, conn=None):
     header_idx, year, month = find_attendance_header_and_period(file_stream)
     file_stream.seek(0)
     df = pd.read_excel(file_stream, skiprows=header_idx)
@@ -79,7 +79,9 @@ def ingest_attendance(file_stream):
     if name_col not in df.columns:
         raise ValueError("Attendance sheet is missing a 'Name' column.")
 
-    conn = get_connection()
+    owns_connection = conn is None
+    if owns_connection:
+        conn = get_connection()
     try:
         cur = conn.cursor()
 
@@ -128,14 +130,16 @@ def ingest_attendance(file_stream):
                         VALUES (?, ?, ?, ?, ?, ?, ?)
                         """, records)
 
-        conn.commit()
+        if owns_connection:
+            conn.commit()
         print(f"--> [Attendance] Loaded {len(records)} daily logs for period: {year}-{month:02d}")
         return len(records)
     finally:
-        conn.close()
+        if owns_connection:
+            conn.close()
 
 
-def ingest_calibrations(file_stream):
+def ingest_calibrations(file_stream, conn=None):
     file_stream.seek(0)
     df = pd.read_excel(file_stream)
 
@@ -165,7 +169,9 @@ def ingest_calibrations(file_stream):
     if df.empty:
         raise ValueError("No valid rows found with CalBy and either Failed Date or CalDate.")
 
-    conn = get_connection()
+    owns_connection = conn is None
+    if owns_connection:
+        conn = get_connection()
     try:
         cur = conn.cursor()
 
@@ -240,14 +246,16 @@ def ingest_calibrations(file_stream):
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, records)
 
-        conn.commit()
+        if owns_connection:
+            conn.commit()
         print(f"--> [Calibrations] Successfully stored {len(records)} units for {len(unique_months)} month(s).")
         return len(records)
     finally:
-        conn.close()
+        if owns_connection:
+            conn.close()
 
 
-def ingest_rejections(file_stream):
+def ingest_rejections(file_stream, conn=None):
     file_stream.seek(0)
     df = pd.read_excel(file_stream)
     cols = {str(c).strip().lower(): c for c in df.columns}
@@ -283,7 +291,9 @@ def ingest_rejections(file_stream):
     if action_col and action_col in df.columns:
         df = df[~df[action_col].astype(str).str.lower().str.contains("wrong reject")]
 
-    conn = get_connection()
+    owns_connection = conn is None
+    if owns_connection:
+        conn = get_connection()
     try:
         cur = conn.cursor()
 
@@ -334,8 +344,10 @@ def ingest_rejections(file_stream):
                         DO UPDATE SET mistakes = excluded.mistakes
                     """, (eng_id, int(y), int(m), int(cnt)))
 
-        conn.commit()
+        if owns_connection:
+            conn.commit()
         print(f"--> [Rejections] Ingested {len(records)} clean outgoing inspection errors.")
         return len(records)
     finally:
-        conn.close()
+        if owns_connection:
+            conn.close()

@@ -771,54 +771,27 @@
 
         // ==========================================
         // WHAT-IF TAT SIMULATOR CLIENT-SIDE ENGINE
-        // (Directly reads the live ledger rows)
-        // ==========================================
+        // Use the same monthly records and weights as the backend.
+        const simHistory = JSON.parse({{ sim_history_json | tojson }});
         let simLedgerData = [];
         let activeSimMonth = null;
         let simState = {};
 
-        function parseFraction(text) {
-            if (!text || text.trim() === 'N/A' || text.indexOf('/') === -1) {
-                return { met: 0, total: 0 };
-            }
-            const match = text.match(/(\d+)\s*\/\s*(\d+)/);
-            if (match) {
-                return { met: parseInt(match[1]), total: parseInt(match[2]) };
-            }
-            return { met: 0, total: 0 };
+        // Python round() uses ties-to-even; Math.round() rounds ties upward.
+        function roundHalfEven(value) {
+            const lower = Math.floor(value);
+            const fraction = value - lower;
+            if (fraction === 0.5) return lower % 2 === 0 ? lower : lower + 1;
+            return fraction < 0.5 ? lower : lower + 1;
         }
 
         function initSimulation() {
-            const tableRows = document.querySelectorAll('#careerLedgerTable tbody tr');
-            simLedgerData = [];
-
-            tableRows.forEach((tr, idx) => {
-                const cells = tr.querySelectorAll('td');
-                if (cells.length < 14) return;
-
-                const monthLabel = cells[0].innerText.trim();
-                const eteText = cells[9].innerText.trim();
-                const newText = cells[10].innerText.trim();
-                const pscExtText = cells[11].innerText.trim();
-                const pscIntText = cells[12].innerText.trim();
-                const tatText = cells[13].innerText.trim();
-
-                const eteFrac = parseFraction(eteText);
-                const newFrac = parseFraction(newText);
-                const extFrac = parseFraction(pscExtText);
-                const intFrac = parseFraction(pscIntText);
-
-                simLedgerData.push({
-                    period_label: monthLabel,
-                    tat: tatText,
-                    cats: {
-                        ete: { met: eteFrac.met, total: eteFrac.total, weight: 15, label: "ETE" },
-                        new: { met: newFrac.met, total: newFrac.total, weight: 35, label: "NEW" },
-                        psc_ext: { met: extFrac.met, total: extFrac.total, weight: 35, label: "PSC_EXT" },
-                        psc_int: { met: intFrac.met, total: intFrac.total, weight: 15, label: "PSC_INT" }
-                    }
-                });
-            });
+            simLedgerData = simHistory.map(row => ({
+                period_label: row.period_label,
+                tat: row.tat,
+                tat_num: row.tat_num,
+                cats: row.sim_cats
+            }));
 
             const select = document.getElementById('simMonthSelect');
             if (!select || simLedgerData.length === 0) return;
@@ -857,7 +830,7 @@
                 const totalUnits = data.total;
                 const metUnits = data.met;
                 const hasUnits = totalUnits > 0;
-                const pct = hasUnits ? Math.round((metUnits / totalUnits) * 100) : null;
+                const pct = hasUnits ? roundHalfEven((metUnits / totalUnits) * 100) : null;
 
                 const row = document.createElement('div');
                 row.className = 'mb-3 pb-3 border-bottom';
@@ -911,6 +884,8 @@
             if (val > simState[catKey].total) val = simState[catKey].total;
             if (val < 0) val = 0;
             simState[catKey].met = val;
+            const inputElem = document.getElementById(`simNum_${catKey}`);
+            if (inputElem) inputElem.value = val;
             const rangeElem = document.getElementById(`simRange_${catKey}`);
             if (rangeElem) rangeElem.value = val;
             calculateSimulation();
@@ -931,7 +906,7 @@
             catKeys.forEach(k => {
                 const item = simState[k];
                 if (item && item.total > 0) {
-                    const pct = Math.round((item.met / item.total) * 100);
+                    const pct = roundHalfEven((item.met / item.total) * 100);
                     weightedSum += pct * (item.weight / 100);
                     activeWeight += (item.weight / 100);
 
@@ -943,18 +918,13 @@
                 }
             });
 
-            // Extract numeric percentage from actual TAT (e.g. "40/58 (81%)" -> 81)
-            let actualTatVal = null;
-            if (activeSimMonth && activeSimMonth.tat) {
-                const m = activeSimMonth.tat.match(/(\d+)%/);
-                if (m) actualTatVal = parseInt(m[1]);
-            }
+            const actualTatVal = activeSimMonth ? activeSimMonth.tat_num : null;
 
             document.getElementById('simActualTat').innerText = actualTatVal !== null ? `${actualTatVal}%` : 'N/A';
             document.getElementById('simActualMetTotal').innerText = activeSimMonth ? activeSimMonth.tat : '';
 
             if (activeWeight > 0) {
-                const simTat = Math.round(weightedSum / activeWeight);
+                const simTat = roundHalfEven(weightedSum / activeWeight);
                 document.getElementById('simResultTat').innerText = `${simTat}%`;
 
                 const badge = document.getElementById('simStatusBadge');
@@ -979,6 +949,9 @@
                     document.getElementById('simDeltaTat').innerText = '0%';
                 }
             } else {
+                const badge = document.getElementById('simStatusBadge');
+                badge.className = 'badge bg-secondary';
+                badge.innerText = 'No TAT data';
                 document.getElementById('simResultTat').innerText = 'N/A';
                 document.getElementById('simDeltaTat').innerText = '0%';
             }
