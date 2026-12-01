@@ -160,6 +160,53 @@
         </div>
     </div>
 </div>
+<div class="card mb-4 border-warning shadow-sm">
+    <div class="card-header bg-warning-subtle text-dark d-flex justify-content-between align-items-center">
+        <span class="fw-bold"><i class="bi bi-exclamation-triangle-fill text-warning me-2"></i>Unmapped Models Found</span>
+        <div class="btn-group">
+            <!-- 1. Click this button to download the template with all unmapped models prefilled -->
+            <a href="{{ url_for('download_unmapped_models') }}" class="btn btn-sm btn-outline-dark">
+                <i class="bi bi-download me-1"></i> Download Unmapped Models (.xlsx)
+            </a>
+            <!-- 2. Click this button to open the upload modal -->
+            <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#uploadModelModal">
+                <i class="bi bi-upload me-1"></i> Upload Mapped Models (.xlsx)
+            </button>
+        </div>
+    </div>
+    <div class="card-body">
+        <p class="text-muted small mb-0">
+            You can either map them directly row-by-row below or click <strong>Download Unmapped Models</strong> to fill them out in Excel and re-upload.
+        </p>
+    </div>
+</div>
+
+<!-- Upload Mapped Models Modal -->
+<div class="modal fade" id="uploadModelModal" tabindex="-1" aria-labelledby="uploadModelModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form action="{{ url_for('upload_model_groups_bulk') }}" method="POST" enctype="multipart/form-data">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="uploadModelModalLabel">Upload Mapped Models Excel</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted">
+                        Select the completed Excel file. It must contain the columns <code>Model ID</code> and <code>Group Name</code>.
+                    </p>
+                    <div class="mb-3">
+                        <label class="form-label fw-bold">Select Excel File (.xlsx)</label>
+                        <input type="file" name="model_file" class="form-control" accept=".xlsx, .xls" required>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-success">Upload & Apply</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
 
 <!-- 3. QUARTERLY SEGMENT GROUP PERFORMANCE (OPTION B) -->
 <div class="card shadow-sm p-4 bg-white border-0 mb-4">

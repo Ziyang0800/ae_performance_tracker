@@ -8,8 +8,8 @@
         z-index: 2;
         box-shadow: 0 1px 2px rgba(0,0,0,0.08);
     }
-    .badge-soft-green { background-color: #d1e7dd; color: #0f5132; }
-    .badge-soft-amber { background-color: #fff3cd; color: #664d03; font-weight: bold; }
+    .badge-soft-green { background-color: #d1e7dd; color: #0f5132; font-weight: bold; border: 1px solid #badbcc; }
+    .badge-soft-amber { background-color: #fff3cd; color: #664d03; font-weight: bold; border: 1px solid #ffecb5; }
     .badge-soft-red   { background-color: #f8d7da; color: #842029; font-weight: bold; border: 1px solid #f5c2c7; }
     @media print {
         nav, .navbar, .btn, form, select, .btn-group, #rosterSearch, .nav-tabs {
@@ -98,16 +98,20 @@
             {% endif %}
         </div>
 
-        {% if mode == 'engineer' and profile.id %}
         <div class="d-flex gap-2">
             <button type="button" class="btn btn-outline-secondary btn-sm fw-bold shadow-sm" onclick="window.print()" title="Print or save 1-on-1 appraisal summary as PDF">
-                🖨️ Print 1-on-1 View
+                🖨️ Print View
             </button>
+            {% if mode == 'engineer' and profile.id %}
             <a href="/export_engineer_calibrations/{{ profile.id }}" class="btn btn-outline-success btn-sm fw-bold shadow-sm">
                 📥 Export Calibrations (.xlsx)
             </a>
+            {% elif mode == 'station' and selected_target %}
+            <a href="/export_station_calibrations/{{ selected_target }}" class="btn btn-outline-success btn-sm fw-bold shadow-sm">
+                📥 Export Station Calibrations (.xlsx)
+            </a>
+            {% endif %}
         </div>
-        {% endif %}
     </div>
 
     <div class="row row-cols-2 row-cols-md-4 g-3 text-center mb-3">
@@ -288,54 +292,58 @@
                         </span>
                     </td>
                     <td>
-                        {% if r.ete == 'N/A' %}
+                        {% if r.ete == 'N/A' or r.ete_num is none %}
                             <span class="text-muted">N/A</span>
                         {% elif r.ete_num < 75 %}
                             <span class="badge badge-soft-red">{{ r.ete }}</span>
                         {% elif r.ete_num < 90 %}
                             <span class="badge badge-soft-amber">{{ r.ete }}</span>
                         {% else %}
-                            <span class="fw-semibold">{{ r.ete }}</span>
+                            <span class="badge badge-soft-green">{{ r.ete }}</span>
                         {% endif %}
                     </td>
                     <td>
-                        {% if r.new == 'N/A' %}
+                        {% if r.new == 'N/A' or r.new_num is none %}
                             <span class="text-muted">N/A</span>
                         {% elif r.new_num < 75 %}
                             <span class="badge badge-soft-red">{{ r.new }}</span>
                         {% elif r.new_num < 90 %}
                             <span class="badge badge-soft-amber">{{ r.new }}</span>
                         {% else %}
-                            <span class="fw-semibold">{{ r.new }}</span>
+                            <span class="badge badge-soft-green">{{ r.new }}</span>
                         {% endif %}
                     </td>
                     <td>
-                        {% if r.psc_ext == 'N/A' %}
+                        {% if r.psc_ext == 'N/A' or r.psc_ext_num is none %}
                             <span class="text-muted">N/A</span>
                         {% elif r.psc_ext_num < 75 %}
                             <span class="badge badge-soft-red">{{ r.psc_ext }}</span>
                         {% elif r.psc_ext_num < 90 %}
                             <span class="badge badge-soft-amber">{{ r.psc_ext }}</span>
                         {% else %}
-                            <span class="fw-semibold">{{ r.psc_ext }}</span>
+                            <span class="badge badge-soft-green">{{ r.psc_ext }}</span>
                         {% endif %}
                     </td>
                     <td>
-                        {% if r.psc_int == 'N/A' %}
+                        {% if r.psc_int == 'N/A' or r.psc_int_num is none %}
                             <span class="text-muted">N/A</span>
                         {% elif r.psc_int_num < 75 %}
                             <span class="badge badge-soft-red">{{ r.psc_int }}</span>
                         {% elif r.psc_int_num < 90 %}
                             <span class="badge badge-soft-amber">{{ r.psc_int }}</span>
                         {% else %}
-                            <span class="fw-semibold">{{ r.psc_int }}</span>
+                            <span class="badge badge-soft-green">{{ r.psc_int }}</span>
                         {% endif %}
                     </td>
                     <td class="table-info fw-bold fs-6">
-                        {% if r.tat == 'N/A' %}
+                        {% if r.tat == 'N/A' or r.tat_num is none %}
                             <span class="text-muted">N/A</span>
+                        {% elif r.tat_num >= 90 %}
+                            <span class="badge badge-soft-green">{{ r.tat }}</span>
+                        {% elif r.tat_num >= 75 %}
+                            <span class="badge badge-soft-amber">{{ r.tat }}</span>
                         {% else %}
-                            <span class="{{ 'text-success' if r.tat_num >= 90 else 'text-danger' }}">{{ r.tat }}</span>
+                            <span class="badge badge-soft-red">{{ r.tat }}</span>
                         {% endif %}
                     </td>
                 </tr>
@@ -400,7 +408,17 @@
                                 <td class="fw-bold">
                                     <span class="{{ 'text-success' if p.quality >= 98.0 else 'text-danger' }}">{{ p.quality }}%</span>
                                 </td>
-                                <td class="table-info fw-bold">{{ p.tat }}</td>
+                                <td class="table-info fw-bold">
+                                    {% if p.tat == 'N/A' %}
+                                        <span class="text-muted">N/A</span>
+                                    {% elif '(100%)' in p.tat or '(9' in p.tat %}
+                                        <span class="badge badge-soft-green">{{ p.tat }}</span>
+                                    {% elif '(8' in p.tat or '(7' in p.tat %}
+                                        <span class="badge badge-soft-amber">{{ p.tat }}</span>
+                                    {% else %}
+                                        <span class="badge badge-soft-red">{{ p.tat }}</span>
+                                    {% endif %}
+                                </td>
                             </tr>
                             {% endfor %}
                         </tbody>
