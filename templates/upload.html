@@ -15,70 +15,81 @@
         background-color: #e7f1ff;
         border-color: #0a58ca;
     }
-    .file-input-hidden { display: none; }
+
 </style>
 
 <div class="row justify-content-center">
     <div class="col-lg-8">
         <div class="card shadow-sm p-4 border-0 bg-white mb-4">
-            <h4 class="fw-bold mb-1">Monthly Data Ingestion</h4>
-            <p class="text-muted small mb-4">Upload Calibrations, Attendance, or Rejection files. Pre-flight check will verify all data health before writing to SQLite.</p>
+            <h4 class="fw-bold mb-1">Import Monthly Data</h4>
+            <p class="text-muted small mb-4">Select one or more Excel files, then review the detected period and matching issues before saving. You can cancel at the review step.</p>
+
+            <ol class="import-steps" aria-label="Import progress">
+                <li aria-current="step">1. Select files</li>
+                <li>2. Review and save</li>
+            </ol>
+            <div class="alert alert-warning small" role="note">
+                Saving replaces existing records for each month included in the selected files.
+                Use complete monthly files. Finish or cancel one import before starting another.
+            </div>
+            <p id="fileSelectionStatus" class="small text-muted" role="status" aria-live="polite">No files selected.</p>
+            <div id="fileSelectionError" class="alert alert-danger d-none" role="alert" tabindex="-1"></div>
 
             <form method="POST" action="/upload/inspect" enctype="multipart/form-data" id="uploadForm">
                 <!-- 1. CALIBRATIONS DROPZONE -->
                 <div class="mb-3">
                     <label class="form-label fw-bold mb-1">1. Calibration File (.xlsx / .xls)</label>
-                    <div class="dropzone-box" data-input-id="calFile" data-label-id="calLabel">
+                    <div class="dropzone-box" role="button" tabindex="0" aria-label="Browse for calibration file" data-input-id="calFile" data-label-id="calLabel">
                         <div class="fs-1 text-primary mb-1">📦</div>
                         <strong id="calLabel">Click to browse or drop Calibration file here</strong>
                         <small class="text-muted d-block mt-1">Contains ServiceID, CalBy, CalDate, ModelID, etc.</small>
                     </div>
-                    <input type="file" id="calFile" name="calibration_file" class="file-input-hidden" accept=".xlsx, .xls" onchange="updateLabel(this, 'calLabel')">
+                    <input type="file" id="calFile" aria-label="Calibration file" name="calibration_file" class="form-control form-control-sm file-input-control" accept=".xlsx, .xls" onchange="updateLabel(this, 'calLabel')">
                 </div>
 
                 <!-- 2. ATTENDANCE DROPZONE -->
                 <div class="mb-3">
                     <label class="form-label fw-bold mb-1">2. Attendance Report (.xlsx / .xls)</label>
-                    <div class="dropzone-box" data-input-id="attFile" data-label-id="attLabel">
+                    <div class="dropzone-box" role="button" tabindex="0" aria-label="Browse for attendance report" data-input-id="attFile" data-label-id="attLabel">
                         <div class="fs-1 text-success mb-1">📋</div>
                         <strong id="attLabel">Click to browse or drop Attendance file here</strong>
                         <small class="text-muted d-block mt-1">Monthly attendance report starting with leave code legend.</small>
                     </div>
-                    <input type="file" id="attFile" name="attendance_file" class="file-input-hidden" accept=".xlsx, .xls" onchange="updateLabel(this, 'attLabel')">
+                    <input type="file" id="attFile" aria-label="Attendance report" name="attendance_file" class="form-control form-control-sm file-input-control" accept=".xlsx, .xls" onchange="updateLabel(this, 'attLabel')">
                 </div>
 
                 <!-- 3. REJECTIONS DROPZONE -->
                 <div class="mb-4">
                     <label class="form-label fw-bold mb-1">3. Outgoing Inspection / Rejection File (.xlsx / .xls)</label>
-                    <div class="dropzone-box" data-input-id="rejFile" data-label-id="rejLabel">
+                    <div class="dropzone-box" role="button" tabindex="0" aria-label="Browse for rejection file" data-input-id="rejFile" data-label-id="rejLabel">
                         <div class="fs-1 text-danger mb-1">🛡️</div>
                         <strong id="rejLabel">Click to browse or drop Rejection file here</strong>
                         <small class="text-muted d-block mt-1">Contains failure reasons, remarks, model, and CalBy.</small>
                     </div>
-                    <input type="file" id="rejFile" name="rejection_file" class="file-input-hidden" accept=".xlsx, .xls" onchange="updateLabel(this, 'rejLabel')">
+                    <input type="file" id="rejFile" aria-label="Rejection file" name="rejection_file" class="form-control form-control-sm file-input-control" accept=".xlsx, .xls" onchange="updateLabel(this, 'rejLabel')">
                 </div>
 
                 <button type="submit" id="inspectSubmitBtn" class="btn btn-primary w-100 fw-bold py-2 shadow-sm">
-                    🔍 Inspect & Run Pre-Flight Check
+                    Review Selected Files
                 </button>
             </form>
         </div>
 
         <!-- DATABASE AUDIT HEALTH STAMP -->
         <div class="card shadow-sm p-3 bg-light border-0">
-            <h6 class="fw-bold mb-2 text-dark">Database Ingestion Health</h6>
+            <h6 class="fw-bold mb-2 text-dark">Before you import</h6>
             <div class="row g-2 text-muted small">
                 <div class="col-md-4">
                     <span class="d-block fw-bold text-secondary">Calibrations:</span>
-                    <span>{{ ingestion_health.calibrations if ingestion_health is defined and ingestion_health.calibrations else 'Database active & indexed' }}</span>
+                    <span>Include CalBy and a valid CalDate or Failed Date.</span>
                 </div>
                 <div class="col-md-4">
                     <span class="d-block fw-bold text-secondary">Attendance:</span>
-                    <span>{{ ingestion_health.attendance if ingestion_health is defined and ingestion_health.attendance else 'Mapped to AE shifts (8h / 12h)' }}</span>
+                    <span>Use formal names that match Team &amp; Shifts.</span>
                 </div>
                 <div class="col-md-4">
                     <span class="d-block fw-bold text-secondary">Model Groups:</span>
-                    <span>{{ ingestion_health.model_groups if ingestion_health is defined and ingestion_health.model_groups else 'Linked to Segment Groups' }}</span>
+                    <span>Review unassigned models before saving.</span>
                 </div>
             </div>
         </div>
@@ -87,40 +98,76 @@
 
 <script>
     function updateLabel(input, labelId) {
-        if (input.files && input.files[0]) {
-            document.getElementById(labelId).innerText = "✅ Selected: " + input.files[0].name;
-        }
+        const file = input.files && input.files[0];
+        const label = document.getElementById(labelId);
+        label.innerText = file ? 'Selected: ' + file.name : label.dataset.defaultText;
+        const clearButton = document.querySelector('[data-clear-file="' + input.id + '"]');
+        if (clearButton) clearButton.hidden = !file;
+        const count = [...document.querySelectorAll('#uploadForm input[type="file"]')]
+            .filter(control => control.files && control.files.length > 0).length;
+        document.getElementById('fileSelectionStatus').textContent =
+            count ? count + ' file' + (count === 1 ? '' : 's') + ' selected. Ready for review.' : 'No files selected.';
+        document.getElementById('fileSelectionError').classList.add('d-none');
     }
 
     document.querySelectorAll('.dropzone-box').forEach(box => {
         const input = document.getElementById(box.dataset.inputId);
         const labelId = box.dataset.labelId;
-
+        document.getElementById(labelId).dataset.defaultText = document.getElementById(labelId).textContent;
         box.addEventListener('click', () => input.click());
-
-        box.addEventListener('dragover', e => {
-            e.preventDefault();
+        box.addEventListener('keydown', event => {
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                input.click();
+            }
+        });
+        const clearButton = document.createElement('button');
+        clearButton.type = 'button';
+        clearButton.className = 'btn btn-outline-secondary btn-xs file-clear';
+        clearButton.dataset.clearFile = input.id;
+        clearButton.textContent = 'Remove file';
+        clearButton.setAttribute('aria-label', 'Remove ' + input.getAttribute('aria-label').toLowerCase());
+        clearButton.hidden = true;
+        clearButton.addEventListener('click', () => {
+            input.value = '';
+            updateLabel(input, labelId);
+            box.focus();
+        });
+        input.after(clearButton);
+        box.addEventListener('dragover', event => {
+            event.preventDefault();
             box.classList.add('drag-over');
         });
-
-        box.addEventListener('dragleave', () => {
+        box.addEventListener('dragleave', () => box.classList.remove('drag-over'));
+        box.addEventListener('drop', event => {
+            event.preventDefault();
             box.classList.remove('drag-over');
-        });
-
-        box.addEventListener('drop', e => {
-            e.preventDefault();
-            box.classList.remove('drag-over');
-            if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                input.files = e.dataTransfer.files;
+            if (event.dataTransfer.files && event.dataTransfer.files.length > 0) {
+                if (event.dataTransfer.files.length > 1) {
+                    const error = document.getElementById('fileSelectionError');
+                    error.textContent = 'Drop one file in each box. You can select calibration, attendance, and rejection files together.';
+                    error.classList.remove('d-none');
+                    error.focus();
+                    return;
+                }
+                input.files = event.dataTransfer.files;
                 updateLabel(input, labelId);
             }
         });
     });
 
-    document.getElementById('uploadForm').addEventListener('submit', function () {
+    document.getElementById('uploadForm').addEventListener('submit', function (event) {
+        if (![...this.querySelectorAll('input[type="file"]')].some(input => input.files && input.files.length)) {
+            event.preventDefault();
+            const error = document.getElementById('fileSelectionError');
+            error.textContent = 'Select at least one file before continuing to review.';
+            error.classList.remove('d-none');
+            error.focus();
+            return;
+        }
         const btn = document.getElementById('inspectSubmitBtn');
         btn.disabled = true;
-        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Inspecting uploaded files...';
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Reviewing selected files...';
     });
 </script>
 {% endblock %}

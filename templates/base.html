@@ -2,42 +2,45 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>AE Performance Tracker</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="{{ url_for('static', filename='app.css') }}" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <style>
-        body { background-color: #f8f9fa; font-size: 0.88rem; }
-        .table-matrix td, .table-matrix th { padding: 4px; text-align: center; font-size: 0.78rem; min-width: 25px; }
-        .station-card { border-left: 5px solid #0d6efd; border-radius: 6px; }
-        .att-nw { color: #b02a37; font-weight: bold; background-color: #f8d7da; }
-        .att-leave { color: #664d03; font-weight: bold; background-color: #fff3cd; }
-        .btn-xs { padding: 0.15rem 0.45rem; font-size: 0.75rem; border-radius: 0.2rem; }
-    </style>
 </head>
 <body>
-    <nav class="navbar navbar-expand-lg navbar-dark bg-dark px-4 mb-3">
+    <a class="skip-link" href="#mainContent">Skip to main content</a>
+    <nav class="navbar navbar-expand-lg navbar-dark bg-dark px-3 px-lg-4 mb-4" aria-label="Main navigation">
         <a class="navbar-brand fw-bold" href="/">AE Performance Tracker</a>
-        <div class="navbar-nav ms-auto">
-            <a class="nav-link" href="/">Dashboard</a>
-            <a class="nav-link" href="/history">Staff & Station History</a>
-            <a class="nav-link" href="/analytics">Analytics & Trends</a>
-            <a class="nav-link" href="/upload">Upload Files</a>
-            <a class="nav-link" href="/team">Team & Shifts</a>
+        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNavigation"
+                aria-controls="mainNavigation" aria-expanded="false" aria-label="Toggle navigation">
+            <span class="navbar-toggler-icon"></span>
+        </button>
+        <div class="collapse navbar-collapse" id="mainNavigation">
+            <div class="navbar-nav ms-auto">
+                {% for endpoint, label in [('dashboard', 'Dashboard'), ('history', 'Staff & Station History'),
+                    ('analytics', 'Analytics & Trends'), ('upload', 'Import Data'), ('team', 'Team & Shifts')] %}
+                {% set is_current = request.endpoint == endpoint or (endpoint == 'upload' and request.endpoint in ['upload_inspect', 'upload_confirm', 'upload_cancel']) %}
+                <a class="nav-link{{ ' active' if is_current else '' }}" href="{{ url_for(endpoint) }}"
+                   {% if is_current %}aria-current="page"{% endif %}>{{ label }}</a>
+                {% endfor %}
+            </div>
         </div>
     </nav>
-    <div class="container-fluid px-4">
+    <main id="mainContent" class="container-fluid px-3 px-lg-4 pb-4" tabindex="-1">
         {% with messages = get_flashed_messages(with_categories=true) %}
             {% if messages %}
                 {% for category, msg in messages %}
-                    <div class="alert alert-{{ category }} alert-dismissible fade show">
+                    <div class="alert alert-{{ category }} alert-dismissible fade show" role="status">
                         {{ msg }}
-                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Dismiss notification"></button>
                     </div>
                 {% endfor %}
             {% endif %}
         {% endwith %}
         {% block content %}{% endblock %}
-    </div>
+    </main>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

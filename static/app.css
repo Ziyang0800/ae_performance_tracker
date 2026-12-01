@@ -1,0 +1,42 @@
+:root {
+    --app-background: #f5f7fb;
+    --app-focus: #0d6efd;
+}
+body { background-color: var(--app-background); color: #243247; font-size: 0.95rem; }
+.navbar-brand { font-size: 1.1rem; }
+.navbar .nav-link { padding: 0.65rem 0.85rem !important; border-radius: 0.35rem; }
+.navbar .nav-link.active { background: #ffffff20; font-weight: 600; }
+.skip-link { position: fixed; top: -5rem; left: 1rem; z-index: 1100; padding: 0.7rem 1rem; background: white; border: 2px solid var(--app-focus); border-radius: 0.4rem; }
+.skip-link:focus { top: 0.5rem; }
+:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 3px; }
+main:focus { outline: none; }
+.btn-xs { padding: 0.3rem 0.6rem; font-size: 0.82rem; border-radius: 0.3rem; }
+.table:not(.table-matrix) > :not(caption) > * > * { padding: 0.6rem 0.7rem; }
+.table-matrix td, .table-matrix th { padding: 4px; text-align: center; font-size: 0.82rem; min-width: 25px; }
+.station-card { border-left: 5px solid #0d6efd; border-radius: 6px; }
+.att-nw { color: #b02a37; font-weight: bold; background-color: #f8d7da; }
+.att-leave { color: #664d03; font-weight: bold; background-color: #fff3cd; }
+.page-toolbar { flex-wrap: wrap; gap: 1rem; }
+.page-actions { flex-wrap: wrap; gap: 0.5rem; }
+.filter-context { padding: 0.65rem 0.85rem; background: #eaf2ff; border: 1px solid #c9daf7; border-radius: 0.5rem; }
+.import-steps { display: flex; flex-wrap: wrap; gap: 0.6rem; padding: 0; margin-bottom: 1.25rem; list-style: none; }
+.import-steps li { padding: 0.4rem 0.75rem; border: 1px solid #ccd3df; border-radius: 2rem; background: white; color: #526078; font-size: 0.88rem; }
+.import-steps [aria-current="step"] { border-color: #0d6efd; background: #eaf2ff; color: #084298; font-weight: 600; }
+.import-actions { gap: 0.75rem; flex-wrap: wrap; }
+.file-input-control { margin-top: 0.5rem; }
+.file-clear { margin-top: 0.4rem; }
+.dropzone-box:focus-visible { border-style: solid; }
+@media (max-width: 767.98px) {
+    .page-toolbar, .page-actions { align-items: stretch !important; }
+    .page-actions { width: 100%; }
+    .import-actions > * { flex: 1 1 auto; text-align: center; }
+    .navbar-brand { font-size: 1rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .station-card, .dropzone-box { transition: none !important; transform: none !important; }
+}
+@media print {
+    nav, .skip-link, .page-actions, .fab-simulate { display: none !important; }
+    body { background: white; }
+    main { padding: 0 !important; }
+}

@@ -44,16 +44,16 @@
 </style>
 
 <!-- TOP BAR -->
-<div class="d-flex justify-content-between align-items-center mb-3">
+<div class="d-flex justify-content-between align-items-center mb-3 page-toolbar">
     <div>
         <h4 class="mb-0 fw-bold">Performance Dashboard</h4>
         <small class="text-muted">Tracking Individual & Station Performance</small>
     </div>
     
-    <div class="d-flex align-items-center gap-2">
+    <div class="d-flex align-items-center gap-2 page-actions">
         <div class="btn-group btn-group-sm shadow-sm">
-            <button type="button" class="btn btn-outline-secondary fw-bold" onclick="stepPeriod(-1)" title="Previous Month">◀</button>
-            <select class="form-select form-select-sm fw-bold border-primary text-primary" id="periodSelect" style="width: 175px;" onchange="location.href='/?period=' + this.value;">
+            <button type="button" class="btn btn-outline-secondary fw-bold" id="previousPeriod" onclick="stepPeriod(-1)" title="Previous Month" aria-label="Previous month">◀</button>
+            <select class="form-select form-select-sm fw-bold border-primary text-primary" id="periodSelect" aria-label="Reporting month" style="width: 175px;" onchange="location.href='/?period=' + this.value;">
                 {% set current_year = namespace(val=0) %}
                 {% for p in available_periods %}
                     {% if p.year != current_year.val %}
@@ -67,7 +67,7 @@
                 {% endfor %}
                 {% if current_year.val != 0 %}</optgroup>{% endif %}
             </select>
-            <button type="button" class="btn btn-outline-secondary fw-bold" onclick="stepPeriod(1)" title="Next Month">▶</button>
+            <button type="button" class="btn btn-outline-secondary fw-bold" id="nextPeriod" onclick="stepPeriod(1)" title="Next Month" aria-label="Next month">▶</button>
         </div>
 
         <a href="/export_excel?period={{ selected_period }}" class="btn btn-outline-success btn-sm fw-bold px-3 shadow-sm">
@@ -150,7 +150,7 @@
 <div class="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-xl-6 g-3 mb-4">
     {% for station, data in station_metrics.items() %}
     <div class="col">
-        <div class="card shadow-sm station-card bg-white p-3 h-100" data-station-card="{{ station }}" style="cursor: pointer;" onclick="filterStation('{{ station }}')" title="Click to filter tables to {{ station }}">
+        <div class="card shadow-sm station-card bg-white p-3 h-100" data-station-card="{{ station }}" role="button" tabindex="0" aria-pressed="false" aria-label="Filter tables to {{ station }}" style="cursor: pointer;" title="Click to filter tables to {{ station }}">
             <div class="d-flex justify-content-between align-items-start mb-2">
                 <span class="text-muted small fw-bold text-uppercase text-truncate" title="{{ station }}">{{ station }}</span>
                 <span class="badge bg-light text-dark border">{{ data.headcount }} AEs</span>
@@ -173,14 +173,18 @@
 </div>
 
 <!-- QUICK STATION FILTER BUTTONS -->
-<div class="d-flex justify-content-between align-items-center mb-3">
-    <div class="d-flex align-items-center gap-2 flex-wrap" id="stationFilterButtons">
+<div class="d-flex justify-content-between align-items-center mb-3 page-toolbar">
+    <div class="d-flex align-items-center gap-2 flex-wrap" id="stationFilterButtons" role="group" aria-label="Filter tables by station">
         <small class="fw-bold text-muted text-uppercase" style="font-size: 0.75rem;">Filter by Station:</small>
         <button type="button" class="btn btn-outline-secondary btn-xs active fw-bold" data-station-btn="all" onclick="filterStation('all')">All Stations</button>
         {% for station in station_metrics.keys() %}
         <button type="button" class="btn btn-outline-secondary btn-xs fw-bold" data-station-btn="{{ station }}" onclick="filterStation('{{ station }}')">{{ station }}</button>
         {% endfor %}
     </div>
+</div>
+<div class="filter-context small mb-3">
+    <strong id="stationFilterStatus" role="status" aria-live="polite">Tables: All stations</strong>
+    <span class="d-block text-muted mt-1">Station filters apply to the tables below. Department cards, hit rates, and exports cover all stations for {{ report_period }}.</span>
 </div>
 
 <!-- CARD 1: P.I. SUMMARY -->

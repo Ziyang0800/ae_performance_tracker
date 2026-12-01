@@ -2,16 +2,20 @@
 {% block content %}
 <div class="row justify-content-center">
     <div class="col-lg-9">
-        <div class="d-flex justify-content-between align-items-center mb-3">
+        <div class="d-flex justify-content-between align-items-center mb-3 page-toolbar">
             <div>
-                <h4 class="fw-bold mb-0">Pre-Flight Ingestion Inspection</h4>
-                <small class="text-muted">Review data health and unmapped technicians/models before writing to the database</small>
+                <h4 class="fw-bold mb-0">Review Import</h4>
+                <small class="text-muted">Review the detected periods and matching issues before saving your files.</small>
             </div>
             <span class="badge bg-warning text-dark px-3 py-2 fs-6">Pending Confirmation</span>
         </div>
 
-        <div class="alert alert-info py-2 small mb-4">
-            <strong>ℹ️ Overwrite Notice:</strong> Committing will replace existing database records for every month present in the uploaded file(s).
+        <ol class="import-steps" aria-label="Import progress">
+            <li>1. Select files</li>
+            <li aria-current="step">2. Review and save</li>
+        </ol>
+        <div class="alert alert-warning py-2 small mb-4" role="note">
+            <strong>Replacement notice:</strong> Saving will replace existing records for every month present in the selected files. Check the full date range in your source files; a period badge may show only the latest month. Finish or cancel this review before starting another import.
         </div>
 
         <form method="POST" action="/upload/confirm" id="confirmUploadForm">
@@ -64,7 +68,7 @@
                                 + Open Team Roster (New Tab)
                             </a>
                         </div>
-                        <p class="small mb-2">These users are not in your team roster and not muted. Their units will be skipped unless muted or added to the roster.</p>
+                        <p class="small mb-2">These users are not in your active team roster and are not muted. Review the roster or mute status before saving. Their units may be excluded from performance summaries.</p>
                         <div class="d-flex flex-wrap gap-2">
                             {% for u in cal_summary.unmapped_techs %}
                             <span class="badge bg-white text-dark border p-2">
@@ -78,7 +82,7 @@
                     </div>
                     {% else %}
                     <div class="alert alert-success py-2 mb-3 small">
-                        ✅ <strong>Clean Calibration Data:</strong> All technicians are 100% accounted for by your active team or muted FTEs.
+                        <strong>Technician matching complete:</strong> All detected usernames match your active team or muted FTEs. Review the remaining sections before saving.
                     </div>
                     {% endif %}
 
@@ -199,12 +203,12 @@
             {% endif %}
 
             <!-- 4. ACTIONS BAR -->
-            <div class="card shadow-sm p-3 bg-white border-0 d-flex flex-row justify-content-between align-items-center">
+            <div class="card shadow-sm p-3 bg-white border-0 d-flex flex-row justify-content-between align-items-center import-actions">
                 <a href="/upload/cancel" class="btn btn-outline-secondary px-4 fw-bold">
-                    ❌ Cancel & Discard
+                    Cancel Import
                 </a>
                 <button type="submit" id="confirmCommitBtn" class="btn btn-success px-5 fw-bold shadow-sm">
-                    ✅ Confirm & Commit to Database
+                    Confirm & Save Import
                 </button>
             </div>
         </form>
@@ -223,7 +227,7 @@
     document.getElementById('confirmUploadForm').addEventListener('submit', function () {
         const btn = document.getElementById('confirmCommitBtn');
         btn.disabled = true;
-        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Committing to database...';
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Saving import...';
     });
 </script>
 {% endblock %}
