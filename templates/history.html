@@ -273,8 +273,8 @@
                     <th class="text-start">Month</th>
                     <th>Station</th>
                     <th>Output</th>
-                    <th>Hours</th>
-                    <th>Equiv. Days</th>
+                    {% if show_working_hours %}<th>Hours</th>{% endif %}
+                    {% if show_working_hours %}<th>Equiv. Days</th>{% endif %}
                     <th>Target P.I.</th>
                     <th class="table-primary">Actual P.I.</th>
                     <th>Mistakes</th>
@@ -297,8 +297,8 @@
                         {% endif %}
                     </td>
                     <td class="fw-bold text-primary">{{ r.units }}</td>
-                    <td>{{ r.hours }} hrs</td>
-                    <td>{{ r.equiv_days }}</td>
+                    {% if show_working_hours %}<td>{{ r.hours }} hrs</td>{% endif %}
+                    {% if show_working_hours %}<td>{{ r.equiv_days }}</td>{% endif %}
                     <td class="text-muted fw-bold">{{ r.target_pi }}</td>
                     <td class="table-primary fw-bold fs-6">
                         <span class="{{ 'text-success' if r.pi_met else 'text-danger' }}">{{ "%.1f"|format(r.pi) }}</span>
@@ -473,8 +473,8 @@
                             <tr>
                                 <th class="text-start">Engineer Name</th>
                                 <th>Output</th>
-                                <th>Working Hours</th>
-                                <th>Equiv. Days</th>
+                                {% if show_working_hours %}<th>Working Hours</th>{% endif %}
+                                {% if show_working_hours %}<th>Equiv. Days</th>{% endif %}
                                 <th class="text-center">Target P.I.</th>
                                 <th class="table-primary text-center">Actual P.I.</th>
                                 <th>Mistakes</th>
@@ -487,8 +487,8 @@
                             <tr>
                                 <td class="text-start fw-bold">{{ p.name }}</td>
                                 <td class="fw-bold text-primary">{{ p.units }}</td>
-                                <td>{{ p.hours }} hrs</td>
-                                <td>{{ p.equiv_days }}</td>
+                                {% if show_working_hours %}<td>{{ p.hours }} hrs</td>{% endif %}
+                                {% if show_working_hours %}<td>{{ p.equiv_days }}</td>{% endif %}
                                 <td class="text-center text-muted fw-bold">{{ p.target_pi }}</td>
                                 <td class="table-primary text-center fw-bold">
                                     <span class="{{ 'text-success' if p.pi_met else 'text-danger' }}">{{ p.pi }}</span>

@@ -27,6 +27,29 @@
     </div>
 </div>
 
+<section class="card shadow-sm border-0 mb-4" aria-labelledby="displaySettingsTitle">
+    <div class="card-body">
+        <h5 class="fw-bold" id="displaySettingsTitle">Display settings</h5>
+        <form method="POST" action="{{ url_for('team') }}" class="row g-3 align-items-end">
+            <input type="hidden" name="action" value="update_display_settings">
+            <div class="col-md-7">
+                <label for="showWorkingHours" class="form-label fw-semibold">Working hours and equivalent days</label>
+                <select id="showWorkingHours" name="show_working_hours" class="form-select" aria-describedby="hoursVisibilityHelp" required>
+                    <option value="1" {{ 'selected' if show_working_hours else '' }}>Show working hours and equivalent days</option>
+                    <option value="0" {{ 'selected' if not show_working_hours else '' }}>Hide working hours and equivalent days</option>
+                </select>
+                <div class="form-text" id="hoursVisibilityHelp">
+                    Applies to all users, KPI screens, print views, and newly generated Excel and PowerPoint reports.
+                    Hours remain stored and continue to be used in KPI calculations. Shift lengths remain visible.
+                </div>
+            </div>
+            <div class="col-md-auto">
+                <button type="submit" class="btn btn-primary">Save display settings</button>
+            </div>
+        </form>
+    </div>
+</section>
+
 <!-- TAB NAVIGATION -->
 <ul class="nav nav-tabs mb-4" id="teamTab" role="tablist">
     <li class="nav-item">

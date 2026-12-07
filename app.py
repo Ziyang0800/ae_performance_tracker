@@ -11,6 +11,7 @@ from collections import Counter
 from datetime import date, datetime
 from parser import ingest_attendance, ingest_calibrations, find_attendance_header_and_period, ingest_rejections
 from pptx_generator import generate_monthly_deck, generate_quarterly_deck
+from display_settings import show_working_hours
 import openpyxl
 from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
 
@@ -38,6 +39,15 @@ def get_db():
     conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+@app.context_processor
+def inject_display_settings():
+    conn = get_db()
+    try:
+        return {"show_working_hours": show_working_hours(conn)}
+    finally:
+        conn.close()
 
 
 def parse_iso_date(date_val):
@@ -777,6 +787,11 @@ def export_excel():
                 if c_idx == 8 and tat_val is not None:
                     c.font = green_font if tat_val >= 90 else red_font
             r_tat_idx += 1
+
+    if not show_working_hours(conn):
+        # Remove the values, rather than merely hiding Excel columns.
+        ws_pi.delete_cols(8)  # Equivalent days
+        ws_pi.delete_cols(6)  # Working hours
 
     for sheet in [ws_pi, ws_tat]:
         for col in sheet.columns:
@@ -1560,6 +1575,7 @@ def export_quarterly_data():
     list(fiscal_quarters_map.keys())[-1]
     quarterly_group_data, overall_row, raw_calibrations_rows, raw_labor_rows, _, _ = calculate_quarterly_engine(conn,
                                                                                                                 selected_quarter)
+    display_hours = show_working_hours(conn)
     conn.close()
 
     wb = openpyxl.Workbook()
@@ -1602,7 +1618,7 @@ def export_quarterly_data():
     ])
     for c_i in range(1, 12):
         cell = ws_sum.cell(row=r_idx, column=c_i)
-        cell.fill, cell.font, cell.alignment = overall_fill, bold_dark, center, thin_border
+        cell.fill, cell.font, cell.alignment, cell.border = overall_fill, bold_dark, center, thin_border
 
     ws_cal = wb.create_sheet(title="Calibrations Breakdown")
     ws_cal.append(["Service ID", "Model ID", "Serial No", "Cal Date", "Month", "Year", "CalBy", "Category", "MOS",
@@ -1613,17 +1629,21 @@ def export_quarterly_data():
     for r in raw_calibrations_rows:
         ws_cal.append(r)
 
-    ws_labor = wb.create_sheet(title="Labor & Working Days")
-    ws_labor.append(
-        ["Engineer Name", "Username", "Home Station", "Year", "Month", "Working Hours", "Shift", "Effective Days",
-         "Assigned Group", "Labor Share"])
-    for c_i in range(1, 11):
-        c = ws_labor.cell(row=1, column=c_i)
-        c.fill, c.font, c.alignment = sub_fill, white_font, center
-    for r in raw_labor_rows:
-        ws_labor.append(r)
+    export_sheets = [ws_sum, ws_cal]
+    if display_hours:
+        ws_labor = wb.create_sheet(title="Labor & Working Days")
+        ws_labor.append(
+            ["Engineer Name", "Username", "Home Station", "Year", "Month", "Working Hours", "Shift", "Effective Days",
+             "Assigned Group", "Labor Share"])
+        for c_i in range(1, 11):
+            c = ws_labor.cell(row=1, column=c_i)
+            c.fill, c.font, c.alignment = sub_fill, white_font, center
+        for r in raw_labor_rows:
+            ws_labor.append(r)
 
-    for sheet in [ws_sum, ws_cal, ws_labor]:
+        export_sheets.append(ws_labor)
+
+    for sheet in export_sheets:
         for col in sheet.columns:
             max_len = max(len(str(cell.value or '')) for cell in col)
             sheet.column_dimensions[openpyxl.utils.get_column_letter(col[0].column)].width = max(max_len + 3, 14)
@@ -2483,7 +2503,21 @@ def team():
     if request.method == "POST":
         action = request.form.get("action")
 
-        if action == "update_kpis":
+        if action == "update_display_settings":
+            display_value = request.form.get("show_working_hours")
+            if display_value not in ("0", "1"):
+                conn.close()
+                flash("Choose whether working hours and equivalent days are shown or hidden.", "danger")
+                return redirect(url_for("team"))
+            conn.execute(
+                "INSERT INTO system_settings (setting_key, setting_val) VALUES (?, ?) "
+                "ON CONFLICT(setting_key) DO UPDATE SET setting_val = excluded.setting_val",
+                ("show_working_hours", display_value),
+            )
+            conn.commit()
+            flash("Display settings saved. KPI calculations and attendance records are unchanged.", "success")
+
+        elif action == "update_kpis":
             target_label = request.form.get("target_label", "Q2 FY'26 Target").strip()
             target_hc = request.form.get("target_headcount", "23").strip()
             conn.execute(

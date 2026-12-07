@@ -209,11 +209,15 @@
                     <th class="sort-header text-center" onclick="sortTable('piSummaryTable', 2, true)">Total Output ⬍</th>
                     <th class="sort-header text-center" onclick="sortTable('piSummaryTable', 3, true)">Mistakes ⬍</th>
                     <th class="sort-header text-center" onclick="sortTable('piSummaryTable', 4, true)">Quality % ⬍</th>
+                    {% if show_working_hours %}
                     <th class="sort-header text-center" onclick="sortTable('piSummaryTable', 5, true)">Working Hours ⬍</th>
+                    {% endif %}
                     <th>Shift</th>
+                    {% if show_working_hours %}
                     <th class="sort-header text-center" onclick="sortTable('piSummaryTable', 7, true)">Equiv. Days ⬍</th>
+                    {% endif %}
                     <th class="text-center">Target P.I.</th>
-                    <th class="table-primary sort-header text-center" onclick="sortTable('piSummaryTable', 9, true)">Actual P.I. ⬍</th>
+                    <th class="table-primary sort-header text-center" onclick="sortTable('piSummaryTable', {{ 9 if show_working_hours else 7 }}, true)">Actual P.I. ⬍</th>
                 </tr>
             </thead>
             <tbody>
@@ -236,9 +240,9 @@
                             {{ "%.1f"|format(s.quality_pct) }}%
                         </span>
                     </td>
-                    <td class="text-center">{{ s.total_hours }} hrs</td>
+                    {% if show_working_hours %}<td class="text-center">{{ s.total_hours }} hrs</td>{% endif %}
                     <td>{{ s.shift_hours }}h</td>
-                    <td class="text-center fw-semibold">{{ s.effective_days }}</td>
+                    {% if show_working_hours %}<td class="text-center fw-semibold">{{ s.effective_days }}</td>{% endif %}
                     <td class="text-center text-muted fw-bold">{{ s.target_pi }}</td>
                     <td class="table-primary text-center fw-bold fs-6">
                         <span class="{{ 'text-success' if s.pi_met else 'text-danger' }}">
@@ -335,7 +339,7 @@
 <div class="card shadow-sm mb-4 border-0">
     <div class="card-header card-header-slate fw-bold d-flex justify-content-between align-items-center py-3">
         <div>
-            <span>Daily Output & Attendance Logs</span>
+            <span>{{ "Daily Output & Attendance Logs" if show_working_hours else "Daily Output Logs" }}</span>
             <small class="fw-normal ms-2" style="opacity: 0.85;">(Double-click any cell to edit)</small>
         </div>
         <small style="opacity: 0.9;">
@@ -373,13 +377,14 @@
                 {% set ph_bg = 'ph-cell-odd' if is_odd_person else 'ph-cell-even' %}
                 
                 <tr data-station="{{ s.station }}">
-                    <td rowspan="2" class="text-start align-middle fw-bold {{ row_bg }}">
+                    <td rowspan="{{ 2 if show_working_hours else 1 }}" class="text-start align-middle fw-bold {{ row_bg }}">
                         {{ s.formal_name }}<br>
                         <small class="text-muted">{{ s.station }}</small>
                         {% if s.lifecycle_badge %}
                             <br><span class="badge bg-{{ s.lifecycle_badge.class }}" style="font-size: 0.68rem;">{{ s.lifecycle_badge.text }}</span>
                         {% endif %}
                     </td>
+                    {% if show_working_hours %}
                     <td class="{{ row_bg }} fw-bold text-success">Hours</td>
                     <td class="fw-bold {{ row_bg }}">{{ s.total_hours_int }}</td>
                     {% for att in s.daily_attendance %}
@@ -398,6 +403,7 @@
                 </tr>
 
                 <tr data-station="{{ s.station }}">
+                    {% endif %}
                     <td class="{{ row_bg }} fw-bold text-primary">Output</td>
                     <td class="fw-bold {{ row_bg }}">{{ s.total_units }}</td>
                     {% for out in s.daily_output %}

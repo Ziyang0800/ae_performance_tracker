@@ -1,0 +1,181 @@
+import ast
+import io
+import json
+from pathlib import Path
+import sqlite3
+import zipfile
+from html.parser import HTMLParser
+
+import openpyxl
+from pptx import Presentation
+import test_regressions
+from display_settings import show_working_hours
+
+
+class Tables(HTMLParser):
+    def __init__(self, html):
+        super().__init__()
+        self.tables = []
+        self.current = None
+        self.row = None
+        self.cell = None
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "table":
+            self.current = []
+            self.tables.append((dict(attrs).get("id"), self.current))
+        elif self.current is not None and tag == "tr":
+            self.row = []
+            self.current.append(self.row)
+        elif self.current is not None and tag in ("th", "td"):
+            self.cell = []
+            if self.row is not None:
+                self.row.append(self.cell)
+
+    def handle_data(self, data):
+        if self.cell is not None:
+            self.cell.append(data)
+
+    def handle_endtag(self, tag):
+        if tag in ("th", "td"):
+            self.cell = None
+        elif tag == "table":
+            self.current = self.row = self.cell = None
+
+    def get(self, name):
+        table = next(rows for key, rows in self.tables if key == name)
+        return [[" ".join("".join(cell).split()) for cell in row] for row in table]
+
+
+class DisplaySettingsTests(test_regressions.RegressionTests):
+    def set_display(self, shown):
+        response = self.client.post("/team", data={
+            "action": "update_display_settings", "show_working_hours": str(int(shown))
+        })
+        self.assertEqual(response.status_code, 302)
+
+    def excel(self, route):
+        response = self.client.get(route)
+        self.assertEqual(response.status_code, 200)
+        return openpyxl.load_workbook(io.BytesIO(response.data), data_only=False)
+
+    def pptx(self, route):
+        response = self.client.get(route)
+        self.assertEqual(response.status_code, 200)
+        return response.data, Presentation(io.BytesIO(response.data))
+
+    def presentation_text(self, presentation):
+        text = []
+        for slide in presentation.slides:
+            for shape in slide.shapes:
+                if shape.has_table:
+                    text.extend(cell.text for row in shape.table.rows for cell in row.cells)
+                elif shape.has_text_frame:
+                    text.append(shape.text)
+        return "\n".join(text)
+
+    def test_default_visibility_and_persistent_setting(self):
+        before = self.snapshot()
+        with self.connection() as conn:
+            self.assertTrue(show_working_hours(conn))
+        self.set_display(False)
+        with self.connection() as conn:
+            self.assertFalse(show_working_hours(conn))
+        self.assertIn(b'value="0" selected', self.web.app.test_client().get("/team").data)
+        self.assertEqual(before, self.snapshot())
+        self.set_display(True)
+        with self.connection() as conn:
+            self.assertTrue(show_working_hours(conn))
+        self.assertEqual(before, self.snapshot())
+
+    def test_invalid_setting_does_not_change_visibility(self):
+        self.set_display(False)
+        response = self.client.post("/team", data={"action": "update_display_settings", "show_working_hours": "invalid"})
+        self.assertEqual(response.status_code, 302)
+        with self.connection() as conn:
+            self.assertFalse(show_working_hours(conn))
+
+    def test_dashboard_columns_rows_sorting_and_kpis(self):
+        shown_html = self.client.get("/?period=2026-11").get_data(as_text=True)
+        shown = Tables(shown_html).get("piSummaryTable")
+        self.assertIn("Working Hours", shown[0][5])
+        self.assertIn('data-type="hours"', shown_html)
+        self.set_display(False)
+        hidden_html = self.client.get("/?period=2026-11").get_data(as_text=True)
+        hidden = Tables(hidden_html).get("piSummaryTable")
+        for row_a, row_b in zip(shown, hidden):
+            self.assertEqual([v for index,v in enumerate(row_a) if index not in (5,7)], row_b)
+        self.assertNotIn('data-type="hours"', hidden_html)
+        self.assertIn("sortTable('piSummaryTable', 7, true)", hidden_html)
+        matrix = next(rows for name, rows in Tables(hidden_html).tables if rows and rows[0] and 'Engineer / Station' in ''.join(rows[0][0]))
+        self.assertEqual(len(matrix[-1]), 33)  # November output: engineer, type, total, 30 days
+        self.assertIn('rowspan="1"', hidden_html)
+        self.assertNotIn("Working Hours", " ".join(hidden[0]))
+        self.set_display(True)
+        self.assertEqual(shown, Tables(self.client.get("/?period=2026-11").get_data(as_text=True)).get("piSummaryTable"))
+
+    def test_engineer_station_history_and_print_markup(self):
+        shown = Tables(self.client.get("/history?mode=engineer&target=1").get_data(as_text=True)).get("careerLedgerTable")
+        self.set_display(False)
+        hidden = Tables(self.client.get("/history?mode=engineer&target=1").get_data(as_text=True)).get("careerLedgerTable")
+        self.assertEqual([[v for i,v in enumerate(row) if i not in (3,4)] for row in shown], hidden)
+        response = self.client.get("/history?mode=station&target=PNA")
+        self.assertEqual(response.status_code, 200)
+        tables = Tables(response.get_data(as_text=True))
+        for _, rows in tables.tables:
+            if rows:
+                headings = " ".join("".join(c) for c in rows[0])
+                self.assertNotIn("Working Hours", headings)
+                self.assertNotIn("Equiv. Days", headings)
+
+    def test_monthly_excel_removes_cells_and_preserves_other_values(self):
+        shown=self.excel("/export_excel?period=2026-11")
+        self.set_display(False)
+        hidden=self.excel("/export_excel?period=2026-11")
+        expected=[[v for i,v in enumerate(row) if i not in (5,7)] for row in shown.worksheets[0].values]
+        self.assertEqual(expected,list(map(list,hidden.worksheets[0].values)))
+        self.assertEqual(list(shown.worksheets[1].values),list(hidden.worksheets[1].values))
+        self.assertNotIn("Total Hours",list(hidden.worksheets[0].values)[0])
+        self.assertEqual(hidden.worksheets[0].max_column,8)
+
+    def test_quarterly_and_full_year_excel_omit_labor_sheet(self):
+        for quarter in ["Q1 FY'27","FULL_FY_2027"]:
+            self.set_display(True)
+            shown=self.excel("/export_quarterly_data?quarter="+quarter)
+            self.assertIn("Labor & Working Days",shown.sheetnames)
+            self.set_display(False)
+            hidden=self.excel("/export_quarterly_data?quarter="+quarter)
+            self.assertNotIn("Labor & Working Days",hidden.sheetnames)
+            for name in hidden.sheetnames:
+                self.assertEqual(list(shown[name].values),list(hidden[name].values))
+
+    def test_monthly_and_quarterly_pptx_remove_sensitive_fields(self):
+        with self.connection() as conn:
+            conn.execute("UPDATE kpi_configs SET target_value=99 WHERE kpi_key='pi'")
+            conn.execute("UPDATE engineers SET custom_target_pi=99 WHERE id=1")
+        for route,label in [("/export_pptx?period=2026-11","Working Hrs"),("/export_quarterly_pptx?quarter=Q1%20FY%2727","EFF. DAYS")]:
+            self.set_display(True)
+            shown_bytes,shown=self.pptx(route)
+            self.assertIn(label,self.presentation_text(shown),route)
+            self.set_display(False)
+            hidden_bytes,hidden=self.pptx(route)
+            self.assertNotIn(label,self.presentation_text(hidden),route)
+            self.assertEqual(len(shown.slides),len(hidden.slides))
+            with zipfile.ZipFile(io.BytesIO(shown_bytes)) as a, zipfile.ZipFile(io.BytesIO(hidden_bytes)) as b:
+                charts=[n for n in a.namelist() if n.startswith("ppt/charts/chart") and n.endswith(".xml")]
+                self.assertTrue(charts)
+                for name in charts:
+                    self.assertEqual(a.read(name),b.read(name),name)
+
+    def test_setting_does_not_modify_calculation_functions(self):
+        baseline=Path(__file__).parents[1]/"baseline.json"
+        if not baseline.exists():
+            self.skipTest("Baseline source available only in the packaged verification workspace")
+        original=json.loads(baseline.read_text(encoding="utf-8"))["app.py"]
+        current=(Path(__file__).parents[1]/"app.py").read_text(encoding="utf-8")
+        def nodes(text):
+            return {n.name:ast.dump(n,include_attributes=False) for n in ast.parse(text).body if isinstance(n,ast.FunctionDef)}
+        a,b=nodes(original),nodes(current)
+        for name in ("dashboard","history","analytics","calculate_quarterly_engine","update_cell"):
+            self.assertEqual(a[name],b[name],name)
