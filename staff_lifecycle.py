@@ -80,7 +80,7 @@ def rebuild(conn, eid):
     segments, start, status, employed, last_exit = [], None, None, False, None
     for action, when, raw in rows:
         when, details = iso(when), json.loads(raw)
-        if action == 'transfer':
+        if action in ('transfer','assignment_corrected'):
             continue
         if action in ('join', 'rejoin'):
             if employed or (action == 'join' and segments):

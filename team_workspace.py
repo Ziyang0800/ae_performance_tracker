@@ -30,6 +30,12 @@ def workspace_data(conn):
         else:
             p['current_station_id'], p['current_station'] = p['station_id'], p['station_name'] or 'Unassigned'
         p['events'] = [dict(r) for r in conn.execute('SELECT * FROM staff_lifecycle_events WHERE engineer_id=? ORDER BY effective_date DESC,id DESC', (p['id'],))]
+        recorded_assignments={(e['effective_date'][:7],json.loads(e['details']).get('station_id')) for e in p['events'] if not e['voided_at'] and e['action'] in ('transfer','rejoin')}
+        for h in conn.execute('SELECT id,station_id,effective_year,effective_month FROM engineer_station_history WHERE engineer_id=?',(p['id'],)):
+            period=f'{h[2]:04d}-{h[3]:02d}'
+            if (period,h[1]) not in recorded_assignments:
+                p['events'].append(dict(id=-h[0],engineer_id=p['id'],action='legacy_transfer',effective_date=period+'-01',details=json.dumps({'station_id':h[1]}),note='Original station assignment',created_at=None,voided_at=None,void_reason=None))
+        p['events'].sort(key=lambda e:(e['effective_date'],e['id']),reverse=True)
         p['current_start'] = p['joined_date'] or p['activation_date']
         p['kpi_start'] = p['activation_date']
         if p['managed']:
@@ -77,7 +83,7 @@ def transfer(conn, eid, data):
     base = conn.execute('SELECT station_id,joined_date,activation_date FROM engineers WHERE id=?', (eid,)).fetchone()
     start = life.iso(base[1] or base[2])
     # Preserve station fallback before the first transfer, including a same-month rejoin.
-    if base[0]:
+    if base[0] and (start.year,start.month)!=(when.year,when.month):
         conn.execute('INSERT OR IGNORE INTO engineer_station_history(engineer_id,station_id,effective_year,effective_month) VALUES (?,?,?,?)', (eid,base[0],start.year,start.month))
     conn.execute('INSERT INTO engineer_station_history(engineer_id,station_id,effective_year,effective_month) VALUES (?,?,?,?)', (eid,sid,when.year,when.month))
     life.add_event(conn,eid,'transfer',str(when),{'station_id':sid,'period':period},data.get('note',''))
@@ -122,13 +128,28 @@ def apply_change(conn, data):
             note = str(data.get('note','')).strip()
             if not note:
                 raise ValueError('A correction reason is required.')
-            event = conn.execute('SELECT * FROM staff_lifecycle_events WHERE id=? AND engineer_id=? AND voided_at IS NULL',(int(data.get('event_id',0)),eid)).fetchone()
-            if not event or event['note'].endswith('baseline'):
+            event_id=int(data.get('event_id',0))
+            if event_id<0:
+                assignment=conn.execute('SELECT * FROM engineer_station_history WHERE id=? AND engineer_id=?',(-event_id,eid)).fetchone()
+                if not assignment:
+                    raise ValueError('That original assignment changed. Refresh before correcting it.')
+                dt=f"{assignment['effective_year']:04d}-{assignment['effective_month']:02d}-01"
+                # Reject stale menus if a subsequently recorded lifecycle event owns this row.
+                for prior in conn.execute("SELECT details FROM staff_lifecycle_events WHERE engineer_id=? AND action IN ('transfer','rejoin') AND voided_at IS NULL AND substr(effective_date,1,7)=?",(eid,dt[:7])):
+                    if json.loads(prior[0]).get('station_id')==assignment['station_id']:
+                        raise ValueError('This assignment now has a recorded timeline entry. Refresh before correcting it.')
+                life.add_event(conn,eid,'assignment_corrected',dt,dict(station_id=assignment['station_id'],original_assignment=dict(assignment)),note)
+                conn.execute('DELETE FROM engineer_station_history WHERE id=?',(-event_id,))
+                event=None
+            else:
+                event = conn.execute('SELECT * FROM staff_lifecycle_events WHERE id=? AND engineer_id=? AND voided_at IS NULL',(event_id,eid)).fetchone()
+            if event_id>=0 and (not event or event['note'].endswith('baseline') or event['action']=='assignment_corrected'):
                 raise ValueError('Choose a recorded change to correct. Original baseline entries are retained.')
-            if event['action']=='transfer' or (event['action']=='rejoin' and json.loads(event['details']).get('created_assignment')):
+            if event and (event['action']=='transfer' or (event['action']=='rejoin' and json.loads(event['details']).get('created_assignment'))):
                 details=json.loads(event['details']);dt=life.iso(event['effective_date'])
                 conn.execute('DELETE FROM engineer_station_history WHERE engineer_id=? AND effective_year=? AND effective_month=? AND station_id=?',(eid,dt.year,dt.month,details['station_id']))
-            conn.execute('UPDATE staff_lifecycle_events SET void_reason=?,voided_at=CURRENT_TIMESTAMP WHERE id=?',(note,event['id']))
+            if event:
+                conn.execute('UPDATE staff_lifecycle_events SET void_reason=?,voided_at=CURRENT_TIMESTAMP WHERE id=?',(note,event['id']))
         elif action == 'transfer':
             life.rebuild(conn,eid)
             transfer(conn,eid,data)

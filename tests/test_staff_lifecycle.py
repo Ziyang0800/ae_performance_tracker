@@ -181,6 +181,36 @@ class StaffLifecycleTests(test_regressions.RegressionTests):
         with self.connection() as conn:
             self.assertEqual(conn.execute('SELECT resigned_date FROM engineers WHERE id=1').fetchone()[0],'2026-02-20')
 
+    def test_original_station_assignment_can_be_reviewed_corrected_and_replaced(self):
+        from team_workspace import workspace_data
+        with self.connection() as conn:
+            assignment=conn.execute('SELECT id FROM engineer_station_history WHERE engineer_id=1 AND effective_month=11').fetchone()[0]
+            conn.row_factory=sqlite3.Row
+            person=workspace_data(conn)['people'][0]
+            self.assertIn(-assignment,[e['id'] for e in person['events']])
+        result=self.change('void',event_id=-assignment,note='Wrong original station month',commit=False)
+        self.assertEqual(result.status_code,200,result.data)
+        with self.connection() as conn:
+            self.assertIsNotNone(conn.execute('SELECT 1 FROM engineer_station_history WHERE id=?',(assignment,)).fetchone())
+        self.assertEqual(self.change('void',event_id=-assignment,note='Wrong original station month').status_code,200)
+        self.assertEqual(self.change('transfer','2026-11',station_id=self.station_a).status_code,200)
+        with self.connection() as conn:
+            recorded=conn.execute("SELECT details FROM staff_lifecycle_events WHERE action='assignment_corrected'").fetchone()[0]
+            self.assertEqual(json.loads(recorded)['original_assignment']['station_id'],self.station_b)
+            self.assertEqual(conn.execute('SELECT station_id FROM engineer_station_history WHERE engineer_id=1 AND effective_month=11').fetchone()[0],self.station_a)
+
+    def test_initial_month_station_correction_does_not_reinsert_conflicting_baseline(self):
+        self.assertEqual(self.change('void',event_id=-1,note='Correct initial station').status_code,200)
+        result=self.change('transfer','2026-10',station_id=self.station_b)
+        self.assertEqual(result.status_code,200,result.data)
+
+    def test_undated_quality_review_rejects_fractional_mistakes(self):
+        self.seed_daily()
+        with self.connection() as conn:
+            conn.execute('INSERT INTO quality_logs(engineer_id,year,month,mistakes) VALUES (1,2026,11,3)')
+        result=self.change('train','2026-11-10',quality_reviews={'1-2026-11':{'count':1.9,'note':'Invalid fractional count'}})
+        self.assertEqual(result.status_code,400)
+
 
 if __name__ == '__main__':
     unittest.main()

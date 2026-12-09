@@ -4,7 +4,7 @@
   const people = data.people;
   const $ = id => document.getElementById(id);
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const labels = {join:'Joined',rejoin:'Rejoined',depart:'Departed',train:'Started training',activate:'KPI activated',transfer:'Station transfer'};
+  const labels = {join:'Joined',rejoin:'Rejoined',depart:'Departed',train:'Started training',activate:'KPI activated',transfer:'Station transfer',legacy_transfer:'Original station assignment',assignment_corrected:'Station assignment corrected'};
   const stations = Object.fromEntries([...$('stationFilter').options].map(o => [o.value,o.textContent]));
   let selected = people.find(p=>String(p.id)===data.selected) || people.find(p=>p.state==='active') || people[0];
   let status = selected?.state==='departed' ? 'departed' : 'current';
@@ -29,7 +29,8 @@
   function profile() {
     if(!selected) return;
     const p=selected;
-    const events=p.events.length?p.events:[...(p.resigned_date?[{action:'depart',effective_date:p.resigned_date,note:'Original profile',details:'{}'}]:[]),...(p.activation_date?[{action:'activate',effective_date:p.activation_date,note:'Original profile',details:'{}'}]:[]),...(p.joined_date?[{action:'join',effective_date:p.joined_date,note:'Original profile',details:'{}'}]:[])];
+    const original=[...(p.resigned_date?[{action:'depart',effective_date:p.resigned_date,note:'Original profile',details:'{}'}]:[]),...(p.activation_date?[{action:'activate',effective_date:p.activation_date,note:'Original profile',details:'{}'}]:[]),...(p.joined_date?[{action:'join',effective_date:p.joined_date,note:'Original profile',details:'{}'}]:[])];
+    const events=[...p.events,...(!p.managed?original:[])].sort((a,b)=>b.effective_date.localeCompare(a.effective_date));
     $('staffProfile').innerHTML=`<div class="tw-profile-head"><div class="tw-eyebrow">Staff profile · ${p.managed?'Dated history':'Original profile'}</div><div class="tw-identity"><span class="tw-avatar">${esc(initials(p))}</span><div><h2>${esc(p.formal_name)}</h2><div class="tw-sub">${esc(p.username)}</div></div></div>${badge(p)}<button class="btn btn-primary" id="recordChange">Record change <span class="float-end">＋</span></button></div><div class="tw-profile-body"><div class="tw-labelrow"><span>Assigned station</span><strong>${esc(p.current_station)}</strong></div><div class="tw-labelrow"><span>Role / Shift</span><span>${esc(p.role)} / ${esc(p.shift_hours)}h</span></div><div class="tw-labelrow"><span>Current service started</span><span>${esc(p.current_start||'Not recorded')}</span></div><div class="tw-labelrow"><span>KPI start date</span><span>${esc(p.kpi_start||'Not yet activated')}</span></div><div class="tw-profile-actions"><button id="editProfile" class="tw-text-button">Edit profile</button><a href="/history?mode=engineer&target=${p.id}&show_resigned=1">Performance history ↗</a></div><h3 class="tw-timeline-title">Employment timeline</h3><ol class="tw-timeline">${events.map(e=>{const details=JSON.parse(e.details||'{}');return `<li class="${e.voided_at?'tw-event-voided':''}"><time>${esc(e.effective_date)}</time><strong>${esc(labels[e.action]||e.action)}${details.station_id?' · '+esc(stations[details.station_id]||'Station'):''}</strong><p>${esc(e.note)}</p>${e.voided_at?`<p>Corrected: ${esc(e.void_reason)}</p>`:''}${e.created_at?`<p>Recorded ${esc(e.created_at)} UTC</p>`:''}</li>`}).join('')||'<li><p>No employment dates recorded.</p></li>'}</ol>${p.activity.length?`<div class="tw-activity"><h3 class="tw-timeline-title">Recorded activity</h3>${p.activity.map(x=>`<div class="tw-labelrow"><span>${esc(x.label)}</span><strong>${x.count}</strong></div>`).join('')}<a href="/export_engineer_calibrations/${p.id}" class="tw-text-button">Download original unit records ↗</a></div>`:''}</div><div class="tw-profile-footer">${p.managed?'Service periods and corrections are retained.':'Original dates retained. Missing history is not inferred.'}</div>`;
     $('recordChange').onclick=()=>openChange(false);
     $('editProfile').onclick=()=>{
@@ -70,7 +71,7 @@
     $('changeBack').textContent='Cancel';$('changeNext').textContent='Review impact →';
     $('changeType').value=selected?.state==='departed'?'rejoin':'transfer';
     $('initialStatus').value='training';$('changeNote').value='';$('changeStation').value=selected?.current_station_id||'';
-    $('eventId').innerHTML=(selected?.events||[]).filter(e=>!e.voided_at&&!e.note.endsWith('baseline')).map(e=>`<option value="${e.id}">${esc(e.effective_date+' · '+(labels[e.action]||e.action))}</option>`).join('');
+    $('eventId').innerHTML=(selected?.events||[]).filter(e=>!e.voided_at&&!e.note.endsWith('baseline')&&e.action!=='assignment_corrected').map(e=>`<option value="${e.id}">${esc(e.effective_date+' · '+(labels[e.action]||e.action))}</option>`).join('');
     updateFields();dialog.showModal();
   }
   $('addStaff').onclick=()=>openChange(true);$('changeType').onchange=updateFields;
