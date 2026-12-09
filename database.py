@@ -1,5 +1,7 @@
 import os
 import sqlite3
+from reporting_policy import init_history
+from tat_exceptions import init_rules
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "performance_tracker.db")
@@ -187,6 +189,8 @@ def init_db():
                 VALUES (?, ?, ?, ?, ?)
             """, (k_key, k_name, k_label, k_val, k_unit))
 
+        init_history(conn)
+        init_rules(conn)
         conn.commit()
         print("Database initialized successfully.")
     finally:

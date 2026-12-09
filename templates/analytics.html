@@ -210,6 +210,18 @@
 
 <!-- 3. QUARTERLY SEGMENT GROUP PERFORMANCE (OPTION B) -->
 <div class="card shadow-sm p-4 bg-white border-0 mb-4">
+    {% if excluded_models and (excluded_models.calibrations or excluded_models.rejections) %}
+    <div class="alert alert-warning" role="status">
+        <strong>Segment report exclusions:</strong>
+        {{ excluded_models.calibrations }} calibration units and {{ excluded_models.rejections }} rejection records
+        are excluded because their Model IDs are blank, unmapped, or outside the report groups.
+        Monthly lab/staff totals are unaffected. Existing proportional labor allocation is retained.
+        <details class="mt-2"><summary>View excluded model counts</summary>
+            <table class="table table-sm mt-2"><thead><tr><th>Model ID</th><th>Calibration units</th><th>Rejections</th></tr></thead>
+            <tbody>{% for row in excluded_models.rows %}<tr><td>{{ row.model_id }}</td><td>{{ row.calibrations }}</td><td>{{ row.rejections }}</td></tr>{% endfor %}</tbody></table>
+        </details>
+    </div>
+    {% endif %}
     {% if unmapped_models_in_quarter %}
     <div class="alert alert-danger py-2 shadow-sm d-flex justify-content-between align-items-center mb-3">
         <div>

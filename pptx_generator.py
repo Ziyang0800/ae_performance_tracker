@@ -4,6 +4,10 @@ import calendar
 import re
 from datetime import date
 import sqlite3
+from tat_exceptions import with_tat_status
+from reporting_policy import (engineer_tracked, report_eligible, station_active, keep_engineers,
+                              keep_stations, filter_period_rows, model_exclusions)
+
 import pandas as pd
 from display_settings import show_working_hours
 
@@ -240,20 +244,20 @@ def resolve_engineer_station(conn, engineer_id, fallback_station_id, rep_year, r
     """, (engineer_id, rep_year, rep_year, rep_month)).fetchone()
 
     if row:
-        return row["station_id"], row["station_name"], row["sort_order"], row["target_pi"], row["is_active"]
+        return row["station_id"], row["station_name"], row["sort_order"], row["target_pi"], station_active(conn, row["station_id"], rep_year, rep_month)
 
     fb = conn.execute("SELECT s.id as station_id, s.name as station_name, s.sort_order, s.target_pi, s.is_active FROM stations s WHERE s.id = ?", (fallback_station_id,)).fetchone()
     if fb:
-        return fb["station_id"], fb["station_name"], fb["sort_order"], fb["target_pi"], fb["is_active"]
+        return fb["station_id"], fb["station_name"], fb["sort_order"], fb["target_pi"], station_active(conn, fb["station_id"], rep_year, rep_month)
     return None, "Unassigned", 99, 3.0, 1
 
 
 def compute_month_dept_avg_pi(conn, y, m):
     """Computes exact Department Average Station P.I. (Matches Dashboard and Summary Slide)."""
     stations = conn.execute(
-        "SELECT id, name FROM stations WHERE is_active = 1 AND name NOT LIKE '%MECH%' ORDER BY sort_order ASC, name ASC").fetchall()
+        "SELECT id, name FROM stations WHERE name NOT LIKE '%MECH%' ORDER BY sort_order ASC, name ASC").fetchall()
     all_engs = conn.execute(
-        "SELECT id, formal_name, username, station_id, shift_hours, activation_date, resigned_date FROM engineers WHERE track_performance = 1").fetchall()
+        "SELECT id, formal_name, username, station_id, shift_hours, activation_date, resigned_date FROM engineers ").fetchall()
     muted_users = {clean_username(r[0]) for r in conn.execute("SELECT username FROM ignored_technicians").fetchall()}
 
     _, num_d = calendar.monthrange(y, m)
@@ -265,6 +269,8 @@ def compute_month_dept_avg_pi(conn, y, m):
         df_att["clean_name"] = df_att["formal_name"].apply(normalize_str)
 
     station_pis = []
+    stations = keep_stations(conn, stations, y, m)
+    all_engs = keep_engineers(conn, all_engs, y, m)
     for st in stations:
         st_id = st["id"]
         st_aes = []
@@ -327,7 +333,7 @@ def add_kpi_scorecard_slide(prs, conn, year, month):
     kpi_map = {r["kpi_key"]: r for r in kpi_rows}
     target_header_label = kpi_rows[0]["target_label"] if kpi_rows else "Q2 FY'26 Target"
 
-    all_engineers = conn.execute("SELECT id, formal_name, username, station_id, shift_hours, activation_date, resigned_date FROM engineers WHERE track_performance = 1").fetchall()
+    all_engineers = conn.execute("SELECT id, formal_name, username, station_id, shift_hours, activation_date, resigned_date FROM engineers ").fetchall()
     muted_users = {clean_username(r[0]) for r in conn.execute("SELECT username FROM ignored_technicians").fetchall()}
 
     actual_data = {m_lbl: {} for m_lbl in month_cols}
@@ -338,6 +344,8 @@ def add_kpi_scorecard_slide(prs, conn, year, month):
 
         active_ae_usernames = []
         for e in all_engineers:
+            if not report_eligible(conn, e["id"], y_num, m_num):
+                continue
             u_clean = clean_username(e["username"])
             if not u_clean or u_clean in muted_users:
                 continue
@@ -353,8 +361,9 @@ def add_kpi_scorecard_slide(prs, conn, year, month):
 
         if active_ae_usernames:
             placeholders = ",".join(["?"] * len(active_ae_usernames))
-            q_cals = f"SELECT cal_by, category, mos, sender_dept FROM calibrations WHERE cal_year = ? AND cal_month = ? AND LOWER(TRIM(cal_by)) IN ({placeholders})"
+            q_cals = f"SELECT cal_by, category, mos, sender_dept, model_id FROM calibrations WHERE cal_year = ? AND cal_month = ? AND LOWER(TRIM(cal_by)) IN ({placeholders})"
             df_c = pd.read_sql(q_cals, conn, params=[y_num, m_num] + active_ae_usernames)
+            df_c = with_tat_status(conn, df_c, y_num, m_num)
         else:
             df_c = pd.DataFrame()
 
@@ -362,7 +371,7 @@ def add_kpi_scorecard_slide(prs, conn, year, month):
 
         if not df_c.empty:
             df_ete = df_c[df_c["category"].astype(str).str.strip().str.upper() == "CRD_ETE"]
-            actual_data[m_lbl]["ete_crd_tat"] = round(((df_ete["mos"] == 1).sum() / len(df_ete)) * 100.0) if len(df_ete) > 0 else 100.0
+            actual_data[m_lbl]["ete_crd_tat"] = round(((df_ete["tat_mos"] == 1).sum() / len(df_ete)) * 100.0) if len(df_ete) > 0 else 100.0
 
             df_new = df_c[df_c["category"].astype(str).str.strip().str.upper() == "CRD_NEW"]
             mask_krs = df_new["sender_dept"].astype(str).str.upper().str.contains(r"AX63/RSD|AX63/RSD/AC", regex=True)
@@ -432,7 +441,7 @@ def generate_monthly_deck(conn, year, month):
     prev_m = 12 if month == 1 else month - 1
     prev_y = year - 1 if month == 1 else year
 
-    stations = conn.execute("SELECT id, name, sort_order, target_pi FROM stations WHERE is_active = 1 AND name NOT LIKE '%MECH%' ORDER BY sort_order ASC, name ASC").fetchall()
+    stations = conn.execute("SELECT id, name, sort_order, target_pi FROM stations WHERE name NOT LIKE '%MECH%' ORDER BY sort_order ASC, name ASC").fetchall()
 
     df_cal_cur = pd.read_sql("SELECT LOWER(TRIM(cal_by)) as cal_by_clean, cal_day FROM calibrations WHERE cal_year = ? AND cal_month = ?", conn, params=[year, month])
     df_cal_prev = pd.read_sql("SELECT LOWER(TRIM(cal_by)) as cal_by_clean, COUNT(*) as units FROM calibrations WHERE cal_year = ? AND cal_month = ? GROUP BY LOWER(TRIM(cal_by))", conn, params=[prev_y, prev_m])
@@ -459,7 +468,7 @@ def generate_monthly_deck(conn, year, month):
     roster_users = {
         clean_username(e["username"])
         for e in all_engineers
-        if e["track_performance"] and clean_username(e["username"])
+        if report_eligible(conn, e["id"], year, month) and clean_username(e["username"])
     }
     muted_users = {clean_username(r[0]) for r in conn.execute("SELECT username FROM ignored_technicians").fetchall()}
 
@@ -581,11 +590,12 @@ def generate_monthly_deck(conn, year, month):
     summary_slide_data = []
 
     # SLIDES 6+: STATIONS
+    stations = keep_stations(conn, stations, year, month)
     for st in stations:
         st_name = st["name"]
         st_engineers = []
         for e in all_engineers:
-            if not e["track_performance"]:
+            if not report_eligible(conn, e["id"], year, month):
                 continue
             u_clean = clean_username(e["username"])
             if not u_clean or u_clean in muted_users:
@@ -1177,12 +1187,12 @@ def _filter_df_for_kpi_metric(df_c, kpi_key):
     return pd.DataFrame()
 
 
-def _calc_cat_stats(df_sub):
+def _calc_cat_stats(df_sub, effective_tat=False):
     """Returns (pct_int_or_None, met_cnt, missed_cnt, total_cnt)."""
     tot = len(df_sub)
     if tot == 0:
         return None, 0, 0, 0
-    met = int((df_sub["mos"] == 1).sum())
+    met = int((df_sub["tat_mos" if effective_tat else "mos"] == 1).sum())
     missed = tot - met
     pct = int(round((met / tot) * 100.0))
     return pct, met, missed, tot
@@ -1393,7 +1403,8 @@ def generate_quarterly_deck(conn, selected_quarter):
     # -------------------------------------------------------------------------
     # OPTION B DATA AGGREGATION (SHARED FOR SLIDES 6, 7, 8, 9+)
     # -------------------------------------------------------------------------
-    mec_active = conn.execute("SELECT 1 FROM stations WHERE is_active = 1 AND UPPER(name) LIKE '%MEC%'").fetchone() is not None
+    mec_rows = conn.execute("SELECT id FROM stations WHERE UPPER(name) LIKE '%MEC%'").fetchall()
+    mec_active = any(station_active(conn, st["id"], y, m) for st in mec_rows for y, m in quarter_months)
     target_groups = list(CORE_GROUPS)
     if mec_active:
         target_groups.append("MEC Lab")
@@ -1407,7 +1418,7 @@ def generate_quarterly_deck(conn, selected_quarter):
     all_engineers = conn.execute("""
         SELECT e.id, e.formal_name, e.username, e.station_id, e.shift_hours, e.custom_target_pi, e.activation_date, e.resigned_date
         FROM engineers e
-        WHERE (e.track_performance = 1 OR e.track_performance IS NULL)
+
     """).fetchall()
 
     muted_users = {clean_username(m["username"]) for m in conn.execute("SELECT username FROM ignored_technicians").fetchall()}
@@ -1425,6 +1436,8 @@ def generate_quarterly_deck(conn, selected_quarter):
     if not df_cals_q.empty:
         df_cals_q["clean_by"] = df_cals_q["cal_by"].astype(str).str.strip().str.lower()
         df_cals_q = df_cals_q[df_cals_q["clean_by"].isin(roster_users) & (~df_cals_q["clean_by"].isin(muted_users))].copy()
+        df_cals_q = filter_period_rows(conn, df_cals_q, all_engineers, "clean_by", "cal_year", "cal_month")
+        df_cals_q = with_tat_status(conn, df_cals_q)
         df_cals_q["clean_model"] = df_cals_q["model_id"].astype(str).str.strip().str.upper()
         df_cals_q["seg_group"] = df_cals_q["clean_model"].map(model_group_map)
 
@@ -1446,6 +1459,8 @@ def generate_quarterly_deck(conn, selected_quarter):
         m_cals_all = df_cals_q[(df_cals_q["cal_year"] == cy) & (df_cals_q["cal_month"] == cm)] if not df_cals_q.empty else pd.DataFrame()
 
         for e in all_engineers:
+            if not report_eligible(conn, e["id"], cy, cm):
+                continue
             u_clean = clean_username(e["username"])
             if not u_clean or u_clean in muted_users:
                 continue
@@ -1492,7 +1507,7 @@ def generate_quarterly_deck(conn, selected_quarter):
                 k_key, weight = cat["key"], cat["weight"]
                 c_sub = g_cals[g_cals["category"].astype(str).str.strip().str.upper() == k_key.upper()] if not g_cals.empty else pd.DataFrame()
                 if len(c_sub) > 0:
-                    pct = int(round(((c_sub["mos"] == 1).sum() / len(c_sub)) * 100.0))
+                    pct = int(round(((c_sub["tat_mos"] == 1).sum() / len(c_sub)) * 100.0))
                     w_num += pct * (weight / 100.0)
                     a_w += (weight / 100.0)
             tat_val = int(round(w_num / a_w)) if a_w > 0 else 100
@@ -1501,6 +1516,44 @@ def generate_quarterly_deck(conn, selected_quarter):
             group_monthly[grp]["days"].append(g_days)
             group_monthly[grp]["pis"].append(pi_val)
             group_monthly[grp]["tats"].append(tat_val)
+
+    excluded_rejections = pd.DataFrame()
+    for cy, cm in quarter_months:
+        part = pd.read_sql(
+            "SELECT model_id, cal_by, reject_year, reject_month FROM rejection_logs "
+            "WHERE reject_year=? AND reject_month=?", conn, params=[cy, cm])
+        if not part.empty:
+            excluded_rejections = pd.concat([excluded_rejections, part], ignore_index=True)
+    if not excluded_rejections.empty:
+        excluded_rejections["clean_by"] = excluded_rejections["cal_by"].astype(str).str.strip().str.lower()
+        excluded_rejections = excluded_rejections[
+            excluded_rejections["clean_by"].isin(roster_users)
+            & ~excluded_rejections["clean_by"].isin(muted_users)].copy()
+        excluded_rejections = filter_period_rows(
+            conn, excluded_rejections, all_engineers, "clean_by", "reject_year", "reject_month")
+        excluded_rejections["clean_model"] = excluded_rejections["model_id"].astype(str).str.strip().str.upper()
+        excluded_rejections["seg_group"] = excluded_rejections["clean_model"].map(model_group_map)
+    excluded = model_exclusions(df_cals_q, excluded_rejections, target_groups)
+    if excluded["calibrations"] or excluded["rejections"]:
+        exclusion_slide = prs.slides.add_slide(blank_layout)
+        set_slide_background(exclusion_slide, prs, "Grey Wave.png", BG_COLOR)
+        title = exclusion_slide.shapes.add_textbox(Inches(0.5), Inches(0.4), Inches(12), Inches(0.8))
+        title.text_frame.text = "SEGMENT REPORT COVERAGE"
+        title.text_frame.paragraphs[0].font.size = Pt(24)
+        title.text_frame.paragraphs[0].font.color.rgb = CORAL_TITLE
+        note = exclusion_slide.shapes.add_textbox(Inches(0.5), Inches(1.5), Inches(12), Inches(4.5))
+        note.text_frame.word_wrap = True
+        note.text_frame.text = (
+            f"{excluded['calibrations']} calibration units and {excluded['rejections']} rejection records "
+            "excluded from segment metrics because "
+            "their Model ID is blank, unmapped, or assigned to a group outside this report.\n\n"
+            "Monthly lab/staff output remains unchanged. Existing proportional labor allocation "
+            "is retained. Map the models and regenerate the report to include them.\n\n"
+            "See the quarterly Excel audit for the model-level exclusion breakdown."
+        )
+        for paragraph in note.text_frame.paragraphs:
+            paragraph.font.size = Pt(18)
+            paragraph.font.color.rgb = WHITE_TEXT
 
     group_stats = {}
     for grp in target_groups:
@@ -1520,7 +1573,7 @@ def generate_quarterly_deck(conn, selected_quarter):
             k_key, weight = cat["key"], cat["weight"]
             c_sub = grp_all_cals[grp_all_cals["category"].astype(str).str.strip().str.upper() == k_key.upper()] if not grp_all_cals.empty else pd.DataFrame()
             if len(c_sub) > 0:
-                pct = int(round(((c_sub["mos"] == 1).sum() / len(c_sub)) * 100.0))
+                pct = int(round(((c_sub["tat_mos"] == 1).sum() / len(c_sub)) * 100.0))
                 q_w_num += pct * (weight / 100.0)
                 q_a_w += (weight / 100.0)
         quarter_tat = int(round(q_w_num / q_a_w)) if q_a_w > 0 else 100
@@ -1785,6 +1838,8 @@ def generate_quarterly_deck(conn, selected_quarter):
         m_start, m_end = date(y_num, m_num, 1), date(y_num, m_num, m_days)
         active_ae_usernames = []
         for e in all_engineers:
+            if not report_eligible(conn, e["id"], y_num, m_num):
+                continue
             u_clean = clean_username(e["username"])
             if not u_clean or u_clean in muted_users:
                 continue
@@ -1800,11 +1855,13 @@ def generate_quarterly_deck(conn, selected_quarter):
         if active_ae_usernames:
             placeholders = ",".join(["?"] * len(active_ae_usernames))
             df_m_cals = pd.read_sql(
-                f"SELECT LOWER(TRIM(cal_by)) as cal_by_clean, category, mos, sender_dept FROM calibrations WHERE cal_year = ? AND cal_month = ? AND LOWER(TRIM(cal_by)) IN ({placeholders})",
+                f"SELECT LOWER(TRIM(cal_by)) as cal_by_clean, category, mos, sender_dept, model_id FROM calibrations WHERE cal_year = ? AND cal_month = ? AND LOWER(TRIM(cal_by)) IN ({placeholders})",
                 conn, params=[y_num, m_num] + active_ae_usernames
             )
         else:
             df_m_cals = pd.DataFrame()
+        if not df_m_cals.empty:
+            df_m_cals = with_tat_status(conn, df_m_cals, y_num, m_num)
         kpi_month_dfs[(y_num, m_num)] = df_m_cals
 
         if df_m_cals.empty:
@@ -1814,7 +1871,7 @@ def generate_quarterly_deck(conn, selected_quarter):
             kpi_actuals["ete_priority"].append(100.0)
             for k in ["ete_crd_tat", "trade_unit", "krs_unit", "kgso_ext"]:
                 df_sub = _filter_df_for_kpi_metric(df_m_cals, k)
-                pct, _, _, _ = _calc_cat_stats(df_sub)
+                pct, _, _, _ = _calc_cat_stats(df_sub, effective_tat=(k == "ete_crd_tat"))
                 kpi_actuals[k].append(float(pct) if pct is not None else 100.0)
             kpi_actuals["pi"].append(compute_month_dept_avg_pi(conn, y_num, m_num))
 
@@ -1919,6 +1976,8 @@ def generate_quarterly_deck(conn, selected_quarter):
             rows_for_month = []
 
             for e in all_engineers:
+                if not report_eligible(conn, e["id"], ym_y, ym_m):
+                    continue
                 u_clean = clean_username(e["username"])
                 if not u_clean or u_clean in muted_users:
                     continue
@@ -1956,15 +2015,15 @@ def generate_quarterly_deck(conn, selected_quarter):
                     if u_cals.empty:
                         continue
                     main_sub = _filter_df_for_kpi_metric(u_cals, key)
-                    pct, met, missed, tot = _calc_cat_stats(main_sub)
+                    pct, met, missed, tot = _calc_cat_stats(main_sub, effective_tat=(key == "ete_crd_tat"))
                     if pct is None or pct >= t_val:
                         continue
 
                     ae_total_units = len(u_cals)
                     c1_key, c1_lbl = comp_defs[key][0]
                     c2_key, c2_lbl = comp_defs[key][1]
-                    c1_pct, c1_met, c1_mis, c1_tot = _calc_cat_stats(_filter_df_for_kpi_metric(u_cals, c1_key))
-                    c2_pct, c2_met, c2_mis, c2_tot = _calc_cat_stats(_filter_df_for_kpi_metric(u_cals, c2_key))
+                    c1_pct, c1_met, c1_mis, c1_tot = _calc_cat_stats(_filter_df_for_kpi_metric(u_cals, c1_key), effective_tat=(c1_key == "ete_crd_tat"))
+                    c2_pct, c2_met, c2_mis, c2_tot = _calc_cat_stats(_filter_df_for_kpi_metric(u_cals, c2_key), effective_tat=(c2_key == "ete_crd_tat"))
 
                     comp_tot = c1_tot + c2_tot
                     comp_met = c1_met + c2_met
