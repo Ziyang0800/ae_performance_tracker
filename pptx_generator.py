@@ -1382,9 +1382,9 @@ def generate_quarterly_deck(conn, selected_quarter):
                 present, joined, departed = employment
                 actual_hc += int(present)
                 if joined:
-                    new_hires.append(name_disp)
+                    new_hires.append(stf["formal_name"])
                 if departed:
-                    resignees.append(name_disp)
+                    resignees.append(stf["formal_name"])
                 continue
             if (not start_d or start_d <= m_end) and not (res_d and res_d < m_start):
                 actual_hc += 1

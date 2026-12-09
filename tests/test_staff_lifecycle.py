@@ -88,6 +88,20 @@ class StaffLifecycleTests(test_regressions.RegressionTests):
             self.assertEqual(life.employment_in_month(conn,1,2026,11),(True,True,False))
         self.assertEqual(raw,self.snapshot())
 
+    def test_quarterly_pptx_lists_managed_departure_and_rejoin(self):
+        self.seed_daily()
+        self.assertEqual(self.change('depart','2026-10-20').status_code,200)
+        self.assertEqual(self.change('rejoin','2026-11-10',station_id=self.station_b,initial_status='training').status_code,200)
+        before=self.snapshot()
+        for quarter,month,row in [("Q4 FY'26",'Oct',3),("Q1 FY'27",'Nov',4)]:
+            response=self.client.get('/export_quarterly_pptx',query_string={'quarter':quarter})
+            self.assertEqual(response.status_code,200)
+            deck=Presentation(io.BytesIO(response.data))
+            table=next(shape.table for shape in deck.slides[3].shapes if shape.has_table)
+            column=next(i for i in range(1,4) if month.lower() in table.cell(0,i).text.lower())
+            self.assertIn('Test Engineer',table.cell(row,column).text)
+        self.assertEqual(before,self.snapshot())
+
     def test_full_gap_month_is_not_assessed_even_when_raw_records_exist(self):
         self.seed_daily()
         self.assertEqual(self.change('depart','2026-10-20').status_code,200)
