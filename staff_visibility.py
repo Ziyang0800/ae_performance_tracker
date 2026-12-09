@@ -43,14 +43,14 @@ def employment_timeline(conn, people, today=None):
             if event.get('voided_at') or event['action'] == 'assignment_corrected':
                 continue
             details = json.loads(event['details'] or '{}')
-            events.append(dict(action=event['action'], date=event['effective_date'], note=event['note'],
+            events.append(dict(action=event['action'], date=event['effective_date'], order=event['id'], note=event['note'],
                                station=stations.get(details.get('station_id'), ''),
                                precision='month' if event['action'] in ('transfer', 'legacy_transfer') else 'day'))
         if not person['managed']:
             for action, field in [('join', 'joined_date'), ('activate', 'activation_date'), ('depart', 'resigned_date')]:
                 if valid_date(person[field]):
                     events.append(dict(action=action, date=person[field], note='Original profile date', station='', precision='day'))
-        events.sort(key=lambda event: event['date'])
+        events.sort(key=lambda event: (event['date'],event.get('order',0)))
         segments = service_segments(conn, person)
         for segment in segments:
             if person['role'] == 'Admin' and (segment['status'] == 'active' or not person['managed']):

@@ -221,6 +221,13 @@ class StaffLifecycleTests(test_regressions.RegressionTests):
         self.assertEqual(next(e for e in person['events'] if e['action']=='transfer')['precision'],'month')
         self.assertEqual(before,self.snapshot())
 
+    def test_same_date_timeline_events_follow_recorded_order(self):
+        self.seed_daily()
+        self.assertEqual(self.change('train','2026-11-10').status_code,200)
+        self.assertEqual(self.change('activate','2026-11-10').status_code,200)
+        person=next(p for p in self.team_timeline()['staff'] if p['id']==1)
+        self.assertEqual([e['action'] for e in person['events'] if e['date']=='2026-11-10'],['train','activate'])
+
     def test_original_timeline_does_not_invent_join_date(self):
         person=self.team_timeline()['staff'][0]
         self.assertTrue(person['history_incomplete'])
