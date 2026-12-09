@@ -40,7 +40,8 @@ def ever_enabled(conn, kind, entity_id):
 
 
 def engineer_tracked(conn, entity_id, year, month):
-    return flag_at(conn, "engineer", entity_id, year, month)
+    from staff_lifecycle import assessed_in_month
+    return flag_at(conn, "engineer", entity_id, year, month) and assessed_in_month(conn, entity_id, year, month)
 
 
 def station_active(conn, entity_id, year, month):

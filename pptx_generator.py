@@ -1,3 +1,4 @@
+from staff_lifecycle import employment_in_month
 import io
 import os
 import calendar
@@ -533,7 +534,7 @@ def generate_monthly_deck(conn, year, month):
             cm, cy = 12, cy - 1
     rolling_5.reverse()
 
-    all_staff_hc = conn.execute("SELECT formal_name, display_name, joined_date, activation_date, resigned_date FROM engineers").fetchall()
+    all_staff_hc = conn.execute("SELECT id, formal_name, display_name, joined_date, activation_date, resigned_date FROM engineers").fetchall()
 
     t_res_shape = slide4.shapes.add_table(6, 5, Inches(0.4), Inches(1.2), Inches(12.5), Inches(5.6))
     tbl_res = t_res_shape.table
@@ -554,6 +555,15 @@ def generate_monthly_deck(conn, year, month):
             start_d = parse_iso_date(stf["joined_date"]) or parse_iso_date(stf["activation_date"])
             res_d = parse_iso_date(stf["resigned_date"])
 
+            employment = employment_in_month(conn, stf['id'], y_val, m_val)
+            if employment is not None:
+                present, joined, departed = employment
+                actual_hc += int(present)
+                if joined:
+                    new_hires.append(name_disp)
+                if departed:
+                    resignees.append(name_disp)
+                continue
             if (not start_d or start_d <= m_end) and not (res_d and res_d < m_start):
                 actual_hc += 1
             if start_d and m_start <= start_d <= m_end:
@@ -1253,7 +1263,7 @@ def generate_quarterly_deck(conn, selected_quarter):
     blank_layout = prs.slide_layouts[6]
 
     periods_db = conn.execute(
-        "SELECT DISTINCT cal_year as yr, cal_month as mo FROM calibrations WHERE cal_year IS NOT NULL AND cal_month IS NOT NULL ORDER BY yr ASC, mo ASC"
+        "SELECT DISTINCT cal_year as yr, cal_month as mo FROM main.calibrations WHERE cal_year IS NOT NULL AND cal_month IS NOT NULL ORDER BY yr ASC, mo ASC"
     ).fetchall()
     fiscal_quarters = []
     seen_q = set()
@@ -1335,7 +1345,7 @@ def generate_quarterly_deck(conn, selected_quarter):
 
     target_hc_row = conn.execute("SELECT setting_val FROM system_settings WHERE setting_key = 'target_headcount'").fetchone()
     target_headcount = int(target_hc_row[0]) if target_hc_row else 23
-    all_staff_hc = conn.execute("SELECT formal_name, display_name, joined_date, activation_date, resigned_date FROM engineers").fetchall()
+    all_staff_hc = conn.execute("SELECT id, formal_name, display_name, joined_date, activation_date, resigned_date FROM engineers").fetchall()
 
     res_header_gold = RGBColor(191, 144, 0)
     res_row_lav = RGBColor(242, 238, 248)
@@ -1367,6 +1377,15 @@ def generate_quarterly_deck(conn, selected_quarter):
             start_d = parse_iso_date(stf["joined_date"]) or parse_iso_date(stf["activation_date"])
             res_d = parse_iso_date(stf["resigned_date"])
 
+            employment = employment_in_month(conn, stf['id'], y_val, m_val)
+            if employment is not None:
+                present, joined, departed = employment
+                actual_hc += int(present)
+                if joined:
+                    new_hires.append(name_disp)
+                if departed:
+                    resignees.append(name_disp)
+                continue
             if (not start_d or start_d <= m_end) and not (res_d and res_d < m_start):
                 actual_hc += 1
             if start_d and m_start <= start_d <= m_end:

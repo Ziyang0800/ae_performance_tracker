@@ -1,3 +1,5 @@
+from team_workspace import workspace_data, register as register_team_workspace
+from staff_lifecycle import init_lifecycle, reporting_views, QualityReviewRequired
 from flask import Flask, render_template, request, redirect, url_for, flash, send_file, jsonify, session, abort
 import secrets
 import sqlite3
@@ -44,6 +46,20 @@ def get_db():
     conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def get_reporting_db():
+    conn = get_db()
+    try:
+        return reporting_views(conn)
+    except Exception:
+        conn.close()
+        raise
+
+
+@app.errorhandler(QualityReviewRequired)
+def quality_review_required(exc):
+    return render_template('quality_review_required.html', items=exc.items), 409
 
 
 @app.context_processor
@@ -288,6 +304,7 @@ def migrate_and_clean_database():
         cur.execute("CREATE INDEX IF NOT EXISTS idx_cal_period_user ON calibrations(cal_year, cal_month, cal_by);")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_att_period_name ON attendance(year, month, formal_name);")
 
+        init_lifecycle(conn)
         init_history(conn)
         init_rules(conn)
         conn.commit()
@@ -331,11 +348,11 @@ def resolve_engineer_station(conn, engineer_id, fallback_station_id, rep_year, r
 
 @app.route("/", strict_slashes=False)
 def dashboard():
-    conn = get_db()
+    conn = get_reporting_db()
     query_periods = """
-        SELECT DISTINCT cal_year as yr, cal_month as mo FROM calibrations WHERE cal_year IS NOT NULL
+        SELECT DISTINCT cal_year as yr, cal_month as mo FROM main.calibrations WHERE cal_year IS NOT NULL
         UNION
-        SELECT DISTINCT year as yr, month as mo FROM attendance WHERE year IS NOT NULL
+        SELECT DISTINCT year as yr, month as mo FROM main.attendance WHERE year IS NOT NULL
         ORDER BY yr DESC, mo DESC
     """
     raw_periods = conn.execute(query_periods).fetchall()
@@ -686,7 +703,7 @@ def unmute_technician(m_id):
 
 @app.route("/export_excel", strict_slashes=False)
 def export_excel():
-    conn = get_db()
+    conn = get_reporting_db()
     req_period = request.args.get("period", "2026-08")
     try:
         y, m = [int(x) for x in req_period.split("-")]
@@ -859,6 +876,7 @@ def export_engineer_calibrations(eng_id):
             {cal_dt_expr} as [Calibration Date], 
             {fail_dt_expr} as [Failed Date],
             {crd_dt_expr} as [CRD (SSDDATE)],
+            printf('%04d-%02d-%02d',cal_year,cal_month,cal_day) as [Reporting Date],
             cal_month as [Month],
             cal_year as [Year],
             category as [Category], 
@@ -953,6 +971,7 @@ def export_station_calibrations(station_name):
             {cal_dt_expr} as [Calibration Date], 
             {fail_dt_expr} as [Failed Date],
             {crd_dt_expr} as [CRD (SSDDATE)],
+            printf('%04d-%02d-%02d',c.cal_year,c.cal_month,c.cal_day) as [Reporting Date],
             c.cal_month as [Month],
             c.cal_year as [Year],
             c.cal_by as [Calibrated By],
@@ -1023,7 +1042,7 @@ def export_station_calibrations(station_name):
 # =============================================================================
 def calculate_quarterly_engine(conn, selected_quarter):
     periods_db = conn.execute(
-        "SELECT DISTINCT cal_year as yr, cal_month as mo FROM calibrations WHERE cal_year IS NOT NULL AND cal_month IS NOT NULL ORDER BY yr ASC, mo ASC").fetchall()
+        "SELECT DISTINCT cal_year as yr, cal_month as mo FROM main.calibrations WHERE cal_year IS NOT NULL AND cal_month IS NOT NULL ORDER BY yr ASC, mo ASC").fetchall()
     fiscal_quarters_map = {}
     for r in periods_db:
         cal_y, m = int(r["yr"]), int(r["mo"])
@@ -1343,9 +1362,9 @@ def calculate_quarterly_engine(conn, selected_quarter):
 
 @app.route("/analytics", strict_slashes=False)
 def analytics():
-    conn = get_db()
+    conn = get_reporting_db()
     periods_db = conn.execute(
-        "SELECT DISTINCT cal_year as yr, cal_month as mo FROM calibrations WHERE cal_year IS NOT NULL AND cal_month IS NOT NULL ORDER BY yr ASC, mo ASC").fetchall()
+        "SELECT DISTINCT cal_year as yr, cal_month as mo FROM main.calibrations WHERE cal_year IS NOT NULL AND cal_month IS NOT NULL ORDER BY yr ASC, mo ASC").fetchall()
     if not periods_db:
         conn.close()
         return render_template("analytics.html", has_data=False)
@@ -1578,10 +1597,10 @@ def upload_model_groups_bulk():
 
 @app.route("/export_quarterly_data", strict_slashes=False)
 def export_quarterly_data():
-    conn = get_db()
+    conn = get_reporting_db()
     req_quarter = request.args.get("quarter")
     periods_db = conn.execute(
-        "SELECT DISTINCT cal_year as yr, cal_month as mo FROM calibrations WHERE cal_year IS NOT NULL AND cal_month IS NOT NULL ORDER BY yr ASC, mo ASC").fetchall()
+        "SELECT DISTINCT cal_year as yr, cal_month as mo FROM main.calibrations WHERE cal_year IS NOT NULL AND cal_month IS NOT NULL ORDER BY yr ASC, mo ASC").fetchall()
     if not periods_db:
         conn.close()
         flash("No calibration data available.", "warning")
@@ -1695,9 +1714,9 @@ def export_quarterly_pptx():
             "info")
         return redirect(url_for("analytics", quarter=req_quarter))
 
-    conn = get_db()
+    conn = get_reporting_db()
     periods_db = conn.execute(
-        "SELECT DISTINCT cal_year as yr, cal_month as mo FROM calibrations WHERE cal_year IS NOT NULL AND cal_month IS NOT NULL ORDER BY yr ASC, mo ASC").fetchall()
+        "SELECT DISTINCT cal_year as yr, cal_month as mo FROM main.calibrations WHERE cal_year IS NOT NULL AND cal_month IS NOT NULL ORDER BY yr ASC, mo ASC").fetchall()
     if not periods_db:
         conn.close()
         flash("No calibration data available to export.", "warning")
@@ -1727,7 +1746,7 @@ def export_quarterly_pptx():
 
 @app.route("/export_pptx", strict_slashes=False)
 def export_pptx():
-    conn = get_db()
+    conn = get_reporting_db()
     req_period = request.args.get("period", "2026-08")
     try:
         y, m = [int(x) for x in req_period.split("-")]
@@ -1743,7 +1762,7 @@ def export_pptx():
 @app.route("/history", strict_slashes=False)
 def history():
     session.setdefault('tat_rule_token', secrets.token_urlsafe(32))
-    conn = get_db()
+    conn = get_reporting_db()
     mode = request.args.get("mode", "engineer")
     show_resigned = request.args.get("show_resigned") == "1"
     today = date.today()
@@ -1754,7 +1773,8 @@ def history():
     filtered_engineers = []
     for e in all_engineers:
         res_d = parse_iso_date(e["resigned_date"])
-        is_resigned = res_d and res_d <= today
+        from staff_lifecycle import managed, state_at
+        is_resigned = state_at(conn, e['id']) == 'departed' if managed(conn,e['id']) else res_d and res_d <= today
         e_dict = dict(e)
         e_dict["is_resigned"] = is_resigned
         if not is_resigned or show_resigned:
@@ -1766,11 +1786,11 @@ def history():
     valid_station_names = [s["name"] for s in stations]
     periods_raw = conn.execute("""
             SELECT DISTINCT CAST(cal_year AS INTEGER) as yr, CAST(cal_month AS INTEGER) as mo 
-            FROM calibrations 
+            FROM main.calibrations
             WHERE cal_year IS NOT NULL AND cal_month IS NOT NULL
             UNION 
             SELECT DISTINCT CAST(year AS INTEGER) as yr, CAST(month AS INTEGER) as mo 
-            FROM attendance 
+            FROM main.attendance
             WHERE year IS NOT NULL AND month IS NOT NULL
             ORDER BY yr ASC, mo ASC
         """).fetchall()
@@ -2168,6 +2188,9 @@ def history():
         sim_history_json = json.dumps([])
 
 
+    if mode == 'engineer' and selected_eng and profile:
+        from staff_lifecycle import history_profile
+        profile.update(history_profile(conn, selected_eng['id']))
     tat_rule = visible_rule(conn, mode, selected_target)
     conn.close()
     return render_template(
@@ -2485,6 +2508,10 @@ def edit_team_member():
             clean_name = re.sub(r'[^a-z0-9]', '.', formal_name.lower()).strip('.')
             username = f"admin.{clean_name}"
 
+        from staff_lifecycle import managed
+        if managed(conn, eng_id):
+            original = conn.execute("SELECT joined_date,activation_date,resigned_date FROM engineers WHERE id=?", (eng_id,)).fetchone()
+            joined_date, activation_date, resigned_date = original
         cur_row = conn.execute("SELECT station_id, track_performance FROM engineers WHERE id = ?", (eng_id,)).fetchone()
         new_station_raw = request.form.get("station_id", "").strip()
         station_id_to_save = cur_row["station_id"] if cur_row else None
@@ -2502,6 +2529,10 @@ def edit_team_member():
                 WHERE id = ?
             """, (formal_name, display_name, username, station_id_to_save, shift_hours, custom_target_pi, track_perf,
                   joined_date, activation_date, resigned_date, eng_id))
+            if request.form.get('staff_role') in ('AE','Admin'):
+                conn.execute('INSERT INTO staff_roles VALUES (?,?) ON CONFLICT(engineer_id) DO UPDATE SET role=excluded.role',(eng_id,request.form['staff_role']))
+            if managed(conn, eng_id) and request.form.get('staff_role') in ('AE','Admin'):
+                conn.execute('UPDATE staff_lifecycle_profiles SET role=? WHERE engineer_id=?', (request.form['staff_role'],eng_id))
             conn.commit()
             flash(f"Profile for '{formal_name}' updated successfully!", "success")
         except sqlite3.IntegrityError:
@@ -2513,55 +2544,8 @@ def edit_team_member():
 
 @app.route("/team/transfer_member", methods=["POST"], strict_slashes=False)
 def transfer_team_member():
-    conn = get_db()
-    try:
-        eng_id = request.form.get("eng_id")
-        new_station_id = request.form.get("new_station_id")
-        transfer_period = request.form.get("transfer_period", "").strip()
-
-        if not eng_id or not new_station_id or not transfer_period:
-            flash("Transfer requires a station and an effective month.", "warning")
-            return redirect(url_for("team"))
-
-        new_st_id = int(new_station_id)
-        cur_eng = conn.execute(
-            "SELECT formal_name, station_id, joined_date, activation_date FROM engineers WHERE id = ?",
-            (eng_id,)).fetchone()
-        if not cur_eng:
-            return redirect(url_for("team"))
-
-        old_station_id = cur_eng["station_id"]
-        formal_name = cur_eng["formal_name"]
-
-        match = re.match(r'^(\d{4})-(\d{2})$', transfer_period)
-        if not match:
-            flash("Effective Transfer Month must be in YYYY-MM format (e.g. 2026-10).", "warning")
-            return redirect(url_for("team"))
-
-        t_yr, t_mo = int(match.group(1)), int(match.group(2))
-        start_d = parse_iso_date(cur_eng["activation_date"] or cur_eng["joined_date"]) or date(2024, 1, 1)
-
-        if old_station_id:
-            conn.execute("""
-                INSERT OR IGNORE INTO engineer_station_history (engineer_id, station_id, effective_year, effective_month)
-                VALUES (?, ?, ?, ?)
-            """, (eng_id, old_station_id, start_d.year, start_d.month))
-
-        conn.execute("""
-            INSERT INTO engineer_station_history (engineer_id, station_id, effective_year, effective_month)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(engineer_id, effective_year, effective_month)
-            DO UPDATE SET station_id = excluded.station_id
-        """, (eng_id, new_st_id, t_yr, t_mo))
-
-        conn.execute("UPDATE engineers SET station_id = ? WHERE id = ?", (new_st_id, eng_id))
-        conn.commit()
-
-        new_st_name = conn.execute("SELECT name FROM stations WHERE id = ?", (new_st_id,)).fetchone()[0]
-        flash(f"Successfully transferred '{formal_name}' to {new_st_name} effective {transfer_period}!", "success")
-    finally:
-        conn.close()
-    return redirect(url_for("team"))
+    flash('Use Record change → Transfer station to review the effective reporting month.', 'info')
+    return redirect(url_for('team', selected=request.form.get('eng_id', '')))
 
 
 @app.route("/team", methods=["GET", "POST"], strict_slashes=False)
@@ -2626,39 +2610,13 @@ def team():
                 flash(f"Station '{s_name}' added!", "success")
 
         elif action == "add_engineer":
-            fn = request.form.get("formal_name", "").strip()
-            dn = request.form.get("display_name", "").strip() or None
-            u = request.form.get("username", "").strip()
-            s_id = request.form.get("station_id")
-            s_id = int(s_id) if s_id and s_id.isdigit() else None
-            shift = float(request.form.get("shift_hours", 8.0))
-            jd, ad = request.form.get("joined_date", "").strip() or None, request.form.get("activation_date",
-                                                                                           "").strip() or None
-            custom_target_val = request.form.get("custom_target_pi", "").strip()
-            custom_target_pi = float(custom_target_val) if custom_target_val else None
-            track_perf = 1 if request.form.get("track_performance") else 0
-
-            if not u:
-                u = f"admin.{re.sub(r'[^a-z0-9]', '.', fn.lower()).strip('.')}"
-
-            if fn:
-                try:
-                    conn.execute(
-                        "INSERT INTO engineers (formal_name, display_name, username, station_id, shift_hours, joined_date, activation_date, custom_target_pi, is_active, track_performance) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
-                        (fn, dn, u, s_id, shift, jd, ad, custom_target_pi, track_perf))
-                    conn.commit()
-                    flash(f"Staff member '{fn}' added successfully!", "success")
-                except sqlite3.IntegrityError:
-                    u_fallback = f"{u}_{int(datetime.now().timestamp())}"
-                    conn.execute(
-                        "INSERT INTO engineers (formal_name, display_name, username, station_id, shift_hours, joined_date, activation_date, custom_target_pi, is_active, track_performance) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
-                        (fn, dn, u_fallback, s_id, shift, jd, ad, custom_target_pi, track_perf))
-                    conn.commit()
-                    flash(f"Staff member '{fn}' added successfully!", "success")
+            flash('Use Add staff member to record the joining date and initial training status.', 'info')
 
         conn.close()
         return redirect(url_for("team"))
 
+    session.setdefault('team_token', secrets.token_urlsafe(32))
+    workspace = workspace_data(conn)
     stations = conn.execute("SELECT * FROM stations ORDER BY sort_order ASC, name ASC").fetchall()
     all_engineers = conn.execute(
         "SELECT e.*, s.name as station_name, s.target_pi as default_station_target FROM engineers e LEFT JOIN stations s ON e.station_id = s.id ORDER BY s.sort_order ASC, s.name ASC, e.formal_name ASC").fetchall()
@@ -2688,19 +2646,15 @@ def team():
             active_engineers.append(d)
 
     conn.close()
-    return render_template("team.html", stations=stations, active_engineers=active_engineers,
+    return render_template("team.html", **workspace, stations=stations, active_engineers=active_engineers,
                            resigned_engineers=resigned_engineers, muted_techs=muted_techs, kpi_configs=kpi_configs,
                            target_headcount=target_headcount)
 
 
 @app.route("/team/reactivate/<int:eng_id>", methods=["POST"])
 def reactivate_engineer(eng_id):
-    conn = get_db()
-    conn.execute("UPDATE engineers SET resigned_date = NULL, is_active = 1 WHERE id = ?", (eng_id,))
-    conn.commit()
-    conn.close()
-    flash("Engineer restored to active roster!", "success")
-    return redirect(url_for("team"))
+    flash('Use Record change → Rejoin to retain earlier service and confirm the rejoining date.', 'info')
+    return redirect(url_for('team', selected=eng_id))
 
 
 @app.route("/api/github-deploy", methods=["POST"], strict_slashes=False)
@@ -2729,6 +2683,9 @@ def github_deploy():
                 break
 
     return "Code pulled and web app reloaded successfully!", 200
+
+
+register_team_workspace(app, get_db)
 
 
 if __name__ == "__main__":

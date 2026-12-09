@@ -108,4 +108,5 @@ def annotate_export(conn, frame, username=None):
     frame = frame.copy()
     frame['Effective TAT Status'] = effective['tat_mos'].map({1: 'Met', 0: 'Late'})
     frame['TAT Exception Applied'] = effective['tat_exception'].map({True: 'Yes', False: 'No'})
-    return frame
+    from staff_lifecycle import annotate_activity
+    return annotate_activity(conn, frame, username)

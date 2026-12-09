@@ -1,0 +1,55 @@
+STAFF WORKSPACE AND DATED EMPLOYMENT
+
+Team & settings now separates Staff, Stations & groups, KPI targets, Display
+settings and Muted technicians. Search/filter the roster, select a person,
+then use Record change. Preview the dates and reporting effect before Confirm.
+
+NEW HIRE: Enter the real joining date, unique CalBy username, role, station
+and shift. Under training is the default. Choose KPI active only when ready.
+Training is independent of AE/Admin role and the reporting checkbox.
+
+DEPARTURE: Record the last working day (inclusive). Earlier service stays.
+REJOIN: Use the same identity and a date after the last working day. Choose
+the station and whether the person needs training. Never create a duplicate
+staff profile for the same person. No unknown rejoining dates are inferred.
+TRAINING / ACTIVATION: Start training excludes that date onward; activation
+includes its date onward. Original output, attendance, MOS and mistakes stay
+stored. Dashboard, History, Analytics and new Excel/PPTX reports use assessed
+dates for managed profiles. Working-day fractions and KPI math are unchanged.
+TRANSFER: Uses the existing reporting-month convention, including station TAT
+exceptions. A scheduled future transfer does not change today's assignment.
+
+CORRECTIONS: Correct timeline entry retains the original event, reason and UTC
+recording timestamp. Correct dependants before an earlier event if removing
+it would create an invalid service sequence. Record the replacement afterwards.
+An existing station/month assignment cannot be silently overwritten.
+
+QUALITY: In a split month, dated rejections provide the assessed count only
+when they reconcile exactly to the stored monthly total. Otherwise the user
+must confirm a whole-number assessed mistake count and review reason. Source
+totals remain unchanged. Reviews are audited and invalidated when their source
+or that month's assessed dates change. The Team page then requests a fresh
+review; reports return a review-required page instead of guessing a score.
+
+RECORDED ACTIVITY: The selected profile shows assessed units, training units,
+and units outside service / needing review. Raw engineer and station Excel
+downloads keep all records and original MOS, and add Reporting Date and
+Lifecycle status alongside the existing effective TAT and exception flag.
+
+MIGRATION: Creates additive lifecycle/role/review tables. Existing staff dates,
+station history and imported records are not rewritten. Existing profiles keep
+legacy reporting until their first dated change. That change retains a baseline
+of their known original profile; missing earlier employment cannot be recovered
+automatically. Original dates become read-only in Edit profile once managed.
+Role and ordinary reporting flag changes remain separate. The D08 checkbox
+policy still applies from the following reporting month.
+
+The fiscal calendar, fractional days, category weights, rounding, TAT rule,
+working-hours visibility setting and deferred correction endpoint are retained.
+Previously downloaded reports must be regenerated after a dated change.
+
+DEPLOYMENT: Stop/reversibly disable the hosted app; back up SQLite with the
+SQLite backup API and verify integrity. Preserve the working tree and Git
+history. Pull/merge the tested commit with --ff-only, import app in the configured
+virtualenv, verify old tables against backup, then re-enable/reload. Never upload
+a local database over production. Run python -m unittest discover -s tests -v.

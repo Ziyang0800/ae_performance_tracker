@@ -1,0 +1,167 @@
+    <!-- TAB 2: STATIONS & SEGMENT GROUPS -->
+    <div class="tab-pane fade" id="stations-pane" role="tabpanel">
+        <div class="card shadow-sm bg-white border-0 p-3 mb-4">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <div>
+                    <h6 class="fw-bold mb-0">Station Sequence, Targets & Names</h6>
+                    <small class="text-muted">Quarterly segment metrics follow model mappings. Station groups provide the existing fallback for labor allocation.</small>
+                </div>
+                <button type="button" class="btn btn-outline-primary btn-sm ms-auto me-2" data-bs-toggle="modal" data-bs-target="#newStationModal">＋ Add station</button><button form="stationsForm" type="submit" class="btn btn-primary btn-sm fw-bold px-3">Save Station Settings</button>
+            </div>
+
+            <form id="stationsForm" method="POST">
+                <input type="hidden" name="action" value="update_stations">
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0" style="font-size: 0.85rem;">
+                        <thead class="table-light">
+                            <tr>
+                                <th style="width: 75px;" class="text-center">Active</th>
+                                <th style="min-width: 180px;">Station Name</th>
+                                <th style="min-width: 220px;">Segment Group (Reference / Fallback)</th>
+                                <th style="width: 140px;">Display Sequence</th>
+                                <th style="width: 160px;">Default Target P.I.</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for st in stations %}
+                            <tr>
+                                <td class="text-center">
+                                    <input type="hidden" name="station_id" value="{{ st.id }}">
+                                    <input class="form-check-input" type="checkbox" name="active_{{ st.id }}" value="1" {{ 'checked' if st.is_active else '' }}>
+                                </td>
+                                <td>
+                                    <input type="text" name="name_{{ st.id }}" class="form-control form-control-sm fw-bold text-primary" value="{{ st.name }}" required>
+                                </td>
+                                <td>
+                                    <select name="group_{{ st.id }}" class="form-select form-select-sm fw-semibold">
+                                        <option value="CSG" {{ 'selected' if st.group_name and st.group_name.upper() == 'CSG' else '' }}>CSG</option>
+                                        <option value="EiSG+Scope" {{ 'selected' if st.group_name and 'EISG' in st.group_name.upper() else '' }}>EiSG+Scope</option>
+                                        <option value="STDS LAB" {{ 'selected' if st.group_name and 'STD' in st.group_name.upper() else '' }}>STDS LAB</option>
+                                        <option value="Legacy+Modular+PMPS (A)+MMA+ Others" {{ 'selected' if st.group_name and 'LEGACY' in st.group_name.upper() else '' }}>Legacy+Modular+PMPS (A)+MMA+ Others</option>
+                                        <option value="MEC Lab" {{ 'selected' if st.group_name and 'MEC' in st.group_name.upper() else '' }}>MEC Lab</option>
+                                    </select>
+                                </td>
+                                <td>
+                                    <input type="number" name="order_{{ st.id }}" class="form-control form-control-sm text-center fw-bold" value="{{ st.sort_order }}" min="1" max="99" style="width: 90px;">
+                                </td>
+                                <td>
+                                    <input type="number" step="0.1" name="target_{{ st.id }}" class="form-control form-control-sm text-center fw-bold" value="{{ st.target_pi }}" min="0.5" max="20.0" style="width: 100px;">
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- TAB 3: KPI & LAB TARGETS -->
+    <div class="tab-pane fade" id="kpi-pane" role="tabpanel">
+        <div class="card shadow-sm bg-white border-0 p-3 mb-4">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <div>
+                    <h6 class="fw-bold mb-0">Executive KPI Scorecard Targets & Headcount</h6>
+                    <small class="text-muted">Configure the target thresholds and fiscal label shown on the executive briefing slide.</small>
+                </div>
+                <button form="kpiForm" type="submit" class="btn btn-primary btn-sm fw-bold px-3">Save KPI Targets</button>
+            </div>
+
+            <form id="kpiForm" method="POST">
+                <input type="hidden" name="action" value="update_kpis">
+                <div class="row g-3 mb-3">
+                    <div class="col-md-6">
+                        <label class="form-label fw-bold small text-secondary">Target Column Header Label</label>
+                        <input type="text" name="target_label" class="form-control form-control-sm fw-bold text-primary" value="{{ kpi_configs[0].target_label if kpi_configs else 'Q2 FY\'26 Target' }}" required>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label fw-bold small text-secondary">Target Lab Headcount (Slide 4)</label>
+                        <input type="number" name="target_headcount" class="form-control form-control-sm fw-bold text-success" value="{{ target_headcount }}" min="1" max="100" required>
+                    </div>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0" style="font-size: 0.85rem;">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Metric Name</th>
+                                <th style="width: 220px;" class="text-center">Target Value</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for k in kpi_configs %}
+                            <input type="hidden" name="kpi_key" value="{{ k.kpi_key }}">
+                            <tr>
+                                <td class="fw-bold text-dark">{{ k.kpi_name }}</td>
+                                <td class="text-center">
+                                    <div class="input-group input-group-sm justify-content-center">
+                                        <input type="number" step="0.1" name="val_{{ k.kpi_key }}" class="form-control form-control-sm text-center fw-bold" value="{{ k.target_value }}" style="max-width: 100px;" required>
+                                        <span class="input-group-text">{{ k.unit }}</span>
+                                    </div>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- TAB 5: MUTED FTES -->
+    <div class="tab-pane fade" id="muted-pane" role="tabpanel">
+        <div class="card shadow-sm bg-white border-0 p-3 mb-4">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <div>
+                    <h6 class="fw-bold mb-0">Muted / Ignored Technicians ({{ muted_techs|length }})</h6>
+                    <small class="text-muted">FTEs or contractors whose warnings are permanently disabled.</small>
+                </div>
+            </div>
+
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0" style="font-size: 0.85rem;">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Username</th>
+                            <th>Reason</th>
+                            <th class="text-end" style="width: 140px;">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for m in muted_techs %}
+                        <tr>
+                            <td><code>{{ m.username }}</code></td>
+                            <td>{{ m.reason or 'FTE / Untracked Tech' }}</td>
+                            <td class="text-end">
+                                <a href="/unmute_technician/{{ m.id }}" class="btn btn-outline-primary btn-sm py-0">Unmute</a>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="3" class="text-center text-muted py-3">No muted technicians.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+<div class="tab-pane fade" id="display-pane" role="tabpanel"><section class="card shadow-sm border-0 mb-4" aria-labelledby="displaySettingsTitle">
+    <div class="card-body">
+        <h5 class="fw-bold" id="displaySettingsTitle">Display settings</h5>
+        <form method="POST" action="{{ url_for('team') }}" class="row g-3 align-items-end">
+            <input type="hidden" name="action" value="update_display_settings">
+            <div class="col-md-7">
+                <label for="showWorkingHours" class="form-label fw-semibold">Working hours and equivalent days</label>
+                <select id="showWorkingHours" name="show_working_hours" class="form-select" aria-describedby="hoursVisibilityHelp" required>
+                    <option value="1" {{ 'selected' if show_working_hours else '' }}>Show working hours and equivalent days</option>
+                    <option value="0" {{ 'selected' if not show_working_hours else '' }}>Hide working hours and equivalent days</option>
+                </select>
+                <div class="form-text" id="hoursVisibilityHelp">
+                    Applies to all users, KPI screens, print views, and newly generated Excel and PowerPoint reports.
+                    Hours remain stored and continue to be used in KPI calculations. Shift lengths remain visible.
+                </div>
+            </div>
+            <div class="col-md-auto">
+                <button type="submit" class="btn btn-primary">Save display settings</button>
+            </div>
+        </form>
+    </div>
+</section></div>

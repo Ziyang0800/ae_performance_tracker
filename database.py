@@ -1,3 +1,4 @@
+from staff_lifecycle import init_lifecycle
 import os
 import sqlite3
 from reporting_policy import init_history
@@ -189,6 +190,7 @@ def init_db():
                 VALUES (?, ?, ?, ?, ?)
             """, (k_key, k_name, k_label, k_val, k_unit))
 
+        init_lifecycle(conn)
         init_history(conn)
         init_rules(conn)
         conn.commit()

@@ -1,0 +1,203 @@
+"""Team workspace data and transactional preview/commit workflows."""
+import json
+import math
+import secrets
+from datetime import date
+from flask import request, session, jsonify
+import staff_lifecycle as life
+
+LABELS = {'active':'KPI active', 'training':'Under training', 'departed':'Departed',
+          'support':'Support', 'scheduled':'Scheduled'}
+
+
+def workspace_data(conn):
+    today = date.today().isoformat()
+    people = []
+    for row in conn.execute('SELECT e.*,s.name AS station_name,s.target_pi AS default_station_target FROM engineers e LEFT JOIN stations s ON s.id=e.station_id ORDER BY e.formal_name'):
+        p = dict(row)
+        p['state'] = life.state_at(conn, p['id'], today)
+        p['status'] = LABELS[p['state']]
+        profile = conn.execute('SELECT role FROM staff_lifecycle_profiles WHERE engineer_id=?', (p['id'],)).fetchone()
+        role = conn.execute('SELECT role FROM staff_roles WHERE engineer_id=?',(p['id'],)).fetchone()
+        p['role'] = role[0] if role else profile[0] if profile else 'AE' if p['track_performance'] else 'Admin'
+        if p['role']=='Admin' and p['state']=='active':
+            p['state'],p['status']='support',LABELS['support']
+        p['managed'] = profile is not None
+        p['version'] = life.version(conn, p['id'])
+        st = conn.execute('SELECT h.station_id,s.name FROM engineer_station_history h JOIN stations s ON s.id=h.station_id WHERE h.engineer_id=? AND h.effective_year*100+h.effective_month<=? ORDER BY h.effective_year DESC,h.effective_month DESC LIMIT 1', (p['id'],date.today().year*100+date.today().month)).fetchone()
+        if st:
+            p['current_station_id'], p['current_station'] = st
+        else:
+            p['current_station_id'], p['current_station'] = p['station_id'], p['station_name'] or 'Unassigned'
+        p['events'] = [dict(r) for r in conn.execute('SELECT * FROM staff_lifecycle_events WHERE engineer_id=? ORDER BY effective_date DESC,id DESC', (p['id'],))]
+        p['current_start'] = p['joined_date'] or p['activation_date']
+        p['kpi_start'] = p['activation_date']
+        if p['managed']:
+            start = conn.execute("SELECT effective_date FROM staff_lifecycle_events WHERE engineer_id=? AND action IN ('join','rejoin') AND voided_at IS NULL AND effective_date<=? ORDER BY effective_date DESC,id DESC LIMIT 1", (p['id'],today)).fetchone()
+            p['current_start'] = start[0] if start else None
+            segment = conn.execute("SELECT start_date FROM staff_lifecycle_segments WHERE engineer_id=? AND status='active' AND start_date<=? AND end_date>=?", (p['id'],today,today)).fetchone()
+            p['kpi_start'] = segment[0] if segment else None
+        # Raw input records during training / gaps remain available for review.
+        p['activity'] = []
+        if p['managed']:
+            for status in ('training','active'):
+                count = conn.execute("SELECT COUNT(*) FROM main.calibrations c JOIN main.engineers e ON LOWER(TRIM(e.username))=LOWER(TRIM(c.cal_by)) WHERE e.id=? AND EXISTS(SELECT 1 FROM staff_lifecycle_segments g WHERE g.engineer_id=e.id AND g.status=? AND printf('%04d-%02d-%02d',c.cal_year,c.cal_month,c.cal_day) BETWEEN g.start_date AND g.end_date)", (p['id'],status)).fetchone()[0]
+                p['activity'].append({'label': 'Training units' if status=='training' else 'Assessed units', 'count': count})
+            total = conn.execute('SELECT COUNT(*) FROM main.calibrations WHERE LOWER(TRIM(cal_by))=LOWER(TRIM(?))', (p['username'],)).fetchone()[0]
+            p['activity'].append({'label':'Outside service / needs review', 'count':total-sum(x['count'] for x in p['activity'])})
+        people.append(p)
+    return dict(people=people, pending_quality=life.quality_reviews_needed(conn))
+
+
+def station_id(conn, raw, optional=False):
+    if optional and raw in ('', None):
+        return None
+    try:
+        sid = int(raw)
+    except (ValueError, TypeError):
+        raise ValueError('Choose a valid station.')
+    if not conn.execute('SELECT 1 FROM stations WHERE id=?', (sid,)).fetchone():
+        raise ValueError('Choose an existing station.')
+    return sid
+
+
+def transfer(conn, eid, data):
+    period = str(data.get('effective_date', ''))
+    if len(period) != 7:
+        raise ValueError('Choose an effective reporting month.')
+    when = life.iso(period+'-01')
+    sid = station_id(conn, data.get('station_id'))
+    # Employment on any day of the month is sufficient for a monthly transfer.
+    end = date(when.year, when.month, __import__('calendar').monthrange(when.year,when.month)[1])
+    if not conn.execute('SELECT 1 FROM staff_lifecycle_segments WHERE engineer_id=? AND start_date<=? AND end_date>=?', (eid,str(end),str(when))).fetchone():
+        raise ValueError('Transfer month must overlap an employment period.')
+    existing = conn.execute('SELECT station_id FROM engineer_station_history WHERE engineer_id=? AND effective_year=? AND effective_month=?', (eid,when.year,when.month)).fetchone()
+    if existing:
+        raise ValueError('An assignment already exists for this month. Correct that timeline entry instead of overwriting it.')
+    base = conn.execute('SELECT station_id,joined_date,activation_date FROM engineers WHERE id=?', (eid,)).fetchone()
+    start = life.iso(base[1] or base[2])
+    # Preserve station fallback before the first transfer, including a same-month rejoin.
+    if base[0]:
+        conn.execute('INSERT OR IGNORE INTO engineer_station_history(engineer_id,station_id,effective_year,effective_month) VALUES (?,?,?,?)', (eid,base[0],start.year,start.month))
+    conn.execute('INSERT INTO engineer_station_history(engineer_id,station_id,effective_year,effective_month) VALUES (?,?,?,?)', (eid,sid,when.year,when.month))
+    life.add_event(conn,eid,'transfer',str(when),{'station_id':sid,'period':period},data.get('note',''))
+
+
+def apply_change(conn, data):
+    action = data.get('action')
+    if len(str(data.get('note',''))) > 2000:
+        raise ValueError('Keep the supporting note within 2,000 characters.')
+    if action == 'hire':
+        name = str(data.get('formal_name','')).strip()
+        username = str(data.get('username','')).strip()
+        role = data.get('role','AE')
+        if not name or not username or role not in ('AE','Admin'):
+            raise ValueError('Enter a name, unique username and role.')
+        when = str(life.iso(data.get('effective_date')))
+        sid = station_id(conn,data.get('station_id'),optional=role=='Admin')
+        shift = float(data.get('shift_hours',8))
+        if not math.isfinite(shift) or shift <= 0 or shift > 24:
+            raise ValueError('Shift hours must be greater than zero and at most 24.')
+        if conn.execute('SELECT 1 FROM engineers WHERE LOWER(TRIM(username))=LOWER(TRIM(?))',(username,)).fetchone():
+            raise ValueError('That username already belongs to a staff member. Use Rejoin for an existing person.')
+        cur = conn.execute('INSERT INTO engineers(formal_name,username,station_id,shift_hours,joined_date,track_performance,is_active) VALUES (?,?,?,?,?,?,1)', (name,username,sid,shift,when,int(role=='AE')))
+        eid = cur.lastrowid
+        person = dict(conn.execute('SELECT * FROM engineers WHERE id=?',(eid,)).fetchone())
+        conn.execute('INSERT INTO staff_lifecycle_profiles VALUES (?,?,?)',(eid,role,json.dumps(person)))
+        conn.execute('INSERT INTO staff_roles VALUES (?,?)',(eid,role))
+        life.add_event(conn,eid,'join',when,{'status':data.get('initial_status','training')},data.get('note',''))
+        if sid:
+            dt=life.iso(when)
+            conn.execute('INSERT INTO engineer_station_history(engineer_id,station_id,effective_year,effective_month) VALUES (?,?,?,?)',(eid,sid,dt.year,dt.month))
+    elif action == 'review_quality':
+        eid = int(data.get('engineer_id',0))
+        if int(data.get('version',-1)) != life.version(conn,eid):
+            raise ValueError('This profile changed. Refresh before reviewing counts.')
+    else:
+        eid = int(data.get('engineer_id',0))
+        if int(data.get('version',-1)) != life.version(conn,eid):
+            raise ValueError('This profile changed in another tab. Refresh before saving.')
+        life.begin_management(conn,eid)
+        if action == 'void':
+            note = str(data.get('note','')).strip()
+            if not note:
+                raise ValueError('A correction reason is required.')
+            event = conn.execute('SELECT * FROM staff_lifecycle_events WHERE id=? AND engineer_id=? AND voided_at IS NULL',(int(data.get('event_id',0)),eid)).fetchone()
+            if not event or event['note'].endswith('baseline'):
+                raise ValueError('Choose a recorded change to correct. Original baseline entries are retained.')
+            if event['action']=='transfer' or (event['action']=='rejoin' and json.loads(event['details']).get('created_assignment')):
+                details=json.loads(event['details']);dt=life.iso(event['effective_date'])
+                conn.execute('DELETE FROM engineer_station_history WHERE engineer_id=? AND effective_year=? AND effective_month=? AND station_id=?',(eid,dt.year,dt.month,details['station_id']))
+            conn.execute('UPDATE staff_lifecycle_events SET void_reason=?,voided_at=CURRENT_TIMESTAMP WHERE id=?',(note,event['id']))
+        elif action == 'transfer':
+            life.rebuild(conn,eid)
+            transfer(conn,eid,data)
+        elif action in ('rejoin','depart','train','activate'):
+            when = str(life.iso(data.get('effective_date')))
+            if action=='rejoin':
+                sid=station_id(conn,data.get('station_id'))
+                dt=life.iso(when)
+                existing=conn.execute('SELECT station_id FROM engineer_station_history WHERE engineer_id=? AND effective_year=? AND effective_month=?',(eid,dt.year,dt.month)).fetchone()
+                details={'status':data.get('initial_status','training'),'station_id':sid,'created_assignment':existing is None}
+            else:
+                details={}
+            life.add_event(conn,eid,action,when,details,data.get('note',''))
+            if action=='rejoin':
+                # Station applicability remains monthly. Require an explicit transfer if this
+                # month already has a different assignment; never overwrite an earlier record.
+                dt=life.iso(when)
+                existing=conn.execute('SELECT station_id FROM engineer_station_history WHERE engineer_id=? AND effective_year=? AND effective_month=?',(eid,dt.year,dt.month)).fetchone()
+                if existing and existing[0]!=sid:
+                    raise ValueError('A different station is already assigned in this month. Correct that assignment first.')
+                conn.execute('INSERT OR IGNORE INTO engineer_station_history(engineer_id,station_id,effective_year,effective_month) VALUES (?,?,?,?)',(eid,sid,dt.year,dt.month))
+        else:
+            raise ValueError('Choose a supported change type.')
+    if action != 'review_quality':
+        life.rebuild(conn,eid)
+    reviews = life.quality_reviews_needed(conn)
+    provided = data.get('quality_reviews',{})
+    for r in reviews:
+        key=f"{r['engineer_id']}-{r['year']}-{r['month']}"
+        if key not in provided:
+            continue
+        entry=provided[key]
+        raw_count=entry['count']
+        count=int(raw_count)
+        if isinstance(raw_count,bool) or str(raw_count).strip() not in (str(count),str(count)+'.0'):
+            raise ValueError('Enter a whole number of assessed mistakes.')
+        if count<0 or count>r['source_total'] or not str(entry.get('note','')).strip():
+            raise ValueError('Reviewed mistakes must be between zero and the source total; include a review reason.')
+        conn.execute('INSERT INTO staff_quality_reviews(engineer_id,year,month,assessed_mistakes,source_hash,note) VALUES (?,?,?,?,?,?) ON CONFLICT(engineer_id,year,month) DO UPDATE SET assessed_mistakes=excluded.assessed_mistakes,source_hash=excluded.source_hash,note=excluded.note,reviewed_at=CURRENT_TIMESTAMP',(r['engineer_id'],r['year'],r['month'],count,r['source_hash'],entry['note']))
+        conn.execute('INSERT INTO staff_quality_review_audit(engineer_id,year,month,assessed_mistakes,source_hash,note) VALUES (?,?,?,?,?,?)', (r['engineer_id'],r['year'],r['month'],count,r['source_hash'],entry['note']))
+    return eid, life.quality_reviews_needed(conn)
+
+
+def register(app, get_db):
+    @app.post('/team/change')
+    def staff_change():
+        data=request.get_json(silent=True) or {}
+        token=session.get('team_token')
+        if not token or not secrets.compare_digest(token,str(data.get('token',''))):
+            return jsonify(error='Refresh Team & settings before recording a change.'),400
+        conn=get_db()
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            eid,reviews=apply_change(conn,data)
+            if data.get('commit') is True:
+                if reviews:
+                    raise ValueError('Complete the assessed mistake reviews before saving this change.')
+                conn.commit()
+                return jsonify(saved=True,engineer_id=eid)
+            person=conn.execute('SELECT formal_name FROM engineers WHERE id=?',(eid,)).fetchone()[0]
+            state=life.state_at(conn,eid)
+            conn.rollback()
+            return jsonify(engineer_id=eid,name=person,status=LABELS[state],quality_reviews=reviews,
+                           impact='Dated employment and training eligibility will recalculate reports. Original imports, fiscal periods, rounding and other KPI inputs remain stored. Station assignments apply by reporting month.')
+        except (ValueError,TypeError,KeyError,OverflowError) as exc:
+            conn.rollback()
+            return jsonify(error=str(exc)),400
+        except __import__('sqlite3').IntegrityError:
+            conn.rollback()
+            return jsonify(error='The change conflicts with an existing staff or timeline record.'),400
+        finally:
+            conn.close()

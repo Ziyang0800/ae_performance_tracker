@@ -1,0 +1,4 @@
+{% extends 'base.html' %}{% block content %}
+<section class="card p-4 mx-auto" style="max-width:760px"><h1 class="h4">Review assessed quality counts</h1><p>Some reporting months contain both assessed and non-assessed dates. Their monthly mistake totals differ from the dated rejection records. A reviewed count is required before generating reports; original records remain stored.</p>
+<ul>{% for r in items %}<li>{{ r.name }} — {{ r.year }}-{{ '%02d'|format(r.month) }}: original {{ r.source_total }}, dated records {{ r.dated_count }}</li>{% endfor %}</ul><a class="btn btn-primary align-self-start" href="{{ url_for('team') }}">Open Team & settings to review</a></section>
+{% endblock %}

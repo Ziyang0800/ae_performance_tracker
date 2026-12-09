@@ -1,0 +1,186 @@
+"""Employment gaps, exact-day assessment and transactional change workflows."""
+import io
+import json
+import sqlite3
+import unittest
+from unittest.mock import patch
+import openpyxl
+from pptx import Presentation
+import test_regressions
+import staff_lifecycle as life
+
+
+class StaffLifecycleTests(test_regressions.RegressionTests):
+    def token(self):
+        self.assertEqual(self.client.get('/team').status_code,200)
+        with self.client.session_transaction() as session:
+            return session['team_token']
+
+    def change(self, action, when=None, commit=True, **extra):
+        with self.connection() as conn:
+            version=life.version(conn,1)
+        if action=='depart' and when=='2026-10-20':
+            extra.setdefault('quality_reviews',{'1-2026-10':{'count':1,'note':'Reviewed original October count'}})
+        return self.client.post('/team/change',json=dict(token=self.token(),engineer_id=1,version=version,
+            action=action,effective_date=when,commit=commit,**extra))
+
+    def context(self, period='2026-11'):
+        with self.web.app.test_request_context('/',query_string={'period':period}):
+            with patch.object(self.web,'render_template',side_effect=lambda _,**ctx:ctx):
+                return self.web.dashboard()
+
+    def seed_daily(self):
+        with self.connection() as conn:
+            conn.execute("UPDATE engineers SET joined_date='2026-10-01' WHERE id=1")
+            conn.execute('DELETE FROM calibrations WHERE cal_month=11')
+            conn.execute('DELETE FROM attendance WHERE month=11')
+            for day in (1,9,10,20,24,25,30):
+                conn.execute("INSERT INTO calibrations(model_id,cal_by,cal_date,cal_day,cal_month,cal_year,category,mos) VALUES ('MODEL','test.ae',?, ?,11,2026,'CRD_ETE',0)",(f'2026-11-{day:02d}',day))
+                conn.execute("INSERT INTO attendance(formal_name,day,month,year,raw_status,actual_hours,capped_hours) VALUES (' Test   Engineer ',?,11,2026,'10',10,10)",(day,))
+            conn.execute("INSERT INTO model_groups(model_id,group_name) VALUES ('MODEL','CSG')")
+
+    def test_preview_is_read_only_and_commit_requires_csrf_and_version(self):
+        before=self.snapshot()
+        response=self.change('train','2026-11-10',commit=False)
+        self.assertEqual(response.status_code,200,response.data)
+        with self.connection() as conn:
+            self.assertFalse(life.managed(conn,1))
+            self.assertEqual(life.version(conn,1),0)
+        self.assertEqual(before,self.snapshot())
+        response=self.client.post('/team/change',json={'action':'train','engineer_id':1,'effective_date':'2026-11-10'})
+        self.assertEqual(response.status_code,400)
+        self.assertEqual(self.change('train','2026-11-10').status_code,200)
+        response=self.client.post('/team/change',json={'token':self.token(),'action':'activate','engineer_id':1,'version':0,'effective_date':'2026-11-25','commit':True})
+        self.assertEqual(response.status_code,400)
+
+    def test_training_filters_both_units_and_fractional_days_without_changing_source(self):
+        self.seed_daily();raw=self.snapshot()
+        self.assertEqual(self.change('train','2026-11-10').status_code,200)
+        self.assertEqual(self.change('activate','2026-11-25').status_code,200)
+        person=self.context()['summary'][0]
+        self.assertEqual(person['total_units'],4) # 1,9,25,30
+        self.assertEqual(person['total_hours'],40)
+        self.assertEqual(person['pi'],0.8) # 4 / (40/8), no rounding of denominator
+        self.assertEqual(raw,self.snapshot())
+        history=self.history_context(mode='engineer',target=1)
+        self.assertEqual(history['ledger'][0]['units'],4)
+        response=self.client.get('/export_excel?period=2026-11')
+        book=openpyxl.load_workbook(io.BytesIO(response.data),data_only=True)
+        self.assertEqual(book['P.I. & Quality Summary']['C2'].value,4)
+        self.assertEqual(self.client.get('/analytics?quarter=Q1%20FY%2727').status_code,200)
+        for url in ('/export_pptx?period=2026-11','/export_quarterly_pptx?quarter=Q1%20FY%2727'):
+            response=self.client.get(url)
+            self.assertEqual(response.status_code,200)
+            self.assertGreater(len(Presentation(io.BytesIO(response.data)).slides),1)
+
+    def test_departure_rejoin_preserves_gap_and_earlier_service(self):
+        self.seed_daily();raw=self.snapshot()
+        self.assertEqual(self.change('depart','2026-10-20').status_code,200)
+        self.assertEqual(self.change('rejoin','2026-11-10',station_id=self.station_b,initial_status='training').status_code,200)
+        self.assertEqual(self.change('activate','2026-11-25').status_code,200)
+        self.assertEqual(self.context()['summary'][0]['total_units'],2)
+        with self.connection() as conn:
+            self.assertEqual(life.state_at(conn,1,'2026-10-21'),'departed')
+            self.assertEqual(life.state_at(conn,1,'2026-11-09'),'departed')
+            self.assertEqual(life.state_at(conn,1,'2026-11-10'),'training')
+            self.assertEqual(life.state_at(conn,1,'2026-11-25'),'active')
+            self.assertEqual(conn.execute('SELECT resigned_date FROM engineers WHERE id=1').fetchone()[0],None)
+            self.assertEqual(life.employment_in_month(conn,1,2026,11),(True,True,False))
+        self.assertEqual(raw,self.snapshot())
+
+    def test_full_gap_month_is_not_assessed_even_when_raw_records_exist(self):
+        self.seed_daily()
+        self.assertEqual(self.change('depart','2026-10-20').status_code,200)
+        self.assertEqual(self.change('rejoin','2026-12-10',station_id=self.station_b,initial_status='active').status_code,200)
+        self.assertEqual(self.context()['summary'],[])
+        with self.connection() as conn:
+            self.assertFalse(life.assessed_in_month(conn,1,2026,11))
+
+    def test_invalid_sequences_and_dates_rollback(self):
+        for action,when,extra in [('rejoin','2026-11-10',{'station_id':self.station_b}),('activate','2026-11-10',{}),('depart','2026-02-30',{}),('train','2026-09-01',{})]:
+            result=self.change(action,when,**extra)
+            self.assertEqual(result.status_code,400,result.data)
+        with self.connection() as conn:
+            self.assertFalse(life.managed(conn,1))
+        self.assertEqual(self.change('depart','2026-11-10').status_code,200)
+        self.assertEqual(self.change('rejoin','2026-11-10',station_id=self.station_b).status_code,400)
+
+    def test_new_hire_training_default_and_unique_identity(self):
+        payload={'action':'hire','effective_date':'2026-11-10','formal_name':'New Engineer','username':'new.ae','role':'AE','station_id':self.station_b,'shift_hours':8,'token':self.token(),'commit':True}
+        response=self.client.post('/team/change',json=payload)
+        self.assertEqual(response.status_code,200,response.data)
+        eid=response.json['engineer_id']
+        with self.connection() as conn:
+            self.assertEqual(life.state_at(conn,eid,'2026-11-10'),'training')
+            self.assertEqual(conn.execute('SELECT track_performance FROM engineers WHERE id=?',(eid,)).fetchone()[0],1)
+        self.assertEqual(self.client.post('/team/change',json=payload).status_code,400)
+
+    def test_quality_review_required_not_prorated_and_invalidated_after_source_edit(self):
+        self.seed_daily()
+        with self.connection() as conn:
+            conn.execute('INSERT INTO quality_logs(engineer_id,year,month,mistakes) VALUES (1,2026,11,3)')
+        result=self.change('train','2026-11-10',commit=False)
+        self.assertEqual(len(result.json['quality_reviews']),1)
+        self.assertEqual(self.change('train','2026-11-10').status_code,400)
+        reviews={'1-2026-11':{'count':1,'note':'Checked against dated quality evidence'}}
+        self.assertEqual(self.change('train','2026-11-10',quality_reviews=reviews).status_code,200)
+        self.assertEqual(self.context()['summary'][0]['mistakes'],1)
+        with self.connection() as conn:
+            self.assertEqual(conn.execute('SELECT mistakes FROM quality_logs WHERE year=2026 AND month=11').fetchone()[0],3)
+            conn.execute('UPDATE quality_logs SET mistakes=4 WHERE year=2026 AND month=11')
+        self.assertEqual(self.client.get('/?period=2026-11').status_code,409)
+        self.assertEqual(self.change('review_quality',quality_reviews=reviews).status_code,200)
+        self.assertEqual(self.client.get('/?period=2026-11').status_code,200)
+
+    def test_exact_dated_rejections_resolve_quality_without_override(self):
+        self.seed_daily()
+        with self.connection() as conn:
+            for day in (1,20):
+                conn.execute("INSERT INTO rejection_logs(cal_by,reject_date,reject_month,reject_year) VALUES ('test.ae',?,11,2026)",(f'2026-11-{day:02d}',))
+            conn.execute('INSERT INTO quality_logs(engineer_id,year,month,mistakes) VALUES (1,2026,11,2)')
+        self.assertEqual(self.change('train','2026-11-10').status_code,200)
+        self.assertEqual(self.context()['summary'][0]['mistakes'],1)
+
+    def test_correction_retains_audit_and_restores_results(self):
+        self.seed_daily()
+        self.assertEqual(self.change('train','2026-11-10').status_code,200)
+        with self.connection() as conn:
+            event=conn.execute("SELECT id FROM staff_lifecycle_events WHERE action='train'").fetchone()[0]
+        self.assertEqual(self.change('void',event_id=event).status_code,400)
+        self.assertEqual(self.change('void',event_id=event,note='Wrong training date').status_code,200)
+        self.assertEqual(self.context()['summary'][0]['total_units'],7)
+        with self.connection() as conn:
+            self.assertEqual(conn.execute('SELECT void_reason FROM staff_lifecycle_events WHERE id=?',(event,)).fetchone()[0],'Wrong training date')
+
+    def test_transfer_month_and_future_station_do_not_change_current_profile(self):
+        self.seed_daily()
+        result=self.change('transfer','2027-02',station_id=self.station_a)
+        self.assertEqual(result.status_code,200,result.data)
+        with self.connection() as conn:
+            self.assertEqual(conn.execute('SELECT station_id FROM engineers WHERE id=1').fetchone()[0],self.station_b)
+            conn.row_factory=sqlite3.Row
+            self.assertEqual(self.web.resolve_engineer_station(conn,1,self.station_b,2027,2)[0],self.station_a)
+        self.assertEqual(self.change('transfer','2027-02',station_id=self.station_b).status_code,400)
+
+    def test_raw_unit_export_discloses_training_and_gap_records(self):
+        self.seed_daily()
+        self.assertEqual(self.change('depart','2026-10-20').status_code,200)
+        self.assertEqual(self.change('rejoin','2026-11-10',station_id=self.station_b,initial_status='training').status_code,200)
+        self.assertEqual(self.change('activate','2026-11-25').status_code,200)
+        response=self.client.get('/export_engineer_calibrations/1')
+        book=openpyxl.load_workbook(io.BytesIO(response.data),data_only=True)
+        rows=list(book.active.values);idx=rows[0].index('Lifecycle status')
+        states={row[idx] for row in rows[1:]}
+        self.assertTrue({'KPI active','Under training','Outside service'}<=states)
+        self.assertEqual(len(rows)-1,11)
+
+    def test_legacy_reactivate_does_not_erase_departure(self):
+        with self.connection() as conn:
+            conn.execute("UPDATE engineers SET resigned_date='2026-02-20' WHERE id=1")
+        self.assertEqual(self.client.post('/team/reactivate/1').status_code,302)
+        with self.connection() as conn:
+            self.assertEqual(conn.execute('SELECT resigned_date FROM engineers WHERE id=1').fetchone()[0],'2026-02-20')
+
+
+if __name__ == '__main__':
+    unittest.main()
