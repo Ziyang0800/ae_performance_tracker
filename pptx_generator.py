@@ -1212,7 +1212,9 @@ def _add_mini_kpi_summary(slide, q_key, k_cfg, month_cols, month_vals, avg_val):
     """Adds the top-right mini KPI summary table on contributor slides."""
     t_val = k_cfg["target_value"]
     t_unit = k_cfg["unit"]
-    tbl = slide.shapes.add_table(3, 6, Inches(8.15), Inches(0.25), Inches(4.85), Inches(0.95)).table
+    summary = slide.shapes.add_table(3, 6, Inches(8.15), Inches(0.35), Inches(4.85), Inches(1.1))
+    summary.name = "KPI summary"
+    tbl = summary.table
     set_native_table_grid_style(tbl)
     col_widths = [Inches(1.35), Inches(0.90), Inches(0.65), Inches(0.65), Inches(0.65), Inches(0.65)]
     for i, w in enumerate(col_widths):
@@ -1255,7 +1257,114 @@ def _add_mini_kpi_summary(slide, q_key, k_cfg, month_cols, month_vals, avg_val):
 # =============================================================================
 # GENERATE QUARTERLY PRESENTATION DECK (12-SLIDE+ EXECUTIVE REVIEW)
 # =============================================================================
-def generate_quarterly_deck(conn, selected_quarter):
+def _add_quarterly_comparison_slides(prs, conn, q_key, quarter_months, quarterly_engine):
+    """Present the Analytics engine's results without changing its calculations."""
+    period_keys = []
+    for row in conn.execute("SELECT DISTINCT cal_year,cal_month FROM main.calibrations ORDER BY cal_year,cal_month"):
+        if row['cal_year'] is None or row['cal_month'] is None:
+            continue
+        quarter, year, _ = get_keysight_fiscal_info(row['cal_year'], row['cal_month'])
+        key = f"{quarter} FY'{str(year)[-2:]}"
+        if key not in period_keys:
+            period_keys.append(key)
+    index = period_keys.index(q_key)
+    previous_key = period_keys[index - 1] if index > 0 else None
+    groups, overall, _, _, exclusions, _ = quarterly_engine(conn, q_key)
+    previous_groups, previous_overall = [], {}
+    if previous_key:
+        previous_groups, previous_overall, *_ = quarterly_engine(conn, previous_key)
+    previous_by_name = {row['group_name']: row for row in previous_groups}
+
+    def period_note(key, months):
+        present = [(y, m) for y, m in months if conn.execute(
+            "SELECT 1 FROM main.calibrations WHERE cal_year=? AND cal_month=? LIMIT 1", (y, m)).fetchone()]
+        today = date.today()
+        status = 'Quarter to date' if (today.year, today.month) in months else 'Partial data'
+        if len(present) == 3:
+            status = 'Reporting coverage'
+        labels = ', '.join(calendar.month_abbr[m] for _, m in present) or 'none'
+        return f"{key}: {status}, {len(present)}/3 months with data ({labels})."
+
+    adjacent = not previous_key or ((quarter_months[0][0] * 12 + quarter_months[0][1]) -
+                                    (_get_quarter_months(previous_key)[0][0] * 12 + _get_quarter_months(previous_key)[0][1]) == 3)
+    scope = period_note(q_key, quarter_months)
+    if previous_key:
+        scope += '\n' + period_note(previous_key, _get_quarter_months(previous_key))
+        if not adjacent:
+            scope += '\nComparison uses the previous available quarter. Intervening reporting data is missing.'
+    else:
+        scope += '\nNo earlier quarter is available. QoQ comparisons show N/A.'
+
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    set_slide_background(slide, prs, 'Grey Wave.png', BG_COLOR)
+    heading = slide.shapes.add_textbox(Inches(1.6), Inches(.35), Inches(11.1), Inches(.8))
+    heading.name = 'Title'
+    p = heading.text_frame.paragraphs[0]
+    p.text = 'QUARTER OVERVIEW & QoQ'
+    p.font.name, p.font.size, p.font.bold, p.font.color.rgb = 'Arial', Pt(26), True, CORAL_TITLE
+    subtitle = slide.shapes.add_textbox(Inches(.6), Inches(1.13), Inches(12.1), Inches(.5))
+    subtitle.name = 'Subtitle'
+    p = subtitle.text_frame.paragraphs[0]
+    p.text = f"{q_key} results, change versus {previous_key}" if previous_key else f'{q_key} results, no earlier quarter available'
+    p.font.name, p.font.size, p.font.color.rgb = 'Arial', Pt(17), WHITE_TEXT
+
+    report_rows = [(row, previous_by_name.get(row['group_name'], {})) for row in groups] + [(overall, previous_overall)]
+    definitions = [('volume', 'Output', None), ('pi', 'Productivity', None),
+                   ('tat', 'TAT\nTarget ≥ 90%', 90), ('quality', 'Quality\nTarget ≥ 98%', 98),
+                   ('errors', 'Rejections', None)]
+    table = slide.shapes.add_table(len(report_rows) + 1, 6, Inches(.6), Inches(1.85), Inches(12.1), Inches(3.95)).table
+    set_native_table_grid_style(table)
+    for col, width in zip(table.columns, [3.2] + [1.78] * 5):
+        col.width = Inches(width)
+    for index, label in enumerate(['Segment group'] + [item[1] for item in definitions]):
+        format_cell_native(table.cell(0, index), TEAL_HEADER, label, 13.5, True, WHITE_TEXT)
+    for row_index, (current, previous) in enumerate(report_rows, 1):
+        overall_line = row_index == len(report_rows)
+        bg = RGBColor(210, 232, 239) if overall_line else RGBColor(239, 245, 248) if row_index % 2 else WHITE_TEXT
+        format_cell_native(table.cell(row_index, 0), bg, current['group_name'], 15, True, TEXT_BLACK, align=PP_ALIGN.LEFT, margin_left=.13)
+        for column, (key, _, target) in enumerate(definitions, 1):
+            value, prior = current[key], previous.get(key)
+            rate = key in ('tat', 'quality')
+            value_available = not rate or current['volume'] > 0
+            prior_available = prior is not None and (not rate or previous.get('volume', 0) > 0)
+            decimals = key in ('pi', 'quality')
+            result = f'{value:.1f}' if decimals else f'{int(value):,}'
+            if rate:
+                result = result + '% ' + ('Met' if value >= target else 'Below') if value_available else 'N/A'
+            change = round(value - prior, 1 if decimals else 0) if value_available and prior_available else None
+            delta = 'N/A' if change is None else f'{change:+.1f}' if decimals else f'{change:+.0f}'
+            if change == 0:
+                delta = '0.0' if decimals else '0'
+            if change is not None and rate:
+                delta += ' pp'
+            if change is not None:
+                delta += ' QoQ' if adjacent else ' change'
+            cell = table.cell(row_index, column)
+            format_cell_native(cell, bg, result + '\n' + delta, 16, True, TEXT_BLACK, align=PP_ALIGN.RIGHT)
+            if rate and value_available:
+                cell.text_frame.paragraphs[0].font.color.rgb = RGBColor(20, 115, 70) if value >= target else RGBColor(183, 48, 48)
+            p = cell.text_frame.paragraphs[1]
+            p.font.size, p.font.bold = Pt(12), False
+            if change:
+                improving = change < 0 if key == 'errors' else change > 0
+                p.font.color.rgb = RGBColor(20, 115, 70) if improving else RGBColor(183, 48, 48)
+    note = slide.shapes.add_textbox(Inches(.6), Inches(5.95), Inches(12.1), Inches(.9))
+    note.name = 'Period coverage'
+    note.text_frame.word_wrap = True
+    note.text_frame.text = scope
+    for paragraph in note.text_frame.paragraphs:
+        paragraph.font.name, paragraph.font.size, paragraph.font.color.rgb = 'Arial', Pt(11.5), WHITE_TEXT
+    foot = slide.shapes.add_textbox(Inches(.6), Inches(6.91), Inches(12.1), Inches(.4))
+    foot.name = 'Coverage note'
+    foot.text_frame.word_wrap = True
+    foot.text_frame.text = (f"Excludes {exclusions['calibrations']} calibration units and {exclusions['rejections']} rejection records. See appendix. "
+                            if exclusions['calibrations'] or exclusions['rejections'] else '') + 'pp = percentage points. Green change = improvement. Import completeness is not verified.'
+    for paragraph in foot.text_frame.paragraphs:
+        paragraph.font.name, paragraph.font.size, paragraph.font.color.rgb = 'Arial', Pt(10), PINK_SUBTITLE
+    return [slide]
+
+
+def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
     display_hours = show_working_hours(conn)
     prs = Presentation()
     prs.slide_width = Inches(13.333)
@@ -1317,7 +1426,7 @@ def generate_quarterly_deck(conn, selected_quarter):
     p2_title.text = "Meeting Outline"
     p2_title.font.name, p2_title.font.bold, p2_title.font.size, p2_title.font.underline, p2_title.font.color.rgb = "Arial", True, Pt(42), True, CORAL_TITLE
 
-    for item in ["1. Resource Level Report", "2. Performance Review", "3. Highlights", "4. Q & A"]:
+    for item in ["1. Quarter overview and segment QoQ", "2. Monthly trends", "3. KPI results and TAT justifications", "4. Appendix: resources and coverage"]:
         p_item = tf2.add_paragraph()
         p_item.text = item
         p_item.font.name, p_item.font.size, p_item.font.color.rgb = "Arial", Pt(20), WHITE_TEXT
@@ -1329,7 +1438,7 @@ def generate_quarterly_deck(conn, selected_quarter):
     slide3 = prs.slides.add_slide(blank_layout)
     set_slide_background(slide3, prs, "Black.png", PURE_BLACK)
     p3 = slide3.shapes.add_textbox(Inches(1.0), Inches(3.0), Inches(11.33), Inches(1.5)).text_frame.paragraphs[0]
-    p3.text = "Resource Level Report"
+    p3.text = "Appendix: Resources"
     p3.font.name, p3.font.bold, p3.font.size, p3.font.color.rgb = "Arial", True, Pt(48), WHITE_TEXT
     p3.alignment = PP_ALIGN.CENTER
 
@@ -1411,11 +1520,11 @@ def generate_quarterly_deck(conn, selected_quarter):
     t_box5 = slide5.shapes.add_textbox(Inches(1.0), Inches(2.6), Inches(11.33), Inches(2.3))
     tf5 = t_box5.text_frame
     p5_main = tf5.paragraphs[0]
-    p5_main.text = "Performance Review"
+    p5_main.text = "Trends & KPI Detail"
     p5_main.font.name, p5_main.font.bold, p5_main.font.size, p5_main.font.color.rgb = "Arial", True, Pt(48), WHITE_TEXT
     p5_main.alignment = PP_ALIGN.CENTER
     p5_sub = tf5.add_paragraph()
-    p5_sub.text = "Summary on AE Performance by Group"
+    p5_sub.text = f"Monthly results for {q_key}"
     p5_sub.font.name, p5_sub.font.size, p5_sub.font.bold, p5_sub.font.color.rgb = "Arial", Pt(19), True, CORAL_TITLE
     p5_sub.alignment = PP_ALIGN.CENTER
 
@@ -1553,12 +1662,14 @@ def generate_quarterly_deck(conn, selected_quarter):
         excluded_rejections["clean_model"] = excluded_rejections["model_id"].astype(str).str.strip().str.upper()
         excluded_rejections["seg_group"] = excluded_rejections["clean_model"].map(model_group_map)
     excluded = model_exclusions(df_cals_q, excluded_rejections, target_groups)
+    exclusion_slide = None
     if excluded["calibrations"] or excluded["rejections"]:
         exclusion_slide = prs.slides.add_slide(blank_layout)
         set_slide_background(exclusion_slide, prs, "Grey Wave.png", BG_COLOR)
-        title = exclusion_slide.shapes.add_textbox(Inches(0.5), Inches(0.4), Inches(12), Inches(0.8))
+        title = exclusion_slide.shapes.add_textbox(Inches(1.6), Inches(0.35), Inches(11.1), Inches(0.8))
         title.text_frame.text = "SEGMENT REPORT COVERAGE"
-        title.text_frame.paragraphs[0].font.size = Pt(24)
+        title.text_frame.paragraphs[0].font.name = "Arial"
+        title.text_frame.paragraphs[0].font.size = Pt(26)
         title.text_frame.paragraphs[0].font.color.rgb = CORAL_TITLE
         note = exclusion_slide.shapes.add_textbox(Inches(0.5), Inches(1.5), Inches(12), Inches(4.5))
         note.text_frame.word_wrap = True
@@ -1935,7 +2046,7 @@ def generate_quarterly_deck(conn, selected_quarter):
                     missed_kpis.setdefault(key, []).append((y_num, m_num))
                 bg = KPI_GREEN if is_met else KPI_RED
                 disp = f"{val:.1f}" if t_unit == "units" else f"{int(round(val))}%"
-                if not is_met:
+                if not is_met and key != "pi":
                     disp += "*"
                 format_cell_native(tbl8.cell(row_idx, 2 + col_i), bg, disp, font_size=13, bold=not is_met, text_color=TEXT_BLACK)
 
@@ -1950,11 +2061,11 @@ def generate_quarterly_deck(conn, selected_quarter):
             kpi_averages[key] = None
             format_cell_native(tbl8.cell(row_idx, 5), WHITE_TEXT, "-", font_size=13, text_color=TEXT_BLACK)
 
-    fn_box = slide8.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.45), Inches(6.72), Inches(4.55), Inches(0.38))
+    fn_box = slide8.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.45), Inches(6.72), Inches(9.3), Inches(0.38))
     fn_box.fill.solid(); fn_box.fill.fore_color.rgb = RGBColor(255, 242, 204)
     fn_box.line.color.rgb = RGBColor(192, 0, 0); fn_box.line.width = Pt(1.0)
     p_fn = fn_box.text_frame.paragraphs[0]
-    p_fn.text = "* - Justification will be provided in the following slides."
+    p_fn.text = "* TAT justifications follow. Productivity remains in the KPI summary."
     p_fn.font.name, p_fn.font.size, p_fn.font.color.rgb = "Arial", Pt(11), RGBColor(192, 0, 0)
 
     # -------------------------------------------------------------------------
@@ -1977,7 +2088,7 @@ def generate_quarterly_deck(conn, selected_quarter):
     sub_blue_hdr = RGBColor(142, 169, 219)
     row_alt_blue = RGBColor(217, 225, 242)
 
-    for key in ["ete_crd_tat", "trade_unit", "krs_unit", "kgso_ext", "pi"]:
+    for key in ["ete_crd_tat", "trade_unit", "krs_unit", "kgso_ext"]:
         missed_months = missed_kpis.get(key, [])
         if not missed_months:
             continue
@@ -2084,26 +2195,34 @@ def generate_quarterly_deck(conn, selected_quarter):
         if not month_blocks:
             continue
 
-        # Render contributor slides (fit ~18 data rows per slide)
+        # Reserve the top band for the title and KPI summary. Split long months
+        # before placing tables so neither a table nor a month can overrun the slide.
+        paged_blocks = []
+        for block_title, rows in month_blocks:
+            for offset in range(0, len(rows), 12):
+                label = block_title + (' (CONT.)' if offset else '')
+                paged_blocks.append((label, rows[offset:offset + 12]))
+
+        # Render contributor slides.
         slide_c = prs.slides.add_slide(blank_layout)
         set_slide_background(slide_c, prs, "Grey Wave.png", BG_COLOR)
-        pc = slide_c.shapes.add_textbox(Inches(1.51), Inches(0.35), Inches(6.6), Inches(0.6)).text_frame.paragraphs[0]
-        pc.text = f"CONTRIBUTORS TO MISSED {s_title}"
+        pc = slide_c.shapes.add_textbox(Inches(1.51), Inches(0.35), Inches(6.4), Inches(.9)).text_frame.paragraphs[0]
+        pc.text = f"MISSED {s_title}"
         pc.font.name, pc.font.bold, pc.font.size, pc.font.color.rgb = "Arial", True, Pt(24), CORAL_TITLE
         _add_mini_kpi_summary(slide_c, q_key, k_cfg, month_cols_kpi, kpi_actuals[key], kpi_averages[key])
 
-        curr_y = 1.35
-        for blk_title, blk_rows in month_blocks:
+        curr_y = 1.75
+        for blk_title, blk_rows in paged_blocks:
             # Paginate if block won't fit on current slide
-            est_h = 0.4 + (len(blk_rows) + 3) * 0.22
-            if curr_y > 1.5 and curr_y + est_h > 7.2:
+            est_h = 0.35 + (len(blk_rows) + 3) * 0.28 + 0.25
+            if curr_y > 1.8 and curr_y + est_h > 7.2:
                 slide_c = prs.slides.add_slide(blank_layout)
                 set_slide_background(slide_c, prs, "Grey Wave.png", BG_COLOR)
-                pc = slide_c.shapes.add_textbox(Inches(1.51), Inches(0.35), Inches(6.6), Inches(0.6)).text_frame.paragraphs[0]
-                pc.text = f"CONTRIBUTORS TO MISSED {s_title} (CONT.)"
+                pc = slide_c.shapes.add_textbox(Inches(1.51), Inches(0.35), Inches(6.4), Inches(.9)).text_frame.paragraphs[0]
+                pc.text = f"MISSED {s_title} (CONT.)"
                 pc.font.name, pc.font.bold, pc.font.size, pc.font.color.rgb = "Arial", True, Pt(24), CORAL_TITLE
                 _add_mini_kpi_summary(slide_c, q_key, k_cfg, month_cols_kpi, kpi_actuals[key], kpi_averages[key])
-                curr_y = 1.35
+                curr_y = 1.75
 
             p_blk = slide_c.shapes.add_textbox(Inches(0.3), Inches(curr_y), Inches(4.0), Inches(0.35)).text_frame.paragraphs[0]
             p_blk.text = blk_title
@@ -2140,7 +2259,7 @@ def generate_quarterly_deck(conn, selected_quarter):
                     format_cell_native(tbl_c.cell(r_i, pi_columns - 1), bg, rw["just"], font_size=7.5, text_color=KPI_RED if rw["is_red"] else TEXT_BLACK, align=PP_ALIGN.LEFT, margin_left=0.06)
             else:
                 n_rows = 3 + len(blk_rows)
-                t_h = min(5.5, 0.21 * n_rows)
+                t_h = 0.28 * n_rows
                 tbl_c = slide_c.shapes.add_table(n_rows, 12, Inches(0.25), Inches(curr_y), Inches(12.83), Inches(t_h)).table
                 set_native_table_grid_style(tbl_c)
                 c_ws = [Inches(1.85), Inches(1.10), Inches(0.55), Inches(0.52), Inches(0.58), Inches(0.55), Inches(0.52), Inches(0.58), Inches(0.55), Inches(0.52), Inches(0.58), Inches(4.93)]
@@ -2201,6 +2320,24 @@ def generate_quarterly_deck(conn, selected_quarter):
     p_end_sub.text = "Brought to you by Pentrac Itron"
     p_end_sub.font.name, p_end_sub.font.size, p_end_sub.font.italic, p_end_sub.font.color.rgb = "Arial", Pt(11), True, CORAL_TITLE
     p_end_sub.alignment = PP_ALIGN.RIGHT
+
+    # Keep the Analytics reading order while retaining every existing report exhibit.
+    original_slides = list(prs.slides)
+    comparisons = _add_quarterly_comparison_slides(prs, conn, q_key, quarter_months, quarterly_engine)
+    fixed = {slide.slide_id for slide in [slide1, slide2, slide3, slide4, slide5, slide_end]}
+    if exclusion_slide is not None:
+        fixed.add(exclusion_slide.slide_id)
+    details = [slide for slide in original_slides if slide.slide_id not in fixed]
+    ordered = [slide1, slide2] + comparisons + [slide5] + details + [slide3, slide4]
+    if exclusion_slide is not None:
+        ordered.append(exclusion_slide)
+    ordered.append(slide_end)
+    ids = {entry.id: entry for entry in prs.slides._sldIdLst}
+    ordered_ids = [ids[slide.slide_id] for slide in ordered]
+    for entry in list(prs.slides._sldIdLst):
+        prs.slides._sldIdLst.remove(entry)
+    for entry in ordered_ids:
+        prs.slides._sldIdLst.append(entry)
 
     output_stream = io.BytesIO()
     prs.save(output_stream)

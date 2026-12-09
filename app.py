@@ -1732,7 +1732,7 @@ def export_quarterly_pptx():
     selected_quarter = req_quarter if req_quarter and req_quarter in fiscal_quarters_map else \
     list(fiscal_quarters_map.keys())[-1]
 
-    ppt_stream = generate_quarterly_deck(conn, selected_quarter)
+    ppt_stream = generate_quarterly_deck(conn, selected_quarter, calculate_quarterly_engine)
     conn.close()
 
     clean_q = re.sub(r'[^a-zA-Z0-9_]', '_', selected_quarter)

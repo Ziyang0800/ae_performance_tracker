@@ -97,10 +97,100 @@ class StaffLifecycleTests(test_regressions.RegressionTests):
             response=self.client.get('/export_quarterly_pptx',query_string={'quarter':quarter})
             self.assertEqual(response.status_code,200)
             deck=Presentation(io.BytesIO(response.data))
-            table=next(shape.table for shape in deck.slides[3].shapes if shape.has_table)
+            table=next(shape.table for slide in deck.slides for shape in slide.shapes if shape.has_table and shape.table.cell(1,0).text=='HEADCOUNT')
             column=next(i for i in range(1,4) if month.lower() in table.cell(0,i).text.lower())
             self.assertIn('Test Engineer',table.cell(row,column).text)
         self.assertEqual(before,self.snapshot())
+
+    def test_quarterly_comparison_matches_analytics_and_discloses_exclusions(self):
+        with self.connection() as conn:
+            conn.execute("UPDATE calibrations SET model_id='MAPPED'")
+            conn.execute("INSERT INTO model_groups(model_id,group_name) VALUES ('MAPPED','CSG')")
+            conn.execute("UPDATE calibrations SET model_id='UNMAPPED' WHERE id=(SELECT MAX(id) FROM calibrations)")
+            conn.execute("INSERT INTO rejection_logs(cal_by,model_id,reject_year,reject_month) VALUES ('test.ae','MAPPED',2026,10)")
+        before=self.snapshot()
+        with self.web.app.test_request_context('/analytics',query_string={'quarter':"Q1 FY'27"}):
+            with patch.object(self.web,'render_template',side_effect=lambda _,**ctx:ctx):
+                analytics=self.web.analytics()
+        response=self.client.get('/export_quarterly_pptx',query_string={'quarter':"Q1 FY'27"})
+        self.assertEqual(response.status_code,200)
+        deck=Presentation(io.BytesIO(response.data))
+        slide=deck.slides[2]
+        table=next(shape.table for shape in slide.shapes if shape.has_table)
+        expected=analytics['overall_row']
+        overall_index=len(table.rows)-1
+        self.assertEqual(table.cell(overall_index,1).text.splitlines()[0],str(expected['volume']))
+        self.assertEqual(table.cell(overall_index,2).text.splitlines()[0],f"{expected['pi']:.1f}")
+        self.assertEqual(table.cell(overall_index,3).text.splitlines()[0].split()[0],f"{expected['tat']}%")
+        self.assertEqual(table.cell(overall_index,4).text.splitlines()[0].split()[0],f"{expected['quality']:.1f}%")
+        self.assertEqual(table.cell(overall_index,5).text.splitlines()[1],'-1 QoQ')
+        self.assertEqual(str(table.cell(overall_index,5).text_frame.paragraphs[1].font.color.rgb),'147346')
+        self.assertEqual(len(table.rows),len(analytics['quarterly_group_data'])+2)
+        text=lambda slide:' '.join(shape.text for shape in slide.shapes if shape.has_text_frame)
+        self.assertIn('Excludes 1 calibration units',text(slide))
+        titles=[text(slide) for slide in deck.slides]
+        coverage=next(i for i,title in enumerate(titles) if 'SEGMENT REPORT COVERAGE' in title)
+        resources=next(i for i,title in enumerate(titles) if 'Appendix: Resources' in title)
+        self.assertGreater(coverage,resources)
+        self.assertGreater(resources,6)
+        self.assertEqual(before,self.snapshot())
+
+    def test_quarterly_comparison_missing_baseline_and_empty_group_are_na(self):
+        response=self.client.get('/export_quarterly_pptx',query_string={'quarter':"Q4 FY'26"})
+        self.assertEqual(response.status_code,200)
+        deck=Presentation(io.BytesIO(response.data))
+        table=next(shape.table for shape in deck.slides[2].shapes if shape.has_table)
+        for column in range(1,6):
+            self.assertEqual(table.cell(len(table.rows)-1,column).text.splitlines()[1],'N/A')
+        self.assertEqual(table.cell(len(table.rows)-1,3).text.splitlines()[0],'N/A')
+        text=' '.join(shape.text for shape in deck.slides[2].shapes if shape.has_text_frame)
+        self.assertIn('1/3 months with data (Oct)',text)
+        self.assertIn('Partial data',text)
+
+    def test_quarterly_comparison_gap_uses_explicit_period_and_neutral_zero(self):
+        with self.connection() as conn:
+            conn.execute("UPDATE calibrations SET cal_year=2025 WHERE cal_month=10")
+            conn.execute("UPDATE attendance SET year=2025 WHERE month=10")
+        response=self.client.get('/export_quarterly_pptx',query_string={'quarter':"Q1 FY'27"})
+        self.assertEqual(response.status_code,200)
+        deck=Presentation(io.BytesIO(response.data))
+        slide=deck.slides[2]
+        table=next(shape.table for shape in slide.shapes if shape.has_table)
+        self.assertEqual(table.cell(len(table.rows)-1,1).text.splitlines()[1],'0 change')
+        text=' '.join(shape.text for shape in slide.shapes if shape.has_text_frame)
+        self.assertIn('previous available quarter',text)
+        self.assertIn("Q4 FY'25",text)
+
+    def test_quarterly_justifications_omit_pi_and_keep_summary_clear(self):
+        from pptx.util import Inches
+        with self.connection() as conn:
+            for index in range(2,28):
+                username=f'test.{index}'
+                conn.execute("INSERT INTO engineers(id,formal_name,username,station_id,shift_hours,activation_date) VALUES (?,?,?,?,8,'2026-11-01')",(index,f'Engineer {index}',username,self.station_b))
+                conn.execute("INSERT INTO calibrations(cal_by,cal_year,cal_month,cal_day,category,mos) VALUES (?,2026,11,1,'CRD_ETE',0)",(username,))
+            conn.execute("UPDATE kpi_configs SET target_value=99 WHERE kpi_key='pi'")
+        response=self.client.get('/export_quarterly_pptx',query_string={'quarter':"Q1 FY'27"})
+        self.assertEqual(response.status_code,200)
+        deck=Presentation(io.BytesIO(response.data))
+        justification_slides=[]
+        for slide in deck.slides:
+            text=' '.join(shape.text for shape in slide.shapes if shape.has_text_frame)
+            self.assertNotIn('MISSED PRODUCTIVITY INDEX',text)
+            self.assertNotIn('JUSTIFICATION FOR MISSED P.I.',text)
+            summaries=[shape for shape in slide.shapes if shape.name=='KPI summary']
+            if not summaries:
+                continue
+            justification_slides.append(slide)
+            summary=summaries[0]
+            for shape in slide.shapes:
+                if shape.has_table and shape.shape_id != summary.shape_id:
+                    self.assertGreaterEqual(shape.top,summary.top+summary.height+Inches(.25))
+                    self.assertLessEqual(shape.top+shape.height,Inches(7.2))
+            tables=[shape for shape in slide.shapes if shape.has_table]
+            for previous,current in zip(tables,tables[1:]):
+                self.assertGreaterEqual(current.top,previous.top+previous.height)
+        self.assertGreaterEqual(len(justification_slides),3)
+        self.assertTrue(any(shape.has_table and 'Productivity Index' in '\n'.join(cell.text for row in shape.table.rows for cell in row.cells) for slide in deck.slides for shape in slide.shapes))
 
     def test_full_gap_month_is_not_assessed_even_when_raw_records_exist(self):
         self.seed_daily()

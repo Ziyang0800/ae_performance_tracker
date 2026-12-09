@@ -157,7 +157,12 @@ class DisplaySettingsTests(test_regressions.RegressionTests):
         for route,label in [("/export_pptx?period=2026-11","Working Hrs"),("/export_quarterly_pptx?quarter=Q1%20FY%2727","EFF. DAYS")]:
             self.set_display(True)
             shown_bytes,shown=self.pptx(route)
-            self.assertIn(label,self.presentation_text(shown),route)
+            if route.startswith("/export_pptx?"):
+                self.assertIn(label,self.presentation_text(shown),route)
+            else:
+                # The requested quarterly PI justification removal also removes
+                # its equivalent-days column, regardless of the visibility setting.
+                self.assertNotIn(label,self.presentation_text(shown),route)
             self.set_display(False)
             hidden_bytes,hidden=self.pptx(route)
             self.assertNotIn(label,self.presentation_text(hidden),route)
