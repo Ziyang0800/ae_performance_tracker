@@ -1,5 +1,12 @@
 (() => {
     'use strict';
+    const header = document.querySelector('.app-header');
+    if (header) {
+        const updateHeaderHeight = () => document.documentElement.style.setProperty(
+            '--app-header-height', `${header.getBoundingClientRect().height}px`);
+        updateHeaderHeight();
+        new ResizeObserver(updateHeaderHeight).observe(header);
+    }
 
     // Filtering is a view preference only. It never changes KPI values or exports.
     const stationKey = 'ae-tracker.dashboard.station';

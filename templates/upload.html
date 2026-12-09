@@ -18,15 +18,15 @@
 
 </style>
 
-<div class="row justify-content-center">
-    <div class="col-lg-8">
+<div class="report-page-heading"><div class="page-eyebrow">Workspace / Data imports</div><h1>Import monthly data</h1><p>Choose complete monthly files. Review the periods and matching issues before saving.</p></div>
+<div class="row justify-content-center import-workspace">
+    <div class="col-12">
         <div class="card shadow-sm p-4 border-0 bg-white mb-4">
-            <h4 class="fw-bold mb-1">Import Monthly Data</h4>
-            <p class="text-muted small mb-4">Select one or more Excel files, then review the detected period and matching issues before saving. You can cancel at the review step.</p>
+            <h2 class="h5 fw-semibold mb-3">Choose source files</h2>
 
             <ol class="import-steps" aria-label="Import progress">
                 <li aria-current="step">1. Select files</li>
-                <li>2. Review and save</li>
+                <li>2. Review periods</li><li>3. Resolve matches</li><li>4. Confirm import</li>
             </ol>
             <div class="alert alert-warning small" role="note">
                 Saving replaces existing records for each month included in the selected files.
@@ -36,6 +36,7 @@
             <div id="fileSelectionError" class="alert alert-danger d-none" role="alert" tabindex="-1"></div>
 
             <form method="POST" action="/upload/inspect" enctype="multipart/form-data" id="uploadForm">
+                <div class="import-file-grid">
                 <!-- 1. CALIBRATIONS DROPZONE -->
                 <div class="mb-3">
                     <label class="form-label fw-bold mb-1">1. Calibration File (.xlsx / .xls)</label>
@@ -69,9 +70,10 @@
                     <input type="file" id="rejFile" aria-label="Rejection file" name="rejection_file" class="form-control form-control-sm file-input-control" accept=".xlsx, .xls" onchange="updateLabel(this, 'rejLabel')">
                 </div>
 
-                <button type="submit" id="inspectSubmitBtn" class="btn btn-primary w-100 fw-bold py-2 shadow-sm">
+                </div><div class="import-selection-actions"><span class="small text-muted">Nothing is saved until you confirm the review.</span>
+                <button type="submit" id="inspectSubmitBtn" class="btn btn-primary fw-bold py-2 shadow-sm">
                     Review Selected Files
-                </button>
+                </button></div>
             </form>
         </div>
 

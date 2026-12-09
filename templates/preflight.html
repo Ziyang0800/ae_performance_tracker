@@ -1,10 +1,10 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="row justify-content-center">
-    <div class="col-lg-9">
+<div class="row justify-content-center import-workspace">
+    <div class="col-12">
         <div class="d-flex justify-content-between align-items-center mb-3 page-toolbar">
             <div>
-                <h4 class="fw-bold mb-0">Review Import</h4>
+                <div class="page-eyebrow">Workspace / Data imports</div><h1 class="report-title">Review import</h1>
                 <small class="text-muted">Review the detected periods and matching issues before saving your files.</small>
             </div>
             <span class="badge bg-warning text-dark px-3 py-2 fs-6">Pending Confirmation</span>
@@ -12,13 +12,14 @@
 
         <ol class="import-steps" aria-label="Import progress">
             <li>1. Select files</li>
-            <li aria-current="step">2. Review and save</li>
+            <li aria-current="step">2. Review periods</li><li>3. Resolve matches below</li><li>4. Confirm import</li>
         </ol>
         <div class="alert alert-warning py-2 small mb-4" role="note">
             <strong>Replacement notice:</strong> Saving will replace existing records for every month present in the selected files. Check the full date range in your source files; a period badge may show only the latest month. Finish or cancel this review before starting another import.
         </div>
 
         <form method="POST" action="/upload/confirm" id="confirmUploadForm">
+            <div class="import-review-heading"><h2>Review & resolve</h2><p>Check each detected period and resolve the matching issues shown below. Then confirm the import.</p></div>
             <!-- 1. CALIBRATIONS INSPECTION CARD -->
             {% if cal_summary %}
             <div class="card shadow-sm mb-4 border-0">
@@ -203,7 +204,7 @@
             {% endif %}
 
             <!-- 4. ACTIONS BAR -->
-            <div class="card shadow-sm p-3 bg-white border-0 d-flex flex-row justify-content-between align-items-center import-actions">
+            <div class="card shadow-sm p-3 bg-white border-0 d-flex flex-row justify-content-between align-items-center import-actions import-review-actions">
                 <a href="/upload/cancel" class="btn btn-outline-secondary px-4 fw-bold">
                     Cancel Import
                 </a>

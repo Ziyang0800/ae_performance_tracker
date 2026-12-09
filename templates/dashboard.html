@@ -4,9 +4,9 @@
     .row-person-even { background-color: #ffffff !important; }
     .row-person-odd  { background-color: #dbe8f6 !important; }
 
-    .card-header-navy    { background-color: #1E3A8A !important; color: #ffffff !important; }
-    .card-header-emerald { background-color: #065F46 !important; color: #ffffff !important; }
-    .card-header-slate   { background-color: #334155 !important; color: #ffffff !important; }
+    .card-header-navy    { background-color: #eaf1fb !important; color: #234b7b !important; }
+    .card-header-emerald { background-color: #e9f4ef !important; color: #225e49 !important; }
+    .card-header-slate   { background-color: #eef2f6 !important; color: #40556d !important; }
 
     .header-weekday { background-color: #408B96 !important; color: #ffffff !important; font-weight: bold; }
     .header-weekend { background-color: #FF6720 !important; color: #ffffff !important; font-weight: bold; }
@@ -43,13 +43,8 @@
     .tat-fail { color: #b02a37 !important; font-weight: bold; }
 </style>
 
-<!-- TOP BAR -->
-<div class="d-flex justify-content-between align-items-center mb-3 page-toolbar">
-    <div>
-        <h4 class="mb-0 fw-bold">Performance Dashboard</h4>
-        <small class="text-muted">Tracking Individual & Station Performance</small>
-    </div>
-    
+<div class="report-page-heading"><div class="page-eyebrow">Workspace / Monthly performance</div><h1>Performance dashboard</h1><p>Monthly output, productivity, quality and turnaround across your stations.</p></div>
+<div class="desktop-toolbar" aria-label="Monthly report controls"><div class="toolbar-label"><span class="eyebrow">Reporting month</span></div>
     <div class="d-flex align-items-center gap-2 page-actions">
         <div class="btn-group btn-group-sm shadow-sm">
             <button type="button" class="btn btn-outline-secondary fw-bold" id="previousPeriod" onclick="stepPeriod(-1)" title="Previous Month" aria-label="Previous month">◀</button>
@@ -120,33 +115,33 @@
 {% else %}
 
 <!-- HEADLINE KPI CARDS -->
-<div class="row g-3 mb-4">
+<div class="row g-3 mb-4 headline-kpis">
     <div class="col-md-6">
-        <div class="card shadow-sm border-0 bg-dark text-white p-3">
+        <div class="card shadow-sm border-0 p-3 headline-kpi">
             <div class="d-flex justify-content-between align-items-center">
                 <div>
-                    <small class="text-uppercase fw-bold" style="color: rgba(255, 255, 255, 0.75);">DEPARTMENT TOTAL OUTPUT ({{ report_period }})</small>
-                    <h2 class="fw-bold mb-0 text-white">{{ dept_total_units }} <small class="fs-6" style="color: rgba(255, 255, 255, 0.85);">units calibrated</small></h2>
+                    <small class="kpi-label">Department output · {{ report_period }}</small>
+                    <h2 class="fw-bold mb-0 text-primary">{{ dept_total_units }} <small class="fs-6 kpi-unit">units calibrated</small></h2>
                 </div>
-                <div class="fs-1 text-primary">📦</div>
+                <span class="kpi-scope">All stations</span>
             </div>
         </div>
     </div>
     <div class="col-md-6">
-        <div class="card shadow-sm border-0 bg-dark text-white p-3">
+        <div class="card shadow-sm border-0 p-3 headline-kpi">
             <div class="d-flex justify-content-between align-items-center">
                 <div>
-                    <small class="text-uppercase fw-bold" style="color: rgba(255, 255, 255, 0.75);">DEPARTMENT AVERAGE STATION P.I.</small>
-                    <h2 class="fw-bold mb-0 text-success">{{ "%.1f"|format(dept_avg_pi) }} <small class="fs-6" style="color: rgba(255, 255, 255, 0.85);">units / equiv. day</small></h2>
+                    <small class="kpi-label">Average station P.I.</small>
+                    <h2 class="fw-bold mb-0 text-success">{{ "%.1f"|format(dept_avg_pi) }} <small class="fs-6 kpi-unit">units / equiv. day</small></h2>
                 </div>
-                <div class="fs-1 text-success">⚡</div>
+                <span class="kpi-scope">Station average</span>
             </div>
         </div>
     </div>
 </div>
 
 <!-- CLICKABLE BALANCED STATION CARDS -->
-<h6 class="fw-bold text-secondary text-uppercase mb-2">Station Output & Target P.I. Overview (Click card to filter)</h6>
+<h6 class="fw-bold text-secondary text-uppercase mb-2">Station overview · Select a station to inspect its tables</h6>
 <div class="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-xl-6 g-3 mb-4">
     {% for station, data in station_metrics.items() %}
     <div class="col">
@@ -173,7 +168,7 @@
 </div>
 
 <!-- QUICK STATION FILTER BUTTONS -->
-<div class="d-flex justify-content-between align-items-center mb-3 page-toolbar">
+<div class="station-filter-panel mb-3">
     <div class="d-flex align-items-center gap-2 flex-wrap" id="stationFilterButtons" role="group" aria-label="Filter tables by station">
         <small class="fw-bold text-muted text-uppercase" style="font-size: 0.75rem;">Filter by Station:</small>
         <button type="button" class="btn btn-outline-secondary btn-xs active fw-bold" data-station-btn="all" onclick="filterStation('all')">All Stations</button>
@@ -200,7 +195,7 @@
         </div>
         <span class="badge bg-light text-dark border">Quality Target &ge; 98.0%</span>
     </div>
-    <div class="table-responsive">
+    <div class="table-responsive report-table-scroll">
         <table class="table table-hover align-middle mb-0" id="piSummaryTable">
             <thead class="table-light">
                 <tr>
@@ -268,7 +263,7 @@
         </div>
         <span class="badge bg-danger">TAT Target &ge; 90%</span>
     </div>
-    <div class="table-responsive">
+    <div class="table-responsive report-table-scroll">
         <table class="table table-striped table-hover align-middle mb-0 text-center" id="tatTable">
             <thead class="table-light">
                 <tr>
@@ -348,7 +343,7 @@
             <span class="badge bg-light text-danger fw-bold ms-2">Red 0</span> = Worked days with 0 output
         </small>
     </div>
-    <div class="table-responsive">
+    <div class="table-responsive report-table-scroll">
         <table class="table table-bordered table-matrix align-middle mb-0 text-center">
             <thead>
                 <tr>

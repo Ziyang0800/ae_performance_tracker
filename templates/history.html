@@ -12,23 +12,6 @@
     .badge-soft-amber { background-color: #fff3cd; color: #664d03; font-weight: bold; border: 1px solid #ffecb5; }
     .badge-soft-red   { background-color: #f8d7da; color: #842029; font-weight: bold; border: 1px solid #f5c2c7; }
 
-    /* Floating Action Button (FAB) for Simulator */
-    .fab-simulate {
-        position: fixed;
-        bottom: 30px;
-        right: 30px;
-        z-index: 1050;
-        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
-        border-radius: 50px;
-        padding: 12px 24px;
-        font-weight: bold;
-        transition: transform 0.2s ease, box-shadow 0.2s ease;
-    }
-    .fab-simulate:hover {
-        transform: translateY(-3px) scale(1.03);
-        box-shadow: 0 12px 24px rgba(0, 0, 0, 0.3);
-    }
-
     @media print {
         nav, .navbar, .btn, form, select, .btn-group, #rosterSearch, .nav-tabs, .fab-simulate, .modal {
             display: none !important;
@@ -60,19 +43,15 @@
     }
 </style>
 
-<div class="d-flex justify-content-between align-items-center mb-4">
-    <div>
-        <h4 class="fw-bold mb-0">Staff & Station Historical Deep-Dive</h4>
-        <small class="text-muted">Longitudinal career performance, station peer comparisons, and TAT trajectories</small>
-    </div>
-
-    <form method="GET" action="/history" class="d-flex align-items-center gap-3">
-        <select name="mode" class="form-select form-select-sm fw-bold border-secondary shadow-sm" style="width: 140px;" onchange="location.href='/history?mode=' + this.value;">
+<div class="report-page-heading"><div class="page-eyebrow">Workspace / Staff & station history</div><h1>Performance history</h1><p>Review career performance, station assignments and the months behind each result.</p></div>
+<div class="desktop-toolbar history-toolbar" aria-label="History controls">
+    <form method="GET" action="/history" class="d-flex align-items-center gap-3 history-selector">
+        <select aria-label="History view" name="mode" class="form-select form-select-sm fw-bold border-secondary shadow-sm" style="width: 140px;" onchange="location.href='/history?mode=' + this.value;">
             <option value="engineer" {{ 'selected' if mode == 'engineer' else '' }}>By Engineer</option>
             <option value="station" {{ 'selected' if mode == 'station' else '' }}>By Station</option>
         </select>
 
-        <select name="target" class="form-select form-select-sm fw-bold border-primary text-primary shadow-sm" style="width: 280px;" onchange="this.form.submit()">
+        <select aria-label="Staff member or station" name="target" class="form-select form-select-sm fw-bold border-primary text-primary shadow-sm" style="width: 280px;" onchange="this.form.submit()">
             {% if mode == 'engineer' %}
                 {% for e in entity_list %}
                     <option value="{{ e.id }}" {{ 'selected' if e.id|string == selected_target|string else '' }}>
@@ -95,7 +74,20 @@
             <label class="form-check-label small text-secondary fw-semibold" for="resignedToggle">Show Resigned</label>
         </div>
         {% endif %}
-    </form>
+    </form>        <div class="d-flex gap-2">
+            <button type="button" class="btn btn-outline-secondary btn-sm fw-bold shadow-sm" onclick="window.print()" title="Print or save 1-on-1 appraisal summary as PDF">
+                🖨️ Print View
+            </button>
+            {% if mode == 'engineer' and profile.id %}
+            <a href="/export_engineer_calibrations/{{ profile.id }}" class="btn btn-outline-success btn-sm fw-bold shadow-sm">
+                📥 Export Calibrations (.xlsx)
+            </a>
+            {% elif mode == 'station' and selected_target %}
+            <a href="/export_station_calibrations/{{ selected_target }}" class="btn btn-outline-success btn-sm fw-bold shadow-sm">
+                📥 Export Station Calibrations (.xlsx)
+            </a>
+            {% endif %}
+        </div>{% if mode == 'engineer' and profile.id %}<button type="button" class="btn btn-primary btn-sm simulator-launch" data-bs-toggle="modal" data-bs-target="#tatSimModal">TAT simulator ↗</button>{% endif %}
 </div>
 
 <!-- 1. PROFILE & SCORECARD -->
@@ -122,7 +114,7 @@
     </form>
 </details>
 {% endif %}
-<div class="card shadow-sm p-4 bg-white border-0 mb-4">
+<div class="card shadow-sm p-4 bg-white border-0 mb-4 history-profile">
     <div class="d-flex justify-content-between align-items-start mb-3">
         <div>
             <h4 class="fw-bold text-dark mb-1">{{ profile.title }}</h4>
@@ -139,20 +131,7 @@
             {% endif %}
         </div>
 
-        <div class="d-flex gap-2">
-            <button type="button" class="btn btn-outline-secondary btn-sm fw-bold shadow-sm" onclick="window.print()" title="Print or save 1-on-1 appraisal summary as PDF">
-                🖨️ Print View
-            </button>
-            {% if mode == 'engineer' and profile.id %}
-            <a href="/export_engineer_calibrations/{{ profile.id }}" class="btn btn-outline-success btn-sm fw-bold shadow-sm">
-                📥 Export Calibrations (.xlsx)
-            </a>
-            {% elif mode == 'station' and selected_target %}
-            <a href="/export_station_calibrations/{{ selected_target }}" class="btn btn-outline-success btn-sm fw-bold shadow-sm">
-                📥 Export Station Calibrations (.xlsx)
-            </a>
-            {% endif %}
-        </div>
+
     </div>
 
     <div class="row row-cols-2 row-cols-md-4 g-3 text-center mb-3">
@@ -394,13 +373,8 @@
     </div>
 </div>
 
-<!-- FLOATING ACTION BUTTON (SIMULATE TAT) -->
-<button type="button" class="btn btn-primary fab-simulate" data-bs-toggle="modal" data-bs-target="#tatSimModal">
-    🧮 Simulate TAT What-If
-</button>
-
 <!-- SIMULATION MODAL -->
-<div class="modal fade" id="tatSimModal" tabindex="-1" aria-labelledby="tatSimModalLabel" aria-hidden="true">
+<div class="modal fade simulator-panel" id="tatSimModal" tabindex="-1" aria-labelledby="tatSimModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-centered">
         <div class="modal-content shadow border-0">
             <div class="modal-header bg-dark text-white">
@@ -412,7 +386,7 @@
             <div class="modal-body p-4">
                 <div class="d-flex justify-content-between align-items-center mb-4 pb-2 border-bottom">
                     <div>
-                        <label class="form-label fw-bold text-secondary mb-1">Select Historical Month to Simulate:</label>
+                        <label for="simMonthSelect" class="form-label fw-bold text-secondary mb-1">Historical month</label>
                         <select id="simMonthSelect" class="form-select form-select-sm fw-bold border-primary" style="width: 250px;" onchange="loadSimulationMonth()">
                             <!-- Populated dynamically via JS -->
                         </select>

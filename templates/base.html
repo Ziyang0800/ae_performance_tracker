@@ -5,13 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>AE Performance Tracker</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link href="{{ url_for('static', filename='app.css') }}" rel="stylesheet">
+    <link href="{{ url_for('static', filename='app.css', v='desktop-20261209') }}" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
-<body>
+<body data-page="{{ request.endpoint }}">
     <a class="skip-link" href="#mainContent">Skip to main content</a>
-    <nav class="navbar navbar-expand-lg navbar-dark bg-dark px-3 px-lg-4 mb-4" aria-label="Main navigation">
-        <a class="navbar-brand fw-bold" href="/">AE Performance Tracker</a>
+    <nav class="navbar navbar-expand-lg navbar-dark app-header px-3 px-lg-4" aria-label="Main navigation">
+        <a class="navbar-brand fw-bold" href="/"><span class="app-brand-mark" aria-hidden="true">AE</span><span>Performance Tracker</span></a>
         <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNavigation"
                 aria-controls="mainNavigation" aria-expanded="false" aria-label="Toggle navigation">
             <span class="navbar-toggler-icon"></span>
@@ -19,7 +19,7 @@
         <div class="collapse navbar-collapse" id="mainNavigation">
             <div class="navbar-nav ms-auto">
                 {% for endpoint, label in [('dashboard', 'Dashboard'), ('history', 'Staff & Station History'),
-                    ('analytics', 'Analytics & Trends'), ('upload', 'Import Data'), ('team', 'Team & Shifts')] %}
+                    ('analytics', 'Analytics & Trends'), ('upload', 'Import Data'), ('team', 'Team & settings')] %}
                 {% set is_current = request.endpoint == endpoint or (endpoint == 'upload' and request.endpoint in ['upload_inspect', 'upload_confirm', 'upload_cancel']) %}
                 <a class="nav-link{{ ' active' if is_current else '' }}" href="{{ url_for(endpoint) }}"
                    {% if is_current %}aria-current="page"{% endif %}>{{ label }}</a>
@@ -41,6 +41,6 @@
         {% block content %}{% endblock %}
     </main>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="{{ url_for('static', filename='app.js') }}"></script>
+    <script src="{{ url_for('static', filename='app.js', v='desktop-20261209') }}"></script>
 </body>
 </html>

@@ -60,12 +60,7 @@
     }
 </style>
 
-<div class="d-flex justify-content-between align-items-center mb-3">
-    <div>
-        <h4 class="fw-bold mb-0">Analytics & Performance Trends</h4>
-        <small class="text-muted">Longitudinal Category Multi-Trends, Lab Trajectory & Quarterly Segment Performance</small>
-    </div>
-</div>
+<div class="report-page-heading"><div class="page-eyebrow">Workspace / Analysis</div><h1>Analytics & trends</h1><p>Compare fiscal-period results, then explore the patterns behind them.</p></div>
 
 {% if not has_data %}
 <div class="alert alert-info shadow-sm p-4 text-center">
@@ -74,182 +69,15 @@
 </div>
 {% else %}
 
-<!-- 1. COMPACT 4-PANEL PERFORMANCE CHART (SPOTFIRE STYLE) -->
-<div class="card shadow-sm p-3 bg-white border-0 mb-4">
-    <div class="d-flex justify-content-between align-items-center mb-2">
-        <h6 class="fw-bold text-dark mb-0">AE Category Performance Trends (Volume & MOS %)</h6>
-        <div class="d-flex gap-3 align-items-center">
-            <span class="small fw-bold" style="color: #4a89dc;">■ Volume</span>
-            <span class="small fw-bold" style="color: #e74c3c;">● MOS (%)</span>
-        </div>
-    </div>
-
-    <div class="panel-card shadow-sm mb-2 overflow-hidden">
-        {% for cat_key, pdata in four_panel_data.items() %}
-        <div class="d-flex border-bottom" style="height: 105px;">
-            <div class="flex-grow-1 p-1 position-relative">
-                <div class="position-absolute end-0 top-0 p-1 pe-2" style="z-index: 10; font-size: 0.68rem;">
-                    <span class="badge bg-white text-dark border">
-                        Avg Vol: <strong class="text-primary">{{ pdata.avg_volume }}</strong> |
-                        Avg MOS: <strong class="{{ 'text-success' if pdata.avg_mos >= 90.0 else 'text-danger' }}">{{ pdata.avg_mos }}%</strong>
-                    </span>
-                </div>
-                <canvas id="chart_{{ cat_key }}"></canvas>
-            </div>
-            <div class="panel-header-tab d-flex align-items-center justify-content-center">
-                {{ cat_key }}
-            </div>
-        </div>
-        {% endfor %}
-
-        <div class="d-flex bg-light">
-            <div class="flex-grow-1">
-                <div class="timeline-tier-row tier-month" id="timelineMonthsRow"></div>
-                <div class="timeline-tier-row tier-quarter" id="timelineQuartersRow"></div>
-                <div class="timeline-tier-row tier-year" id="timelineYearsRow"></div>
-            </div>
-            <div style="width: 38px; border-left: 1px solid #dee2e6; background: #e9ecef;"></div>
-        </div>
-    </div>
-
-    <div class="d-flex justify-content-center mt-2">
-        <div class="slider-container" style="width: 80%;">
-            <small class="text-muted fw-bold text-nowrap" id="sliderWindowLabel">Focus Window: All Months</small>
-            <input type="range" class="form-range custom-range-slider" id="timelineSlider" min="0" max="10" value="0">
-            <select class="form-select form-select-sm border-0 bg-transparent fw-bold text-primary" style="width: 140px;" id="windowSizeSelect">
-                <option value="12">Show 12 Months</option>
-                <option value="18">Show 18 Months</option>
-                <option value="all" selected>Show All</option>
-            </select>
-        </div>
-    </div>
-    <div class="text-center mt-1">
-        <small class="text-muted" style="font-size: 0.72rem;">CalDate (Month) — Drag slider to scroll through historical time periods</small>
-    </div>
-</div>
-
-<!-- 2. MIDDLE EXECUTIVE TREND CHARTS -->
-<div class="row g-3 mb-4">
-    <div class="col-lg-6">
-        <div class="card shadow-sm h-100 p-3 bg-white border-0">
-            <div class="d-flex justify-content-between align-items-center mb-1">
-                <h6 class="fw-bold text-dark mb-0">Lab Productivity (P.I.) Trajectory</h6>
-                <span class="badge bg-light text-primary border">Units (Bars) vs P.I. (Curve)</span>
-            </div>
-            <small class="text-muted mb-2 d-block" style="font-size: 0.74rem;">
-                Historical lab output volume compared against daily productivity rate across all active AEs.
-            </small>
-            <div style="position: relative; height: 260px;">
-                <canvas id="labPiTrendChart"></canvas>
-            </div>
-        </div>
-    </div>
-
-    <div class="col-lg-6">
-        <div class="card shadow-sm h-100 p-3 bg-white border-0">
-            <div class="d-flex justify-content-between align-items-center mb-1">
-                <h6 class="fw-bold text-dark mb-0">Lab Quality Index & Defects Trajectory</h6>
-                <span class="badge bg-danger-subtle text-danger border border-danger">Target &ge; 98.0%</span>
-            </div>
-            <small class="text-muted mb-2 d-block" style="font-size: 0.74rem;">
-                Quality acceptance rate line plotted against total monthly outgoing inspection rejections (bars).
-            </small>
-            <div style="position: relative; height: 260px;">
-                <canvas id="labQualityTrendChart"></canvas>
-            </div>
-        </div>
-    </div>
-</div>
-<div class="card mb-4 border-warning shadow-sm">
-    <div class="card-header bg-warning-subtle text-dark d-flex justify-content-between align-items-center">
-        <span class="fw-bold"><i class="bi bi-exclamation-triangle-fill text-warning me-2"></i>Unmapped Models Found</span>
-        <div class="btn-group">
-            <!-- 1. Click this button to download the template with all unmapped models prefilled -->
-            <a href="{{ url_for('download_unmapped_models') }}" class="btn btn-sm btn-outline-dark">
-                <i class="bi bi-download me-1"></i> Download Unmapped Models (.xlsx)
-            </a>
-            <!-- 2. Click this button to open the upload modal -->
-            <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#uploadModelModal">
-                <i class="bi bi-upload me-1"></i> Upload Mapped Models (.xlsx)
-            </button>
-        </div>
-    </div>
-    <div class="card-body">
-        <p class="text-muted small mb-0">
-            You can either map them directly row-by-row below or click <strong>Download Unmapped Models</strong> to fill them out in Excel and re-upload.
-        </p>
-    </div>
-</div>
-
-<!-- Upload Mapped Models Modal -->
-<div class="modal fade" id="uploadModelModal" tabindex="-1" aria-labelledby="uploadModelModalLabel" aria-hidden="true">
-    <div class="modal-dialog">
-        <div class="modal-content">
-            <form action="{{ url_for('upload_model_groups_bulk') }}" method="POST" enctype="multipart/form-data">
-                <div class="modal-header">
-                    <h5 class="modal-title" id="uploadModelModalLabel">Upload Mapped Models Excel</h5>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
-                </div>
-                <div class="modal-body">
-                    <p class="small text-muted">
-                        Select the completed Excel file. It must contain the columns <code>Model ID</code> and <code>Group Name</code>.
-                    </p>
-                    <div class="mb-3">
-                        <label class="form-label fw-bold">Select Excel File (.xlsx)</label>
-                        <input type="file" name="model_file" class="form-control" accept=".xlsx, .xls" required>
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                    <button type="submit" class="btn btn-success">Upload & Apply</button>
-                </div>
-            </form>
-        </div>
-    </div>
-</div>
-
-<!-- 3. QUARTERLY SEGMENT GROUP PERFORMANCE (OPTION B) -->
-<div class="card shadow-sm p-4 bg-white border-0 mb-4">
-    {% if excluded_models and (excluded_models.calibrations or excluded_models.rejections) %}
-    <div class="alert alert-warning" role="status">
-        <strong>Segment report exclusions:</strong>
-        {{ excluded_models.calibrations }} calibration units and {{ excluded_models.rejections }} rejection records
-        are excluded because their Model IDs are blank, unmapped, or outside the report groups.
-        Monthly lab/staff totals are unaffected. Existing proportional labor allocation is retained.
-        <details class="mt-2"><summary>View excluded model counts</summary>
-            <table class="table table-sm mt-2"><thead><tr><th>Model ID</th><th>Calibration units</th><th>Rejections</th></tr></thead>
-            <tbody>{% for row in excluded_models.rows %}<tr><td>{{ row.model_id }}</td><td>{{ row.calibrations }}</td><td>{{ row.rejections }}</td></tr>{% endfor %}</tbody></table>
-        </details>
-    </div>
-    {% endif %}
-    {% if unmapped_models_in_quarter %}
-    <div class="alert alert-danger py-2 shadow-sm d-flex justify-content-between align-items-center mb-3">
+    <div class="desktop-toolbar mb-4" aria-label="Fiscal report controls">
         <div>
-            <strong>⚠️ {{ unmapped_models_in_quarter|length }} Unmapped Model(s) Found:</strong>
-            <small class="d-block text-danger">These models are currently unassigned and excluded from Segment Group metrics.</small>
-            <div class="d-flex flex-wrap gap-2 mt-1">
-                {% for um in unmapped_models_in_quarter %}
-                <span class="badge bg-white text-danger border">
-                    <code>{{ um.model_id }}</code> ({{ um.count }} units)
-                </span>
-                {% endfor %}
-            </div>
-        </div>
-        <button type="button" class="btn btn-danger btn-sm fw-bold shadow-sm text-nowrap ms-3" data-bs-toggle="modal" data-bs-target="#mapModelsModal">
-            Assign Groups Now
-        </button>
-    </div>
-    {% endif %}
-
-    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-        <div>
-            <h5 class="fw-bold text-dark mb-0">Quarterly Segment Group Performance</h5>
-            <small class="text-muted">Option B proportional labor share by calibrated Model ID, with QoQ progression and unified weighted TAT</small>
+            <h5 class="fw-bold text-dark mb-0">Segment performance</h5>
+            <small class="text-muted">Group results follow this fiscal period. Trend charts have their own time window.</small>
         </div>
 
         <div class="d-flex align-items-center gap-2">
-            <label class="small fw-bold text-muted text-nowrap">Fiscal Period:</label>
-            <select class="form-select form-select-sm fw-bold border-primary text-primary shadow-sm" style="width: 240px;" onchange="location.href='/analytics?quarter=' + this.value;">
+            <label for="quarterSelect" class="small fw-bold text-muted text-nowrap">Fiscal period</label>
+            <select id="quarterSelect" class="form-select form-select-sm fw-bold border-primary text-primary shadow-sm" style="width: 240px;" onchange="location.href='/analytics?quarter=' + encodeURIComponent(this.value);">
                 {% for q in available_quarters %}
                 <option value="{{ q.key }}" {{ 'selected' if q.key == selected_quarter else '' }}>
                     {{ q.label }}
@@ -273,6 +101,16 @@
         </div>
     </div>
 
+<div class="row g-3 mb-4 period-overview" aria-label="Fiscal-period summary">
+{% for label,value,unit in [('Total output',overall_row.volume,'units'),('Productivity', '%.1f'|format(overall_row.pi),'P.I.'),('Weighted TAT',overall_row.tat,'%'),('Quality',overall_row.quality,'%')] %}
+<div class="col-3"><div class="card p-3 h-100"><span class="kpi-label">{{ label }}</span><strong class="overview-value">{{ value }} <small>{{ unit }}</small></strong></div></div>
+{% endfor %}</div>
+<!-- 3. QUARTERLY SEGMENT GROUP PERFORMANCE (OPTION B) -->
+<div class="card shadow-sm p-4 bg-white border-0 mb-4">
+    <div class="section-heading"><div><span class="page-eyebrow">Selected fiscal period</span><h2>Group comparison</h2></div><a class="quiet-link" href="#performance-trends">Explore trends ↓</a></div>
+    {% if excluded_models and (excluded_models.calibrations or excluded_models.rejections) %}
+    <p class="small text-muted mb-3">Excludes {{ excluded_models.calibrations }} calibration units and {{ excluded_models.rejections }} rejection records with unassigned model groups. <a href="#report-coverage">Review coverage & exclusions ↓</a></p>
+    {% endif %}
     <div class="row row-cols-1 row-cols-md-2 row-cols-xl-4 g-3 mb-4">
         {% for g in quarterly_group_data %}
         <div class="col">
@@ -418,6 +256,173 @@
     </div>
 </div>
 
+<!-- 1. COMPACT 4-PANEL PERFORMANCE CHART (SPOTFIRE STYLE) -->
+<div class="section-heading" id="performance-trends"><div><span class="page-eyebrow">Historical activity</span><h2>Trends over time</h2><p>Use the chart window below to explore months independently of the fiscal-period report.</p></div></div>
+<div class="card shadow-sm p-3 bg-white border-0 mb-4">
+    <div class="d-flex justify-content-between align-items-center mb-2">
+        <h6 class="fw-bold text-dark mb-0">AE Category Performance Trends (Volume & MOS %)</h6>
+        <div class="d-flex gap-3 align-items-center">
+            <span class="small fw-bold" style="color: #4a89dc;">■ Volume</span>
+            <span class="small fw-bold" style="color: #e74c3c;">● MOS (%)</span>
+        </div>
+    </div>
+
+    <div class="panel-card shadow-sm mb-2 overflow-hidden">
+        {% for cat_key, pdata in four_panel_data.items() %}
+        <div class="d-flex border-bottom" style="height: 105px;">
+            <div class="flex-grow-1 p-1 position-relative">
+                <div class="position-absolute end-0 top-0 p-1 pe-2" style="z-index: 10; font-size: 0.68rem;">
+                    <span class="badge bg-white text-dark border">
+                        Avg Vol: <strong class="text-primary">{{ pdata.avg_volume }}</strong> |
+                        Avg MOS: <strong class="{{ 'text-success' if pdata.avg_mos >= 90.0 else 'text-danger' }}">{{ pdata.avg_mos }}%</strong>
+                    </span>
+                </div>
+                <canvas id="chart_{{ cat_key }}"></canvas>
+            </div>
+            <div class="panel-header-tab d-flex align-items-center justify-content-center">
+                {{ cat_key }}
+            </div>
+        </div>
+        {% endfor %}
+
+        <div class="d-flex bg-light">
+            <div class="flex-grow-1">
+                <div class="timeline-tier-row tier-month" id="timelineMonthsRow"></div>
+                <div class="timeline-tier-row tier-quarter" id="timelineQuartersRow"></div>
+                <div class="timeline-tier-row tier-year" id="timelineYearsRow"></div>
+            </div>
+            <div style="width: 38px; border-left: 1px solid #dee2e6; background: #e9ecef;"></div>
+        </div>
+    </div>
+
+    <div class="d-flex justify-content-center mt-2">
+        <div class="slider-container" style="width: 80%;">
+            <small class="text-muted fw-bold text-nowrap" id="sliderWindowLabel">Focus Window: All Months</small>
+            <input type="range" class="form-range custom-range-slider" aria-label="Trend chart start month" id="timelineSlider" min="0" max="10" value="0">
+            <select class="form-select form-select-sm border-0 bg-transparent fw-bold text-primary" style="width: 140px;" aria-label="Months visible in trend charts" id="windowSizeSelect">
+                <option value="12">Show 12 Months</option>
+                <option value="18">Show 18 Months</option>
+                <option value="all" selected>Show All</option>
+            </select>
+        </div>
+    </div>
+    <div class="text-center mt-1">
+        <small class="text-muted" style="font-size: 0.72rem;">CalDate (Month) — Drag slider to scroll through historical time periods</small>
+    </div>
+</div>
+
+<!-- 2. MIDDLE EXECUTIVE TREND CHARTS -->
+<div class="row g-3 mb-4">
+    <div class="col-lg-6">
+        <div class="card shadow-sm h-100 p-3 bg-white border-0">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+                <h6 class="fw-bold text-dark mb-0">Lab Productivity (P.I.) Trajectory</h6>
+                <span class="badge bg-light text-primary border">Units (Bars) vs P.I. (Curve)</span>
+            </div>
+            <small class="text-muted mb-2 d-block" style="font-size: 0.74rem;">
+                Historical lab output volume compared against daily productivity rate across all active AEs.
+            </small>
+            <div style="position: relative; height: 260px;">
+                <canvas id="labPiTrendChart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-6">
+        <div class="card shadow-sm h-100 p-3 bg-white border-0">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+                <h6 class="fw-bold text-dark mb-0">Lab Quality Index & Defects Trajectory</h6>
+                <span class="badge bg-danger-subtle text-danger border border-danger">Target &ge; 98.0%</span>
+            </div>
+            <small class="text-muted mb-2 d-block" style="font-size: 0.74rem;">
+                Quality acceptance rate line plotted against total monthly outgoing inspection rejections (bars).
+            </small>
+            <div style="position: relative; height: 260px;">
+                <canvas id="labQualityTrendChart"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+<!-- Upload Mapped Models Modal -->
+<div class="modal fade" id="uploadModelModal" tabindex="-1" aria-labelledby="uploadModelModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form action="{{ url_for('upload_model_groups_bulk') }}" method="POST" enctype="multipart/form-data">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="uploadModelModalLabel">Upload Mapped Models Excel</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted">
+                        Select the completed Excel file. It must contain the columns <code>Model ID</code> and <code>Group Name</code>.
+                    </p>
+                    <div class="mb-3">
+                        <label class="form-label fw-bold">Select Excel File (.xlsx)</label>
+                        <input type="file" name="model_file" class="form-control" accept=".xlsx, .xls" required>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-success">Upload & Apply</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<section class="report-coverage" id="report-coverage"><div class="section-heading"><h2>Coverage & exclusions</h2></div>    {% if excluded_models and (excluded_models.calibrations or excluded_models.rejections) %}
+    <div class="alert alert-warning" role="status">
+        <strong>Segment report exclusions:</strong>
+        {{ excluded_models.calibrations }} calibration units and {{ excluded_models.rejections }} rejection records
+        are excluded because their Model IDs are blank, unmapped, or outside the report groups.
+        Monthly lab/staff totals are unaffected. Existing proportional labor allocation is retained.
+        <details class="mt-2"><summary>View excluded model counts</summary>
+            <table class="table table-sm mt-2"><thead><tr><th>Model ID</th><th>Calibration units</th><th>Rejections</th></tr></thead>
+            <tbody>{% for row in excluded_models.rows %}<tr><td>{{ row.model_id }}</td><td>{{ row.calibrations }}</td><td>{{ row.rejections }}</td></tr>{% endfor %}</tbody></table>
+        </details>
+    </div>
+    {% endif %}
+    {% if unmapped_models_in_quarter %}
+    <div class="alert alert-danger py-2 shadow-sm d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <strong>⚠️ {{ unmapped_models_in_quarter|length }} Unmapped Model(s) Found:</strong>
+            <small class="d-block text-danger">These models are currently unassigned and excluded from Segment Group metrics.</small>
+            <div class="d-flex flex-wrap gap-2 mt-1">
+                {% for um in unmapped_models_in_quarter %}
+                <span class="badge bg-white text-danger border">
+                    <code>{{ um.model_id }}</code> ({{ um.count }} units)
+                </span>
+                {% endfor %}
+            </div>
+        </div>
+        <button type="button" class="btn btn-danger btn-sm fw-bold shadow-sm text-nowrap ms-3" data-bs-toggle="modal" data-bs-target="#mapModelsModal">
+            Assign Groups Now
+        </button>
+    </div>
+    {% endif %}
+
+<details class="mapping-tools card mb-4"><summary>Model mapping tools</summary><div>
+
+    <div class="card-header bg-warning-subtle text-dark d-flex justify-content-between align-items-center">
+        <span class="fw-bold">Model mapping</span>
+        <div class="btn-group">
+            <!-- 1. Click this button to download the template with all unmapped models prefilled -->
+            <a href="{{ url_for('download_unmapped_models') }}" class="btn btn-sm btn-outline-dark">
+                <i class="bi bi-download me-1"></i> Download Unmapped Models (.xlsx)
+            </a>
+            <!-- 2. Click this button to open the upload modal -->
+            <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#uploadModelModal">
+                <i class="bi bi-upload me-1"></i> Upload Mapped Models (.xlsx)
+            </button>
+        </div>
+    </div>
+    <div class="card-body">
+        <p class="text-muted small mb-0">
+            You can either map them directly row-by-row below or click <strong>Download Unmapped Models</strong> to fill them out in Excel and re-upload.
+        </p>
+    </div>
+</div></details>
+</section>
 {% if unmapped_models_in_quarter %}
 <div class="modal fade" id="mapModelsModal" tabindex="-1" aria-labelledby="mapModelsModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-lg">
