@@ -53,3 +53,20 @@ SQLite backup API and verify integrity. Preserve the working tree and Git
 history. Pull/merge the tested commit with --ff-only, import app in the configured
 virtualenv, verify old tables against backup, then re-enable/reload. Never upload
 a local database over production. Run python -m unittest discover -s tests -v.
+
+
+TEAM TIMELINE AND TRAINING VISIBILITY
+Team & settings > Timeline shows recorded service periods, employment gaps,
+training, activation, joining/rejoining, departures and monthly station changes.
+Filter by year/date, known station, current status or name. Select a marker or
+bar for dates and notes. Same-date events share one marker. Original profiles
+retain an incomplete-history label; missing dates are never inferred.
+
+The dashboard lists training activity separately from assessed KPIs. Only raw
+records on confirmed training dates appear in this table. New hire labels use
+the first recorded joining month; a later rejoin is not a new hire. Missing
+joining dates require review, and no historical training activity is guessed.
+The current staff month is selectable before its first import, while the default
+reporting month remains the latest imported month. Working-hours visibility
+applies to the training table too. These views do not change imported inputs,
+assessment dates, hit-rate denominators, fiscal periods or KPI calculations.

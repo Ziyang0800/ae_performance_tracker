@@ -5,6 +5,7 @@ import secrets
 from datetime import date
 from flask import request, session, jsonify
 import staff_lifecycle as life
+from staff_visibility import employment_timeline
 
 LABELS = {'active':'KPI active', 'training':'Under training', 'departed':'Departed',
           'support':'Support', 'scheduled':'Scheduled'}
@@ -52,7 +53,7 @@ def workspace_data(conn):
             total = conn.execute('SELECT COUNT(*) FROM main.calibrations WHERE LOWER(TRIM(cal_by))=LOWER(TRIM(?))', (p['username'],)).fetchone()[0]
             p['activity'].append({'label':'Outside service / needs review', 'count':total-sum(x['count'] for x in p['activity'])})
         people.append(p)
-    return dict(people=people, pending_quality=life.quality_reviews_needed(conn))
+    return dict(people=people, pending_quality=life.quality_reviews_needed(conn), timeline=employment_timeline(conn, people))
 
 
 def station_id(conn, raw, optional=False):

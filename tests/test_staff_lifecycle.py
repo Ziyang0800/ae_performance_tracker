@@ -115,7 +115,7 @@ class StaffLifecycleTests(test_regressions.RegressionTests):
         response=self.client.get('/export_quarterly_pptx',query_string={'quarter':"Q1 FY'27"})
         self.assertEqual(response.status_code,200)
         deck=Presentation(io.BytesIO(response.data))
-        slide=deck.slides[2]
+        slide=next(slide for slide in deck.slides if any(shape.has_text_frame and shape.text=='QUARTER OVERVIEW & QoQ' for shape in slide.shapes))
         table=next(shape.table for shape in slide.shapes if shape.has_table)
         expected=analytics['overall_row']
         overall_index=len(table.rows)-1
@@ -127,11 +127,15 @@ class StaffLifecycleTests(test_regressions.RegressionTests):
         self.assertEqual(str(table.cell(overall_index,5).text_frame.paragraphs[1].font.color.rgb),'147346')
         self.assertEqual(len(table.rows),len(analytics['quarterly_group_data'])+2)
         text=lambda slide:' '.join(shape.text for shape in slide.shapes if shape.has_text_frame)
-        self.assertIn('Excludes 1 calibration units',text(slide))
+        self.assertFalse(any(shape.name in ('Coverage note','Period coverage') for shape in slide.shapes))
+        from pptx.enum.text import PP_ALIGN
+        self.assertTrue(all(p.alignment==PP_ALIGN.CENTER for row in table.rows for cell in row.cells for p in cell.text_frame.paragraphs))
+        self.assertNotIn(' pp', '\n'.join(cell.text for row in table.rows for cell in row.cells))
         titles=[text(slide) for slide in deck.slides]
         coverage=next(i for i,title in enumerate(titles) if 'SEGMENT REPORT COVERAGE' in title)
         resources=next(i for i,title in enumerate(titles) if 'Appendix: Resources' in title)
         self.assertGreater(coverage,resources)
+        self.assertIn('QUARTER OVERVIEW & QoQ',titles[resources-1])
         self.assertGreater(resources,6)
         self.assertEqual(before,self.snapshot())
 
@@ -139,13 +143,14 @@ class StaffLifecycleTests(test_regressions.RegressionTests):
         response=self.client.get('/export_quarterly_pptx',query_string={'quarter':"Q4 FY'26"})
         self.assertEqual(response.status_code,200)
         deck=Presentation(io.BytesIO(response.data))
-        table=next(shape.table for shape in deck.slides[2].shapes if shape.has_table)
+        slide=next(slide for slide in deck.slides if any(shape.has_text_frame and shape.text=='QUARTER OVERVIEW & QoQ' for shape in slide.shapes))
+        table=next(shape.table for shape in slide.shapes if shape.has_table)
         for column in range(1,6):
             self.assertEqual(table.cell(len(table.rows)-1,column).text.splitlines()[1],'N/A')
         self.assertEqual(table.cell(len(table.rows)-1,3).text.splitlines()[0],'N/A')
-        text=' '.join(shape.text for shape in deck.slides[2].shapes if shape.has_text_frame)
-        self.assertIn('1/3 months with data (Oct)',text)
-        self.assertIn('Partial data',text)
+        text=' '.join(shape.text for shape in slide.shapes if shape.has_text_frame)
+        self.assertIn('partial data',text)
+        self.assertNotIn('months with data',text)
 
     def test_quarterly_comparison_gap_uses_explicit_period_and_neutral_zero(self):
         with self.connection() as conn:
@@ -154,7 +159,7 @@ class StaffLifecycleTests(test_regressions.RegressionTests):
         response=self.client.get('/export_quarterly_pptx',query_string={'quarter':"Q1 FY'27"})
         self.assertEqual(response.status_code,200)
         deck=Presentation(io.BytesIO(response.data))
-        slide=deck.slides[2]
+        slide=next(slide for slide in deck.slides if any(shape.has_text_frame and shape.text=='QUARTER OVERVIEW & QoQ' for shape in slide.shapes))
         table=next(shape.table for shape in slide.shapes if shape.has_table)
         self.assertEqual(table.cell(len(table.rows)-1,1).text.splitlines()[1],'0 change')
         text=' '.join(shape.text for shape in slide.shapes if shape.has_text_frame)
@@ -191,6 +196,111 @@ class StaffLifecycleTests(test_regressions.RegressionTests):
                 self.assertGreaterEqual(current.top,previous.top+previous.height)
         self.assertGreaterEqual(len(justification_slides),3)
         self.assertTrue(any(shape.has_table and 'Productivity Index' in '\n'.join(cell.text for row in shape.table.rows for cell in row.cells) for slide in deck.slides for shape in slide.shapes))
+
+    def team_timeline(self):
+        import re
+        response=self.client.get('/team')
+        self.assertEqual(response.status_code,200)
+        data=json.loads(re.search(r'<script id="teamData" type="application/json">(.*?)</script>',response.get_data(as_text=True),re.S).group(1))
+        return data['timeline']
+
+    def test_visual_timeline_preserves_gap_and_exact_recorded_dates(self):
+        self.seed_daily()
+        self.assertEqual(self.change('depart','2026-10-20').status_code,200)
+        self.assertEqual(self.change('rejoin','2026-11-10',station_id=self.station_b,initial_status='training').status_code,200)
+        self.assertEqual(self.change('activate','2026-11-25').status_code,200)
+        self.assertEqual(self.change('transfer','2026-12',station_id=self.station_a).status_code,200)
+        before=self.snapshot()
+        person=next(p for p in self.team_timeline()['staff'] if p['id']==1)
+        events={(e['action'],e['date']) for e in person['events']}
+        self.assertIn(('depart','2026-10-20'),events)
+        self.assertIn(('rejoin','2026-11-10'),events)
+        self.assertFalse(any(s['start_date']<='2026-11-05'<=s['end_date'] for s in person['segments']))
+        training=next(s for s in person['segments'] if s['status']=='training')
+        self.assertEqual((training['start_date'],training['end_date']),('2026-11-10','2026-11-24'))
+        self.assertEqual(next(e for e in person['events'] if e['action']=='transfer')['precision'],'month')
+        self.assertEqual(before,self.snapshot())
+
+    def test_original_timeline_does_not_invent_join_date(self):
+        person=self.team_timeline()['staff'][0]
+        self.assertTrue(person['history_incomplete'])
+        self.assertFalse(any(e['action']=='join' for e in person['events']))
+        self.assertEqual(person['segments'][0]['start_date'],'2026-10-01')
+
+    def test_dashboard_training_activity_keeps_assessed_results_separate(self):
+        self.seed_daily()
+        self.assertEqual(self.change('train','2026-11-10').status_code,200)
+        self.assertEqual(self.change('activate','2026-11-25').status_code,200)
+        before=self.snapshot()
+        context=self.context()
+        self.assertEqual(context['summary'][0]['total_units'],4)
+        self.assertEqual(context['dept_total_units'],4)
+        self.assertEqual(context['station_metrics']['PNA']['headcount'],1)
+        trainee=context['training_staff'][0]
+        self.assertEqual(trainee['units'],3)
+        self.assertEqual(trainee['intervals'],[('2026-11-10','2026-11-24')])
+        self.assertEqual(trainee['active_from'],['2026-11-25'])
+        self.assertFalse(trainee['new_hire'])
+        self.assertEqual(before,self.snapshot())
+
+    def test_training_only_dashboard_shows_staff_without_assessed_kpis(self):
+        self.seed_daily()
+        self.assertEqual(self.change('train','2026-11-01').status_code,200)
+        context=self.context()
+        self.assertTrue(context['empty'])
+        self.assertEqual(context['dept_total_units'],0)
+        self.assertEqual(context['training_staff'][0]['units'],7)
+        html=self.client.get('/?period=2026-11').get_data(as_text=True)
+        self.assertIn('Under training',html)
+        self.assertIn('Not assessed during training',html)
+        with self.connection() as conn:
+            conn.execute("INSERT OR REPLACE INTO system_settings(setting_key,setting_val) VALUES ('show_working_hours','0')")
+        hidden=self.client.get('/?period=2026-11').get_data(as_text=True)
+        self.assertNotIn('Recorded hours',hidden)
+        self.assertEqual(self.context()['training_staff'][0]['hours'],70.0)
+
+
+    def test_new_hire_badge_and_raw_activity_before_join_is_excluded(self):
+        before=self.context()['dept_total_units']
+        payload={'action':'hire','effective_date':'2026-11-10','formal_name':'New Engineer','username':'new.ae','role':'AE','station_id':self.station_b,'shift_hours':8,'token':self.token(),'commit':True}
+        self.assertEqual(self.client.post('/team/change',json=payload).status_code,200)
+        with self.connection() as conn:
+            for day in (5,10,15):
+                conn.execute("INSERT INTO calibrations(cal_by,cal_year,cal_month,cal_day,category,mos) VALUES ('new.ae',2026,11,?,'CRD_ETE',0)",(day,))
+        context=self.context()
+        self.assertEqual(context['dept_total_units'],before)
+        self.assertEqual(context['training_staff'][0]['units'],2)
+        self.assertTrue(context['training_staff'][0]['new_hire'])
+        self.assertIn('New hire',self.client.get('/?period=2026-11').get_data(as_text=True))
+
+    def test_current_training_month_available_before_import_without_changing_default(self):
+        from datetime import date
+        today=date.today()
+        payload={'action':'hire','effective_date':today.isoformat(),'formal_name':'Current Trainee','username':'current.ae','role':'AE','station_id':self.station_b,'shift_hours':8,'token':self.token(),'commit':True}
+        self.assertEqual(self.client.post('/team/change',json=payload).status_code,200)
+        period=today.strftime('%Y-%m')
+        with self.web.app.test_request_context('/'):
+            with patch.object(self.web,'render_template',side_effect=lambda _,**ctx:ctx):
+                context=self.web.dashboard()
+        self.assertEqual(context['selected_period'],'2026-11')
+        self.assertIn(period,[p['val'] for p in context['available_periods']])
+        trainee=next(p for p in self.context(period)['training_staff'] if p['name']=='Current Trainee')
+        self.assertEqual(trainee['units'],0)
+        self.assertTrue(trainee['new_hire'])
+
+    def test_training_without_join_date_is_visible_without_inferred_activity(self):
+        from datetime import date
+        with self.connection() as conn:
+            conn.execute('UPDATE engineers SET joined_date=NULL,activation_date=NULL WHERE id=1')
+        context=self.context(date.today().strftime('%Y-%m'))
+        trainee=context['training_staff'][0]
+        self.assertTrue(trainee['unknown_dates'])
+        self.assertIsNone(trainee['units'])
+        self.assertEqual(trainee['intervals'],[])
+        html=self.client.get('/?period='+date.today().strftime('%Y-%m')).get_data(as_text=True)
+        self.assertIn('Joining date not recorded',html)
+        self.assertIn('Date review needed',html)
+        self.assertEqual(self.context('2026-11')['training_staff'],[])
 
     def test_full_gap_month_is_not_assessed_even_when_raw_records_exist(self):
         self.seed_daily()

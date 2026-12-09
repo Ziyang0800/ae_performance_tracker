@@ -1,0 +1,17 @@
+<div class="tab-pane fade" id="timeline-pane" role="tabpanel" aria-labelledby="timeline-tab">
+  <section class="tw-roster tl-workspace" aria-labelledby="timelineTitle">
+    <div class="tw-roster-head"><div><h2 id="timelineTitle">Employment timeline</h2><p>Recorded service from the first known date through today. Gaps remain visible between employment periods.</p></div><button class="btn btn-outline-secondary btn-sm" id="timelineToday">Show today</button></div>
+    <div class="tl-controls">
+      <label>Period<select id="timelineYear" class="form-select form-select-sm"><option value="">All recorded dates</option></select></label>
+      <label>From<input type="date" id="timelineFrom" class="form-control form-control-sm"></label><label>To<input type="date" id="timelineTo" class="form-control form-control-sm"></label>
+      <label>Station (current or recorded)<select id="timelineStation" class="form-select form-select-sm"><option value="">All stations</option>{% for station in stations %}<option value="{{ station.name }}">{{ station.name }}</option>{% endfor %}</select></label>
+      <label>Current status<select id="timelineStatus" class="form-select form-select-sm"><option value="">All staff</option><option value="active">KPI active</option><option value="training">Under training</option><option value="departed">Departed</option><option value="support">Support</option><option value="scheduled">Scheduled</option></select></label>
+      <label class="tl-search">Search<input type="search" id="timelineSearch" class="form-control form-control-sm" placeholder="Name or username"></label>
+    </div>
+    <div class="tl-legend"><span><i class="tl-key active"></i>KPI active</span><span><i class="tl-key training"></i>Under training</span><span><i class="tl-key support"></i>Support</span><span>● Join / rejoin</span><span>◆ Departure / change</span><span>Station assignments apply by reporting month</span></div>
+    <p id="timelineMessage" class="tl-message" role="status"></p>
+    <div id="timelineScroll" class="tl-scroll" tabindex="0" role="region" aria-label="Scrollable employment timeline"><div id="timelineCanvas"></div></div>
+    <p class="tw-help px-4 py-3 mb-0">Select a marker or service bar to inspect its dates. “History incomplete” means older service periods or dates are unavailable; the chart does not infer them.</p>
+  </section>
+</div>
+<dialog id="timelineDialog" aria-labelledby="timelineEventTitle"><div class="tw-dialog-heading"><h2 id="timelineEventTitle"></h2><button class="tw-close" id="timelineClose" aria-label="Close timeline details">×</button></div><div class="tw-dialog-body" id="timelineEventBody"></div><div class="tw-dialog-footer"><a id="timelineProfileLink" class="btn btn-primary">Open staff profile</a><button id="timelineDone" class="btn btn-outline-secondary">Close</button></div></dialog>

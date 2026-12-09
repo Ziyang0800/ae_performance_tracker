@@ -1,3 +1,4 @@
+from staff_visibility import dashboard_training
 from team_workspace import workspace_data, register as register_team_workspace
 from staff_lifecycle import init_lifecycle, reporting_views, QualityReviewRequired
 from flask import Flask, render_template, request, redirect, url_for, flash, send_file, jsonify, session, abort
@@ -364,11 +365,21 @@ def dashboard():
             label_str = f"{calendar.month_name[int(r['mo'])]} {r['yr']}"
             available_periods.append({"val": val_str, "label": label_str, "year": int(r["yr"]), "month": int(r["mo"])})
 
+    # Offer the current staff month even before its first data import, while
+    # preserving the existing default of the latest imported reporting month.
+    imported_default = available_periods[0] if available_periods else None
+    today = date.today()
+    current_training = dashboard_training(conn, today.year, today.month, resolve_engineer_station)
+    current_value = f'{today.year}-{today.month:02d}'
+    if current_training and not any(p['val']==current_value for p in available_periods):
+        available_periods.append(dict(val=current_value,label=f'{calendar.month_name[today.month]} {today.year}',year=today.year,month=today.month))
+        available_periods.sort(key=lambda p:p['val'],reverse=True)
+
     req_period = request.args.get("period")
     selected_period = next((p for p in available_periods if p["val"] == req_period), None)
     if not selected_period:
-        selected_period = available_periods[0] if available_periods else {"val": "2026-08", "label": "August 2026",
-                                                                          "year": 2026, "month": 8}
+        selected_period = imported_default or (available_periods[0] if available_periods else {"val": "2026-08", "label": "August 2026",
+                                                                          "year": 2026, "month": 8})
 
     rep_year = selected_period["year"]
     rep_month = selected_period["month"]
@@ -390,6 +401,7 @@ def dashboard():
             "is_weekend": cur_date.weekday() >= 5, "is_ph": (d in ph_days)
         })
 
+    training_staff = current_training if (rep_year,rep_month)==(today.year,today.month) else dashboard_training(conn, rep_year, rep_month, resolve_engineer_station)
     report_period = selected_period["label"]
     df_mistakes = pd.read_sql("SELECT engineer_id, mistakes FROM quality_logs WHERE year = ? AND month = ?", conn,
                               params=[rep_year, rep_month])
@@ -446,7 +458,7 @@ def dashboard():
                                warnings=[], report_period=report_period, tat_categories=TAT_CATEGORIES,
                                available_periods=available_periods, selected_period=selected_period["val"],
                                rep_year=rep_year, rep_month=rep_month, unmapped_techs=unmapped_techs,
-                               dept_total_units=0, dept_avg_pi=0.0)
+                               dept_total_units=0, dept_avg_pi=0.0, training_staff=training_staff)
 
     eligible_staff.sort(key=lambda x: (x["station_sort_order"], x["station_name"], x["formal_name"]))
     clean_usernames = [s["username_clean"] for s in eligible_staff]
@@ -604,7 +616,7 @@ def dashboard():
         station_metrics=sorted_station_metrics, warnings=warnings_list, report_period=report_period,
         tat_categories=TAT_CATEGORIES, available_periods=available_periods, selected_period=selected_period["val"],
         rep_year=rep_year, rep_month=rep_month, unmapped_techs=unmapped_techs,
-        dept_total_units=dept_total_units, dept_avg_pi=dept_avg_pi
+        dept_total_units=dept_total_units, dept_avg_pi=dept_avg_pi, training_staff=training_staff
     )
 
 

@@ -75,7 +75,7 @@
     updateFields();dialog.showModal();
   }
   $('addStaff').onclick=()=>openChange(true);$('changeType').onchange=updateFields;
-  document.querySelector('.tw-close').onclick=()=>dialog.close();
+  dialog.querySelector('.tw-close').onclick=()=>dialog.close();
   $('changeBack').onclick=()=>{if(!reviewing||qualityOnly)dialog.close();else{reviewing=false;$('changeFields').hidden=false;$('changeReview').hidden=true;$('changeNext').textContent='Review impact →';$('changeBack').textContent='Cancel';error('')}};
   async function send(body) {
     const response=await fetch('/team/change',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,token:data.token})});

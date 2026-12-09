@@ -1275,26 +1275,11 @@ def _add_quarterly_comparison_slides(prs, conn, q_key, quarter_months, quarterly
         previous_groups, previous_overall, *_ = quarterly_engine(conn, previous_key)
     previous_by_name = {row['group_name']: row for row in previous_groups}
 
-    def period_note(key, months):
-        present = [(y, m) for y, m in months if conn.execute(
-            "SELECT 1 FROM main.calibrations WHERE cal_year=? AND cal_month=? LIMIT 1", (y, m)).fetchone()]
-        today = date.today()
-        status = 'Quarter to date' if (today.year, today.month) in months else 'Partial data'
-        if len(present) == 3:
-            status = 'Reporting coverage'
-        labels = ', '.join(calendar.month_abbr[m] for _, m in present) or 'none'
-        return f"{key}: {status}, {len(present)}/3 months with data ({labels})."
-
     adjacent = not previous_key or ((quarter_months[0][0] * 12 + quarter_months[0][1]) -
                                     (_get_quarter_months(previous_key)[0][0] * 12 + _get_quarter_months(previous_key)[0][1]) == 3)
-    scope = period_note(q_key, quarter_months)
-    if previous_key:
-        scope += '\n' + period_note(previous_key, _get_quarter_months(previous_key))
-        if not adjacent:
-            scope += '\nComparison uses the previous available quarter. Intervening reporting data is missing.'
-    else:
-        scope += '\nNo earlier quarter is available. QoQ comparisons show N/A.'
-
+    today = date.today()
+    covered_months = sum(bool(conn.execute('SELECT 1 FROM main.calibrations WHERE cal_year=? AND cal_month=? LIMIT 1', (y,m)).fetchone()) for y,m in quarter_months)
+    period_status = ' (quarter to date)' if (today.year,today.month) in quarter_months else ' (partial data)' if covered_months < 3 else ''
     slide = prs.slides.add_slide(prs.slide_layouts[6])
     set_slide_background(slide, prs, 'Grey Wave.png', BG_COLOR)
     heading = slide.shapes.add_textbox(Inches(1.6), Inches(.35), Inches(11.1), Inches(.8))
@@ -1305,7 +1290,7 @@ def _add_quarterly_comparison_slides(prs, conn, q_key, quarter_months, quarterly
     subtitle = slide.shapes.add_textbox(Inches(.6), Inches(1.13), Inches(12.1), Inches(.5))
     subtitle.name = 'Subtitle'
     p = subtitle.text_frame.paragraphs[0]
-    p.text = f"{q_key} results, change versus {previous_key}" if previous_key else f'{q_key} results, no earlier quarter available'
+    p.text = f"{q_key}{period_status}, change versus {previous_key}" + (" (previous available quarter)" if not adjacent else "") if previous_key else f"{q_key}{period_status}"
     p.font.name, p.font.size, p.font.color.rgb = 'Arial', Pt(17), WHITE_TEXT
 
     report_rows = [(row, previous_by_name.get(row['group_name'], {})) for row in groups] + [(overall, previous_overall)]
@@ -1321,7 +1306,7 @@ def _add_quarterly_comparison_slides(prs, conn, q_key, quarter_months, quarterly
     for row_index, (current, previous) in enumerate(report_rows, 1):
         overall_line = row_index == len(report_rows)
         bg = RGBColor(210, 232, 239) if overall_line else RGBColor(239, 245, 248) if row_index % 2 else WHITE_TEXT
-        format_cell_native(table.cell(row_index, 0), bg, current['group_name'], 15, True, TEXT_BLACK, align=PP_ALIGN.LEFT, margin_left=.13)
+        format_cell_native(table.cell(row_index, 0), bg, current['group_name'], 15, True, TEXT_BLACK, align=PP_ALIGN.CENTER, margin_left=.06)
         for column, (key, _, target) in enumerate(definitions, 1):
             value, prior = current[key], previous.get(key)
             rate = key in ('tat', 'quality')
@@ -1336,11 +1321,11 @@ def _add_quarterly_comparison_slides(prs, conn, q_key, quarter_months, quarterly
             if change == 0:
                 delta = '0.0' if decimals else '0'
             if change is not None and rate:
-                delta += ' pp'
+                delta += '%'
             if change is not None:
                 delta += ' QoQ' if adjacent else ' change'
             cell = table.cell(row_index, column)
-            format_cell_native(cell, bg, result + '\n' + delta, 16, True, TEXT_BLACK, align=PP_ALIGN.RIGHT)
+            format_cell_native(cell, bg, result + '\n' + delta, 16, True, TEXT_BLACK, align=PP_ALIGN.CENTER)
             if rate and value_available:
                 cell.text_frame.paragraphs[0].font.color.rgb = RGBColor(20, 115, 70) if value >= target else RGBColor(183, 48, 48)
             p = cell.text_frame.paragraphs[1]
@@ -1348,19 +1333,6 @@ def _add_quarterly_comparison_slides(prs, conn, q_key, quarter_months, quarterly
             if change:
                 improving = change < 0 if key == 'errors' else change > 0
                 p.font.color.rgb = RGBColor(20, 115, 70) if improving else RGBColor(183, 48, 48)
-    note = slide.shapes.add_textbox(Inches(.6), Inches(5.95), Inches(12.1), Inches(.9))
-    note.name = 'Period coverage'
-    note.text_frame.word_wrap = True
-    note.text_frame.text = scope
-    for paragraph in note.text_frame.paragraphs:
-        paragraph.font.name, paragraph.font.size, paragraph.font.color.rgb = 'Arial', Pt(11.5), WHITE_TEXT
-    foot = slide.shapes.add_textbox(Inches(.6), Inches(6.91), Inches(12.1), Inches(.4))
-    foot.name = 'Coverage note'
-    foot.text_frame.word_wrap = True
-    foot.text_frame.text = (f"Excludes {exclusions['calibrations']} calibration units and {exclusions['rejections']} rejection records. See appendix. "
-                            if exclusions['calibrations'] or exclusions['rejections'] else '') + 'pp = percentage points. Green change = improvement. Import completeness is not verified.'
-    for paragraph in foot.text_frame.paragraphs:
-        paragraph.font.name, paragraph.font.size, paragraph.font.color.rgb = 'Arial', Pt(10), PINK_SUBTITLE
     return [slide]
 
 
@@ -1426,7 +1398,7 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
     p2_title.text = "Meeting Outline"
     p2_title.font.name, p2_title.font.bold, p2_title.font.size, p2_title.font.underline, p2_title.font.color.rgb = "Arial", True, Pt(42), True, CORAL_TITLE
 
-    for item in ["1. Quarter overview and segment QoQ", "2. Monthly trends", "3. KPI results and TAT justifications", "4. Appendix: resources and coverage"]:
+    for item in ["1. Monthly trends", "2. KPI results and TAT justifications", "3. Quarter overview and segment QoQ", "4. Appendix: resources and coverage"]:
         p_item = tf2.add_paragraph()
         p_item.text = item
         p_item.font.name, p_item.font.size, p_item.font.color.rgb = "Arial", Pt(20), WHITE_TEXT
@@ -2328,7 +2300,7 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
     if exclusion_slide is not None:
         fixed.add(exclusion_slide.slide_id)
     details = [slide for slide in original_slides if slide.slide_id not in fixed]
-    ordered = [slide1, slide2] + comparisons + [slide5] + details + [slide3, slide4]
+    ordered = [slide1, slide2, slide5] + details + comparisons + [slide3, slide4]
     if exclusion_slide is not None:
         ordered.append(exclusion_slide)
     ordered.append(slide_end)

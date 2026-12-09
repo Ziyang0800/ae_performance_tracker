@@ -1,0 +1,21 @@
+{% if training_staff %}
+<section class="card border-0 shadow-sm mb-4" aria-labelledby="trainingTitle">
+  <div class="card-header bg-white d-flex justify-content-between align-items-center py-3">
+    <div><h2 class="h6 fw-bold mb-1" id="trainingTitle">Training activity · {{ report_period }}</h2><p class="small text-muted mb-0">Recorded activity during training. Assessed KPI tables and totals below use activated dates only.</p></div>
+    <select class="form-select form-select-sm" style="width:220px" id="trainingStation" aria-label="Filter training activity by station"><option value="">All training stations</option>{% for station in training_staff|map(attribute='station')|unique|sort %}<option>{{ station }}</option>{% endfor %}</select>
+  </div>
+  <div class="table-responsive"><table class="table align-middle mb-0" id="trainingTable"><thead class="table-light"><tr><th>Staff member</th><th>Assigned station</th><th>Training dates</th><th>Recorded output</th>{% if show_working_hours %}<th>Recorded hours</th>{% endif %}<th>KPI assessment</th></tr></thead><tbody>
+  {% for person in training_staff %}<tr data-training-station="{{ person.station }}"><td><a class="fw-semibold" href="{{ url_for('team',selected=person.id) }}">{{ person.name }}</a><div class="mt-1"><span class="badge bg-warning-subtle text-dark border">Under training</span>{% if person.new_hire %}<span class="badge bg-primary-subtle text-primary border ms-1">New hire</span>{% endif %}</div></td><td>{{ person.station }}</td><td class="small">{% if person.unknown_dates %}<div>Joining date not recorded</div>{% endif %}{% for start,end in person.intervals %}<div>{{ start }} – {{ end }}</div>{% endfor %}{% for start in person.active_from %}<div class="text-muted">KPI active from {{ start }}</div>{% endfor %}</td><td>{{ (person.units|string + ' units') if person.units is not none else 'Date review needed' }}</td>{% if show_working_hours %}<td>{{ (person.hours|string + ' hrs') if person.hours is not none else 'Date review needed' }}</td>{% endif %}<td><span class="small text-muted">Not assessed during training</span></td></tr>{% endfor %}
+  </tbody></table></div><p id="trainingEmpty" class="small text-muted p-3 mb-0" hidden>No training staff at this station for this month.</p>
+</section>
+<script>
+document.getElementById('trainingStation').addEventListener('change', function () {
+    let visible = 0;
+    document.querySelectorAll('[data-training-station]').forEach(row => {
+        row.hidden = Boolean(this.value && row.dataset.trainingStation !== this.value);
+        visible += !row.hidden;
+    });
+    document.getElementById('trainingEmpty').hidden = Boolean(visible);
+});
+</script>
+{% endif %}

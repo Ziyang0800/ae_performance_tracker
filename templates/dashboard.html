@@ -107,6 +107,8 @@
 </div>
 {% endif %}
 
+{% include 'dashboard_training.html' %}
+
 {% if empty %}
 <div class="alert alert-info shadow-sm p-4 text-center">
     <h5 class="fw-bold mb-1">No Active Performance Data for {{ report_period }}</h5>

@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 {% block content %}
-<link rel="stylesheet" href="{{ url_for('static',filename='team.css') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='team.css',v='timeline-20261209') }}">
 <div class="team-workspace">
   <div class="tw-breadcrumb">Workspace / Team & settings</div>
   <div class="tw-heading"><div><h1>Team & settings</h1><p>The people, assignments and changes behind your reports.</p></div><button class="btn btn-primary" id="addStaff">＋ Add staff member</button></div>
   <div class="nav tw-tabs" role="tablist" aria-label="Team settings">
-    {% for id,label in [('staff','Staff'),('stations','Stations & groups'),('kpi','KPI targets'),('display','Display settings'),('muted','Muted technicians')] %}
+    {% for id,label in [('staff','Staff'),('timeline','Timeline'),('stations','Stations & groups'),('kpi','KPI targets'),('display','Display settings'),('muted','Muted technicians')] %}
     <button class="nav-link {{ 'active' if id=='staff' }}" id="{{ id }}-tab" data-bs-toggle="tab" data-bs-target="#{{ 'active' if id=='staff' else id }}-pane" type="button" role="tab" aria-controls="{{ 'active' if id=='staff' else id }}-pane" aria-selected="{{ 'true' if id=='staff' else 'false' }}">{{ label }}</button>
     {% endfor %}
   </div>
@@ -23,6 +23,7 @@
       </section><p class="tw-help">ⓘ Training activity stays recorded. Assessed KPIs begin on the person's activation date.</p></div>
       <aside class="tw-profile" id="staffProfile" aria-label="Selected staff profile"><div class="tw-empty">Select a staff member to view their details.</div></aside></div>
     </div>
+    {% include 'team_timeline.html' %}
     {% include 'team_settings.html' %}
   </div>
 </div>
@@ -40,7 +41,8 @@
   </div><div id="changeReview" class="tw-dialog-body" hidden></div><div class="tw-dialog-error" id="changeError" role="alert" hidden></div>
   <div class="tw-dialog-footer"><button type="button" class="btn btn-outline-secondary" id="changeBack">Cancel</button><button type="submit" class="btn btn-primary" id="changeNext">Review impact →</button></div>
 </form></dialog>
-<script id="teamData" type="application/json">{{ {'people':people,'token':session.team_token,'pending_quality':pending_quality,'selected':request.args.get('selected','')}|tojson }}</script>
+<script id="teamData" type="application/json">{{ {'people':people,'timeline':timeline,'token':session.team_token,'pending_quality':pending_quality,'selected':request.args.get('selected','')}|tojson }}</script>
 <script src="{{ url_for('static',filename='team_edit.js') }}"></script>
 <script src="{{ url_for('static',filename='team.js') }}" defer></script>
+<script src="{{ url_for('static',filename='team_timeline.js',v='20261209') }}" defer></script>
 {% endblock %}
