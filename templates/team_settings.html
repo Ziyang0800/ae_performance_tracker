@@ -132,7 +132,7 @@
                             <td><code>{{ m.username }}</code></td>
                             <td>{{ m.reason or 'FTE / Untracked Tech' }}</td>
                             <td class="text-end">
-                                <a href="/unmute_technician/{{ m.id }}" class="btn btn-outline-primary btn-sm py-0">Unmute</a>
+                                <button type="button" data-post-action="/unmute_technician/{{ m.id }}" class="btn btn-outline-primary btn-sm py-0">Unmute</button>
                             </td>
                         </tr>
                         {% else %}

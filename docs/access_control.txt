@@ -1,0 +1,65 @@
+PRIVATE WORKSPACE ACCESS
+
+Owner username: ziyanang
+Manager username: markmich
+
+Only these two accounts are supported. Staff profiles do not create logins.
+Passwords use Argon2id hashes and cannot be read back. Use a passphrase of
+15-128 characters. There is no public registration or email delivery service.
+
+FIRST SETUP (PythonAnywhere Bash console, existing database)
+  cd /home/nkw/ae_performance_tracker
+  /home/nkw/.virtualenvs/myenv/bin/python -m pip install -r requirements.txt
+  /home/nkw/.virtualenvs/myenv/bin/python manage_access.py init
+
+Open the printed Owner setup link privately. It works once, for 24 hours.
+Choose the Owner password yourself, then sign in as ziyanang. Under Users &
+access, confirm your current Owner password and create the Manager setup link.
+Share that link privately with markmich, who chooses their own password.
+Do not post setup/recovery links in issues, logs or public messages.
+An existing account set cannot be overwritten by running init again.
+
+FORGOTTEN PASSWORD
+Manager: ask the Owner for a new link under Users & access. Password reset
+links work once, for 30 minutes. A replacement invalidates earlier unused links.
+Owner: use a signed-in PythonAnywhere Bash console:
+  cd /home/nkw/ae_performance_tracker
+  /home/nkw/.virtualenvs/myenv/bin/python manage_access.py recover ziyanang
+This command also supports markmich. Recovery re-enables the chosen account
+and signs out all its existing sessions. Changing a password through any link
+also signs out all sessions for that account. No previous password is needed
+for console recovery, so protect the hosting account carefully.
+
+STATUS AND SESSION POLICY
+  /home/nkw/.virtualenvs/myenv/bin/python manage_access.py status
+Sessions expire exactly 24 hours after sign-in, including during active use.
+Signing out immediately revokes that session on the server. The Owner can sign
+out or disable the Manager. Both accounts can use operational pages/exports;
+only the Owner can administer access. All application URLs and downloads
+require login except login/help/reset and the authentication stylesheet.
+The deployment webhook instead requires its own verified GitHub HMAC secret.
+
+SERVER CONFIGURATION
+HTTPS is required. The cookie is Secure, HttpOnly and SameSite=Lax. The site
+adds CSRF checks to every browser mutation, including login/reset/logout.
+Setup/reset links use the configured trusted origin, never the request Host.
+Set AUTH_PUBLIC_ORIGIN only if the production HTTPS domain changes.
+GITHUB_WEBHOOK_SECRET must match the GitHub webhook secret; if absent or
+incorrect, automatic deployment is denied. Manual console deployment remains
+available. Only signed main-branch push events trigger the deploy hook.
+
+Set FLASK_SECRET_KEY to a strong random secret of at least 32 characters, or
+leave it unset to use the private generated instance/session-secret file.
+Back up that file privately with server configuration; keep it out of Git.
+Changing it invalidates browser cookies. Never use the old development key.
+AE_LOCAL_HTTP=1 is solely for explicit local development; never set it on the
+hosted application. Do not expose a development server publicly.
+
+DEPLOYMENT AND DATA
+Back up the live SQLite database using sqlite3.Connection.backup before deploy.
+Install requirements in the application virtualenv before deploying new code.
+Inspect/preserve local hosting edits, update Git without force, then reload the
+existing PythonAnywhere application. Do not upload a replacement database.
+Authentication creates separate access_* tables in the existing database;
+KPI source records and calculation rules are unchanged. Password hashes,
+session-token hashes and reset-token hashes must remain private backups.

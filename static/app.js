@@ -8,6 +8,38 @@
         new ResizeObserver(updateHeaderHeight).observe(header);
     }
 
+    const expiresAt = Number(document.querySelector('meta[name="access-expires"]')?.content || 0) * 1000;
+    if (expiresAt) {
+        const lockExpiredPage = () => { if (Date.now() >= expiresAt) location.replace('/login'); };
+        setTimeout(lockExpiredPage, Math.max(0, expiresAt - Date.now()));
+        document.addEventListener('visibilitychange', lockExpiredPage);
+    }
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
+    if (csrf) {
+        document.querySelectorAll('form').forEach(form => {
+            if (form.method.toUpperCase() === 'POST' && !form.querySelector('input[name="_csrf"]')) {
+                const input = document.createElement('input');
+                input.type = 'hidden'; input.name = '_csrf'; input.value = csrf; form.append(input);
+            }
+        });
+        const originalFetch = window.fetch.bind(window);
+        window.fetch = (input, options = {}) => {
+            const method = (options.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+            const url = new URL(input instanceof Request ? input.url : input, location.href);
+            if (url.origin === location.origin && !['GET','HEAD','OPTIONS'].includes(method)) {
+                const headers = new Headers(options.headers || (input instanceof Request ? input.headers : undefined));
+                headers.set('X-CSRF-Token', csrf);
+                options = {...options, headers};
+            }
+            return originalFetch(input, options);
+        };
+        document.querySelectorAll('[data-post-action]').forEach(button => button.addEventListener('click', () => {
+            const form = document.createElement('form'); form.method = 'POST'; form.action = button.dataset.postAction;
+            const input = document.createElement('input'); input.type = 'hidden'; input.name = '_csrf'; input.value = csrf;
+            form.append(input); document.body.append(form); form.submit();
+        }));
+    }
+
     // Filtering is a view preference only. It never changes KPI values or exports.
     const stationKey = 'ae-tracker.dashboard.station';
     const stationButtons = [...document.querySelectorAll('[data-station-btn]')];

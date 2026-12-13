@@ -45,7 +45,30 @@ class RegressionTests(unittest.TestCase):
         parser.DB_PATH = self.db_path
         self.web.TEMP_UPLOAD_DIR = self.tmp.name
         self.web.app.config.update(TESTING=True)
+        self.web.app.config['SESSION_COOKIE_SECURE'] = False
         self.client = self.web.app.test_client()
+        # Calculation regressions run as an authenticated Owner. Access-control
+        # tests use fresh ordinary clients, so no production/test auth bypass exists.
+        import secrets
+        from access_control import HASHER, new_session
+        if not hasattr(type(self),'owner_test_hash'):
+            type(self).owner_test_hash=HASHER.hash('Synthetic owner passphrase 2026!')
+        with self.connection() as conn:
+            owner=conn.execute("INSERT INTO access_users(username,role,password_hash,created_at) VALUES ('test.owner','owner',?,0)",(type(self).owner_test_hash,)).lastrowid
+            sid=new_session(conn,owner)
+        with self.client.session_transaction() as auth_session:
+            auth_session['access_sid']=sid
+            auth_session['_access_csrf']=secrets.token_urlsafe(32)
+        original_open=self.client.open
+        def with_csrf(*args,**kwargs):
+            if kwargs.get('method','GET').upper() not in ('GET','HEAD','OPTIONS'):
+                from werkzeug.datastructures import Headers
+                headers=Headers(kwargs.get('headers'))
+                with self.client.session_transaction() as auth_session:
+                    headers.setdefault('X-CSRF-Token',auth_session.get('_access_csrf',''))
+                kwargs['headers']=headers
+            return original_open(*args,**kwargs)
+        self.client.open=with_csrf
         with self.connection() as conn:
             self.station_a = conn.execute("SELECT id FROM stations WHERE name='Signal Analyzer'").fetchone()[0]
             self.station_b = conn.execute("SELECT id FROM stations WHERE name='PNA'").fetchone()[0]

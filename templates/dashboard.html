@@ -86,9 +86,9 @@
         {% for u in unmapped_techs %}
         <span class="badge bg-white text-dark border p-2">
             <code>{{ u.username }}</code> ({{ u.units }} units)
-            <a href="/mute_technician?username={{ u.username | urlencode }}&period={{ selected_period }}" class="btn btn-outline-secondary btn-xs py-0 ms-2" title="Mute untracked technician / FTE">
+            <button type="button" data-post-action="/mute_technician?username={{ u.username | urlencode }}&period={{ selected_period }}" class="btn btn-outline-secondary btn-xs py-0 ms-2" title="Mute untracked technician / FTE">
                 🔕 Mute
-            </a>
+            </button>
         </span>
         {% endfor %}
     </div>

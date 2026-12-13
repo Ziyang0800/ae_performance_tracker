@@ -74,9 +74,9 @@
                             {% for u in cal_summary.unmapped_techs %}
                             <span class="badge bg-white text-dark border p-2">
                                 <code>{{ u.username }}</code> ({{ u.units }} units)
-                                <a href="/mute_technician?username={{ u.username | urlencode }}&redirect=preflight" class="btn btn-outline-secondary btn-xs py-0 ms-2" title="Permanently mute (FTE/untracked)">
+                                <button type="button" data-post-action="/mute_technician?username={{ u.username | urlencode }}&redirect=preflight" class="btn btn-outline-secondary btn-xs py-0 ms-2" title="Permanently mute (FTE/untracked)">
                                     🔕 Mute
-                                </a>
+                                </button>
                             </span>
                             {% endfor %}
                         </div>
@@ -205,9 +205,9 @@
 
             <!-- 4. ACTIONS BAR -->
             <div class="card shadow-sm p-3 bg-white border-0 d-flex flex-row justify-content-between align-items-center import-actions import-review-actions">
-                <a href="/upload/cancel" class="btn btn-outline-secondary px-4 fw-bold">
+                <button type="button" data-post-action="/upload/cancel" class="btn btn-outline-secondary px-4 fw-bold">
                     Cancel Import
-                </a>
+                </button>
                 <button type="submit" id="confirmCommitBtn" class="btn btn-success px-5 fw-bold shadow-sm">
                     Confirm & Save Import
                 </button>

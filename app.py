@@ -1,3 +1,4 @@
+from access_control import init_access, register_access
 from staff_visibility import dashboard_training
 from team_workspace import workspace_data, register as register_team_workspace
 from staff_lifecycle import init_lifecycle, reporting_views, QualityReviewRequired
@@ -28,7 +29,7 @@ warnings.filterwarnings('ignore', category=UserWarning, module='openpyxl')
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("FLASK_SECRET_KEY", "super_secret_performance_key")
+# The access module loads a strong environment secret or a private persisted secret.
 DB_PATH = os.path.join(BASE_DIR, "performance_tracker.db")
 
 TEMP_UPLOAD_DIR = os.path.join(BASE_DIR, "temp_uploads")
@@ -65,6 +66,8 @@ def quality_review_required(exc):
 
 @app.context_processor
 def inject_display_settings():
+    if request.endpoint in ('access_login','access_reset','access_forgot'):
+        return {}
     conn = get_db()
     try:
         return {"show_working_hours": show_working_hours(conn)}
@@ -305,6 +308,7 @@ def migrate_and_clean_database():
         cur.execute("CREATE INDEX IF NOT EXISTS idx_cal_period_user ON calibrations(cal_year, cal_month, cal_by);")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_att_period_name ON attendance(year, month, formal_name);")
 
+        init_access(conn)
         init_lifecycle(conn)
         init_history(conn)
         init_rules(conn)
@@ -688,7 +692,7 @@ def update_cell():
         conn.close()
 
 
-@app.route("/mute_technician")
+@app.route("/mute_technician", methods=["POST"])
 def mute_technician():
     username = request.args.get("username", "").strip()
     period = request.args.get("period", "2026-08")
@@ -703,7 +707,7 @@ def mute_technician():
     return redirect(url_for("upload") if redir == "preflight" else url_for("dashboard", period=period))
 
 
-@app.route("/unmute_technician/<int:m_id>")
+@app.route("/unmute_technician/<int:m_id>", methods=["POST"])
 def unmute_technician(m_id):
     conn = get_db()
     conn.execute("DELETE FROM ignored_technicians WHERE id = ?", (m_id,))
@@ -2460,7 +2464,7 @@ def upload_confirm():
     return redirect(url_for("dashboard"))
 
 
-@app.route("/upload/cancel", strict_slashes=False)
+@app.route("/upload/cancel", methods=["POST"], strict_slashes=False)
 def upload_cancel():
     _clear_pending_uploads()
     flash("Upload inspection cancelled.", "info")
@@ -2676,12 +2680,16 @@ def github_deploy():
     import subprocess
 
     secret = os.environ.get("GITHUB_WEBHOOK_SECRET")
+    if not secret:
+        return "Deployment webhook is not configured", 403
     if secret:
         sig_header = request.headers.get("X-Hub-Signature-256", "")
         expected = "sha256=" + hmac.new(secret.encode(), request.get_data(), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(sig_header, expected):
             return "Invalid signature", 403
 
+    if request.headers.get('X-GitHub-Event') != 'push' or (request.get_json(silent=True) or {}).get('ref') != 'refs/heads/main':
+        return '', 204
     repo_dir = os.path.dirname(os.path.abspath(__file__))
     try:
         subprocess.run(["git", "-C", repo_dir, "pull"], check=True)
@@ -2698,6 +2706,7 @@ def github_deploy():
 
 
 register_team_workspace(app, get_db)
+register_access(app, get_db)
 
 
 if __name__ == "__main__":

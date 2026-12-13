@@ -9,3 +9,6 @@ __pycache__/
 
 # Ignore temporary uploads
 temp_uploads/*
+# Private authentication/session material
+instance/
+.env

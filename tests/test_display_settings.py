@@ -82,7 +82,9 @@ class DisplaySettingsTests(test_regressions.RegressionTests):
         self.set_display(False)
         with self.connection() as conn:
             self.assertFalse(show_working_hours(conn))
-        self.assertIn(b'value="0" selected', self.web.app.test_client().get("/team").data)
+        other = self.web.app.test_client()
+        other.set_cookie('ae_access', self.client.get_cookie('ae_access').value)
+        self.assertIn(b'value="0" selected', other.get("/team").data)
         self.assertEqual(before, self.snapshot())
         self.set_display(True)
         with self.connection() as conn:
