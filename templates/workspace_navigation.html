@@ -1,0 +1,38 @@
+{% set team_view = request.args.get('view', 'staff') %}
+{% set team_labels = {'staff':'Staff roster','timeline':'Employment timeline','stations':'Stations & groups','kpi':'KPI targets','muted':'Muted technicians','display':'Display preferences'} %}
+{% set section = 'Settings' if request.endpoint == 'access_manage' or (request.endpoint == 'team' and team_view == 'display') else 'Team' if request.endpoint == 'team' else 'Reports' if request.endpoint in ['history','analytics'] else 'Data' if request.endpoint in ['upload','upload_inspect','upload_confirm','upload_cancel'] else 'Dashboard' %}
+{% macro menu(label, entries) %}
+<div class="nav-item dropdown" data-nav-section="{{ label }}">
+    <button class="nav-link dropdown-toggle{{ ' active' if section == label }}" type="button" data-bs-toggle="dropdown" aria-expanded="false">{{ label }}</button>
+    <ul class="dropdown-menu workspace-menu">
+        {% for title, href, current in entries %}
+        <li><a class="dropdown-item{{ ' active' if current }}" href="{{ href }}"{% if current %} aria-current="page"{% endif %}>{{ title }}</a></li>
+        {% endfor %}
+    </ul>
+</div>
+{% endmacro %}
+<nav class="navbar navbar-expand-lg navbar-dark app-header px-3 px-lg-4" aria-label="Main navigation">
+    <a class="navbar-brand fw-bold" href="{{ url_for('dashboard') }}"><span class="app-brand-mark" aria-hidden="true">AE</span><span>Performance Tracker</span></a>
+    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNavigation" aria-controls="mainNavigation" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
+    <div class="collapse navbar-collapse" id="mainNavigation">
+        <div class="navbar-nav ms-auto">
+            <a class="nav-link{{ ' active' if section == 'Dashboard' }}" href="{{ url_for('dashboard') }}"{% if section == 'Dashboard' %} aria-current="page"{% endif %}>Dashboard</a>
+            {{ menu('Reports', [('Staff & Station History',url_for('history'),request.endpoint == 'history'),('Analytics & Trends',url_for('analytics'),request.endpoint == 'analytics')]) }}
+            {{ menu('Team', [('Staff roster',url_for('team',view='staff'),request.endpoint == 'team' and team_view == 'staff'),('Employment timeline',url_for('team',view='timeline'),request.endpoint == 'team' and team_view == 'timeline'),('Stations & groups',url_for('team',view='stations'),request.endpoint == 'team' and team_view == 'stations'),('KPI targets',url_for('team',view='kpi'),request.endpoint == 'team' and team_view == 'kpi'),('Muted technicians',url_for('team',view='muted'),request.endpoint == 'team' and team_view == 'muted')]) }}
+            {{ menu('Data', [('Import data',url_for('upload'),section == 'Data')]) }}
+            {% set settings = [('Display preferences',url_for('team',view='display'),request.endpoint == 'team' and team_view == 'display')] %}
+            {% if access_user and access_user.role == 'owner' %}{% set settings = settings + [('Users & access',url_for('access_manage'),request.endpoint == 'access_manage')] %}{% endif %}
+            {{ menu('Settings', settings) }}
+        </div>
+        {% if access_user %}
+        <div class="dropdown account-menu ms-lg-4">
+            <button class="nav-link dropdown-toggle account-trigger" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Account: {{ access_user.username }}">{{ access_user.username }}</button>
+            <ul class="dropdown-menu dropdown-menu-end workspace-menu">
+                <li class="account-summary"><strong>{{ access_user.username }}</strong><span>{{ access_user.role|title }} account</span><span>Session expires <time data-session-expiry="{{ access_user.expires_at }}">at the end of your sign-in period</time></span></li>
+                <li><hr class="dropdown-divider"></li>
+                <li><form method="post" action="{{ url_for('access_logout') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="dropdown-item sign-out" type="submit">Sign out</button></form></li>
+            </ul>
+        </div>
+        {% endif %}
+    </div>
+</nav>

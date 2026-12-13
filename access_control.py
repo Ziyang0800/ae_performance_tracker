@@ -7,17 +7,26 @@ import re
 import secrets
 import time
 from contextlib import closing
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from flask import abort, flash, g, jsonify, redirect, render_template, request, session, url_for
+from flask.sessions import SecureCookieSessionInterface
 
 HASHER = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1)
 DUMMY_HASH = HASHER.hash(secrets.token_urlsafe(32))
 SESSION_SECONDS = 24 * 60 * 60
+REMEMBER_SECONDS = 30 * SESSION_SECONDS
 WINDOW = 15 * 60
+
+
+class AccessCookieSessionInterface(SecureCookieSessionInterface):
+    def get_expiration_time(self, app, session):
+        if session.permanent and session.get('access_expires'):
+            return datetime.fromtimestamp(session['access_expires'], timezone.utc)
+        return super().get_expiration_time(app, session)
 
 
 def digest(value):
@@ -98,11 +107,12 @@ def verify_password(stored, password):
         return False
 
 
-def new_session(conn, user_id):
+def new_session(conn, user_id, remember=False):
     token = secrets.token_urlsafe(32)
     now = int(time.time())
     conn.execute('DELETE FROM access_sessions WHERE expires_at<=?', (now,))
-    conn.execute('INSERT INTO access_sessions VALUES (?,?,?,?)', (digest(token), user_id, now, now+SESSION_SECONDS))
+    lifetime = REMEMBER_SECONDS if remember else SESSION_SECONDS
+    conn.execute('INSERT INTO access_sessions VALUES (?,?,?,?)', (digest(token), user_id, now, now+lifetime))
     return token
 
 
@@ -143,10 +153,11 @@ def configure_secret(app):
 
 def register_access(app, get_db):
     app.secret_key = configure_secret(app)
+    app.session_interface = AccessCookieSessionInterface()
     app.config.update(SESSION_COOKIE_NAME='ae_access', SESSION_COOKIE_HTTPONLY=True,
                       SESSION_COOKIE_SECURE=os.environ.get('AE_LOCAL_HTTP') != '1',
                       SESSION_COOKIE_SAMESITE='Lax', SESSION_REFRESH_EACH_REQUEST=False,
-                      PERMANENT_SESSION_LIFETIME=timedelta(seconds=SESSION_SECONDS),
+                      PERMANENT_SESSION_LIFETIME=timedelta(seconds=REMEMBER_SECONDS),
                       AUTH_PUBLIC_ORIGIN=os.environ.get('AUTH_PUBLIC_ORIGIN','https://nkw.pythonanywhere.com'))
 
     def csrf_token():
@@ -224,13 +235,16 @@ def register_access(app, get_db):
                         user = conn.execute('SELECT * FROM access_users WHERE username=? COLLATE NOCASE', (username,)).fetchone()
                         checked = verify_password(user['password_hash'] if user else None, password if len(password)<=128 else '')
                         if user and user['enabled'] and user['password_hash'] and checked:
-                            sid = new_session(conn, user['id'])
+                            remember = request.form.get('remember') == '1'
+                            sid = new_session(conn, user['id'], remember=remember)
+                            expires = conn.execute('SELECT expires_at FROM access_sessions WHERE token_hash=?', (digest(sid),)).fetchone()[0]
                             conn.execute('UPDATE access_users SET last_login=? WHERE id=?', (int(time.time()),user['id']))
                             conn.execute('DELETE FROM access_attempts WHERE account_key=? AND kind=?', (digest(username.casefold()),'login'))
                             audit(conn, user['id'], 'sign_in')
                             session.clear()
                             session.permanent = True
                             session['access_sid'] = sid
+                            session['access_expires'] = expires
                             csrf_token()
                             return redirect(url_for('dashboard'))
                         error = 'Unable to sign in. Check your username and password.'

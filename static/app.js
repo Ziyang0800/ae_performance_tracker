@@ -11,9 +11,34 @@
     const expiresAt = Number(document.querySelector('meta[name="access-expires"]')?.content || 0) * 1000;
     if (expiresAt) {
         const lockExpiredPage = () => { if (Date.now() >= expiresAt) location.replace('/login'); };
-        setTimeout(lockExpiredPage, Math.max(0, expiresAt - Date.now()));
+        const scheduleLock = () => {
+            const remaining = expiresAt - Date.now();
+            if (remaining <= 0) lockExpiredPage();
+            else setTimeout(scheduleLock, Math.min(remaining, 2147483647));
+        };
+        scheduleLock();
         document.addEventListener('visibilitychange', lockExpiredPage);
     }
+    document.querySelectorAll('[data-session-expiry]').forEach(element => {
+        const date = new Date(Number(element.dataset.sessionExpiry) * 1000);
+        element.dateTime = date.toISOString();
+        element.textContent = new Intl.DateTimeFormat(undefined, {dateStyle:'medium', timeStyle:'short'}).format(date);
+    });
+    document.addEventListener('workspace-tab-changed', event => {
+        const labels = {staff:'Staff roster',timeline:'Employment timeline',stations:'Stations & groups',kpi:'KPI targets',display:'Display preferences',muted:'Muted technicians'};
+        const view = event.detail;
+        document.getElementById('workspacePage').textContent = labels[view];
+        const section = view === 'display' ? 'Settings' : 'Team';
+        document.getElementById('workspaceSection').textContent = section;
+        document.querySelectorAll('[data-nav-section]').forEach(menu => {
+            menu.querySelector('button').classList.toggle('active',menu.dataset.navSection === section);
+            menu.querySelectorAll('a').forEach(link => {
+                const current = new URL(link.href).searchParams.get('view') === view;
+                link.classList.toggle('active', current);
+                if (current) link.setAttribute('aria-current','page'); else link.removeAttribute('aria-current');
+            });
+        });
+    });
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
     if (csrf) {
         document.querySelectorAll('form').forEach(form => {

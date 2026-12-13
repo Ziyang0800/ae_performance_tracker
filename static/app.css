@@ -116,3 +116,22 @@ body:not([data-page="team"]) .card.shadow-sm { box-shadow: 0 2px 8px #17355906 !
 }
 
 .import-file-grid > div { margin-bottom: 1rem !important; }
+
+/* Two-level desktop navigation and account controls. */
+.app-header .nav-link {border:0;background-color:transparent;font-family:inherit;}
+.app-header .nav-link.active {background:#fff;color:#123d70;}
+.app-header .dropdown-toggle::after {margin-left:8px;vertical-align:.15em;opacity:.7;}
+.app-header .workspace-menu {min-width:238px;padding:8px;border:1px solid #dbe4ee;border-radius:10px;box-shadow:0 14px 35px #142d4d26;margin-top:12px;}
+.app-header .dropdown-item {font-size:.88rem;padding:11px 12px;border-radius:6px;color:#233f5d;}
+.app-header .dropdown-item:hover,.app-header .dropdown-item:focus {background:#edf4fc;color:#174c8c;}
+.app-header .dropdown-item.active {background:#e7f0fd;color:#174c8c;font-weight:600;}
+.account-trigger {padding:10px 12px!important;border:1px solid #ffffff55!important;border-radius:7px!important;}
+.account-summary {display:grid;gap:6px;padding:12px;font-size:.82rem;color:#61758a;max-width:280px;line-height:1.6;}
+.account-summary strong {color:#203b58;font-size:.95rem;}
+.account-summary time {display:block;color:#375878;}
+.app-header .sign-out {color:#a13a46;}
+.workspace-breadcrumb {display:flex;align-items:center;gap:10px;font-size:.78rem;color:#74869a;margin:0 0 17px;}
+.workspace-breadcrumb a {color:#61788f;text-decoration:none;}
+.workspace-breadcrumb [aria-current] {color:#294766;font-weight:600;}
+.report-page-heading > .page-eyebrow,.team-workspace > .tw-breadcrumb {display:none;}
+@media print {.workspace-breadcrumb {display:none;}}

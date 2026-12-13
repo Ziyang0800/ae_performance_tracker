@@ -32,7 +32,10 @@ for console recovery, so protect the hosting account carefully.
 
 STATUS AND SESSION POLICY
   /home/nkw/.virtualenvs/myenv/bin/python manage_access.py status
-Sessions expire exactly 24 hours after sign-in, including during active use.
+Standard sessions expire 24 hours after sign-in. Selecting Remember me extends
+that sign-in to 30 days and persists across browser restarts on the same device.
+Both limits are absolute and never extend automatically with activity. Clearing
+browser cookies or using private browsing prevents persistence.
 Signing out immediately revokes that session on the server. The Owner can sign
 out or disable the Manager. Both accounts can use operational pages/exports;
 only the Owner can administer access. All application URLs and downloads

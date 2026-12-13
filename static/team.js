@@ -111,8 +111,17 @@
     $('changeDate').required=false;$('changeReview').innerHTML=reviewFields(data.pending_quality);
     $('changeNext').textContent='Confirm reviewed counts';
   };
-  document.querySelectorAll('.tw-tabs [data-bs-toggle=tab]').forEach(b=>b.addEventListener('shown.bs.tab',()=>sessionStorage.setItem('teamSettingsTab',b.id)));
-  const savedTab=sessionStorage.getItem('teamSettingsTab');
+  const publishTab = b => {
+    sessionStorage.setItem('teamSettingsTab',b.id);
+    const view=b.id.replace('-tab','');
+    const url=new URL(location.href);url.searchParams.set('view',view);url.hash='';history.replaceState(null,'',url);
+    document.dispatchEvent(new CustomEvent('workspace-tab-changed',{detail:view}));
+  };
+  document.querySelectorAll('.tw-tabs [data-bs-toggle=tab]').forEach(b=>b.addEventListener('shown.bs.tab',()=>publishTab(b)));
+  const requestedView=new URLSearchParams(location.search).get('view') || location.hash.slice(1);
+  const requestedTab=document.getElementById(requestedView+'-tab');
+  const savedTab=requestedTab ? requestedTab.id : sessionStorage.getItem('teamSettingsTab');
   if(savedTab&&document.getElementById(savedTab)&&!data.selected) bootstrap.Tab.getOrCreateInstance(document.getElementById(savedTab)).show();
+  publishTab(document.querySelector('.tw-tabs .active'));
   render();profile();
 })();

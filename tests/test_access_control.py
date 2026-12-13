@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 from contextlib import redirect_stdout
 
-from access_control import HASHER, digest, issue_reset, SESSION_SECONDS
+from access_control import HASHER, digest, issue_reset, SESSION_SECONDS, REMEMBER_SECONDS
 from test_regressions import RegressionTests
 
 
@@ -41,10 +41,53 @@ class AccessTests(unittest.TestCase):
         with client.session_transaction() as session:
             return session.get('_access_csrf','')
 
-    def login(self, username='ziyanang', client=None):
+    def login(self, username='ziyanang', client=None, remember=False):
         client = client or self.client
         client.get('/login')
-        return client.post('/login',data={'username':username,'password':self.password,'_csrf':self.csrf(client)})
+        return client.post('/login',data={'username':username,'password':self.password,'_csrf':self.csrf(client),'remember':'1' if remember else ''})
+
+    def test_remember_me_survives_restart_and_expires_after_thirty_days(self):
+        self.login(remember=True)
+        with self.connection() as conn:
+            created,expires=conn.execute('SELECT created_at,expires_at FROM access_sessions').fetchone()
+        self.assertEqual(expires-created,REMEMBER_SECONDS)
+        cookie=self.client.get_cookie('ae_access')
+        self.assertAlmostEqual(cookie.expires.timestamp(),expires,delta=1)
+        restarted=self.web.app.test_client()
+        restarted.set_cookie('ae_access',cookie.value)
+        with patch('access_control.time.time',return_value=created+2*SESSION_SECONDS):
+            self.assertEqual(restarted.get('/team').status_code,200)
+        with self.connection() as conn:
+            self.assertEqual(conn.execute('SELECT expires_at FROM access_sessions').fetchone()[0],expires)
+        with patch('access_control.time.time',return_value=expires+1):
+            self.assertEqual(restarted.get('/team').status_code,302)
+
+    def test_normal_cookie_expires_after_twenty_four_hours(self):
+        self.login()
+        with self.connection() as conn:
+            expires=conn.execute('SELECT expires_at FROM access_sessions').fetchone()[0]
+        self.assertAlmostEqual(self.client.get_cookie('ae_access').expires.timestamp(),expires,delta=1)
+
+    def test_reset_revokes_remembered_device(self):
+        self.login(remember=True)
+        remembered_cookie=self.client.get_cookie('ae_access').value
+        self.assertEqual(self.reset(self.token(self.owner)).status_code,302)
+        restarted=self.web.app.test_client()
+        restarted.set_cookie('ae_access',remembered_cookie)
+        self.assertEqual(restarted.get('/').status_code,302)
+
+    def test_navigation_links_keep_manager_out_of_owner_controls(self):
+        self.login()
+        for view,label in [('timeline','Employment timeline'),('display','Display preferences'),('kpi','KPI targets')]:
+            response=self.client.get('/team?view='+view)
+            self.assertEqual(response.status_code,200)
+            self.assertIn('id="workspacePage">'+label,response.get_data(as_text=True))
+        self.client.post('/logout',data={'_csrf':self.csrf()})
+        self.login('markmich')
+        html=self.client.get('/').get_data(as_text=True)
+        self.assertIn('Display preferences',html)
+        self.assertNotIn('Users &amp; access',html)
+        self.assertNotIn('href="/access"',html)
 
     def token(self, user_id, purpose='reset'):
         with self.connection() as conn:
