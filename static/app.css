@@ -135,3 +135,5 @@ body:not([data-page="team"]) .card.shadow-sm { box-shadow: 0 2px 8px #17355906 !
 .workspace-breadcrumb [aria-current] {color:#294766;font-weight:600;}
 .report-page-heading > .page-eyebrow,.team-workspace > .tw-breadcrumb {display:none;}
 @media print {.workspace-breadcrumb {display:none;}}
+
+.incentive-table th,.incentive-table td{padding:16px 12px;text-align:center;white-space:nowrap}.incentive-table th:first-child,.incentive-table td:first-child,.incentive-table th:last-child,.incentive-table td:last-child{text-align:left;white-space:normal;min-width:180px}.incentive-table thead th{background:#edf3fa;color:#284b70;font-size:.82rem}.incentive-table td:last-child{min-width:240px}

@@ -6,6 +6,29 @@
             '--app-header-height', `${header.getBoundingClientRect().height}px`);
         updateHeaderHeight();
         new ResizeObserver(updateHeaderHeight).observe(header);
+        header.querySelectorAll('.nav-item.dropdown').forEach(menu => {
+            const button=menu.querySelector('[data-bs-toggle="dropdown"]');
+            let opening, closing;
+            menu.addEventListener('pointerenter', event => {
+                if (event.pointerType !== 'mouse') return;
+                clearTimeout(closing);
+                opening=setTimeout(() => {
+                    header.querySelectorAll('.dropdown').forEach(other => {
+                        if (other !== menu) bootstrap.Dropdown.getOrCreateInstance(other.querySelector('[data-bs-toggle="dropdown"]')).hide();
+                    });
+                    bootstrap.Dropdown.getOrCreateInstance(button).show();
+                },120);
+            });
+            menu.addEventListener('pointerleave', event => {
+                if (event.pointerType !== 'mouse') return;
+                clearTimeout(opening);
+                closing=setTimeout(() => {
+                    if (!menu.matches(':focus-within')) bootstrap.Dropdown.getOrCreateInstance(button).hide();
+                },240);
+            });
+            button.addEventListener('click',() => clearTimeout(opening));
+            button.addEventListener('keydown',event => { if (event.key==='Escape') clearTimeout(opening); });
+        });
     }
 
     const expiresAt = Number(document.querySelector('meta[name="access-expires"]')?.content || 0) * 1000;

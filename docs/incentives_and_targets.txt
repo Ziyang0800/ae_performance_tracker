@@ -1,0 +1,67 @@
+MONTHLY INCENTIVES AND DATED P.I. TARGETS
+
+Reports > Performance incentives
+Choose a reporting month and optionally a station; Export Excel exports that
+same scope. Amounts are calculated estimates, not records of payments made.
+
+STANDARD RULE
+Quality >=98% AND overall weighted TAT >=90% earns RM100. Individual P.I.
+>= the applicable individual target earns RM50 independently. Maximum RM150.
+The report uses the shared assessed monthly dashboard metrics, existing
+rounding, fractional equivalent days, TAT exceptions and lifecycle projections.
+
+MECH LAB RULE
+AE staff assigned to MECH LAB in the selected reporting month receive RM150
+fixed when they have recorded working attendance during service. This includes
+training, joining, rejoining and departure months, without prorating. Station
+reporting inactivity does not suppress this explicit incentive exception.
+AE role is still required; support/admin accounts do not receive AE incentives.
+
+ATTENDANCE AND PARTIAL MONTHS
+No working attendance means no award, including MECH LAB. A numeric working
+status and positive actual hours are required. Leave-only or zero-hour records
+do not count as working attendance. Standard AEs need attendance in an assessed
+active-service period; training-only attendance does not qualify.
+For partial active months, assess the eligible service period using the existing
+lifecycle rules and award full component amounts if met. There is no prorating.
+Unreviewed manual quality corrections continue to require the established
+assessed-count review; the report does not bypass it or assume a passing count.
+
+N/A
+Missing results require review for the affected component; known independent
+components still contribute to the confirmed-components total. An absence of
+eligible quality/TAT activity earns no quality/TAT award. Zero output is not
+treated as a perfect Quality result for incentives, even where an older KPI
+screen uses a fallback value. The report explains no-award and review reasons.
+
+TARGET HISTORY
+Team > Stations & groups > View history / change target opens a station profile.
+Staff profile > P.I. target history / record change opens individual overrides.
+History pages and incentive target cells also link to the relevant profile.
+Record a target, effective reporting month and reason, review impact, then
+confirm. Individual targets can be left blank to resume inheriting the station
+default from that month. The AE's station is resolved for the reporting month.
+Individual overrides take priority over that station's dated default.
+
+The first change stores the previous field value as a baseline. Old unrecorded
+changes are not invented. Target changes are append-only events recording
+effective month, target, reason, actor and UTC creation timestamp. Record a new
+entry to correct a target; for equal effective months the latest recorded entry
+wins. Scheduling a future target does not change earlier reports. Backdated
+changes explicitly recalculate affected reports and estimated incentives; they
+are not frozen snapshots. A stale confirmation is rejected if another user has
+changed the history since preview.
+
+Targets now change through this history workflow. Legacy station/profile edit
+forms cannot overwrite dated targets. Existing target fields, imported MOS,
+attendance, calibration and rejection inputs remain stored. Monthly reports,
+history comparisons, Excel and PowerPoint target comparisons resolve dated
+targets. No other KPI formulas or fiscal calendar rules were changed.
+
+DEPLOYMENT
+Back up the existing SQLite database with sqlite3.Connection.backup. Deployment
+adds pi_target_baselines and pi_target_events only; it does not replace the
+database or seed any real target changes. Use the application's existing
+virtualenv, update the Git checkout without force, then use PythonAnywhere's
+Web panel Reload button to activate the new worker. Merely touching the WSGI
+file did not reliably activate a new worker in prior verification.

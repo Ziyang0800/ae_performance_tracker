@@ -118,6 +118,7 @@
     <div class="d-flex justify-content-between align-items-start mb-3">
         <div>
             <h4 class="fw-bold text-dark mb-1">{{ profile.title }}</h4>
+            {% if mode=='engineer' and profile.id %}<a class="small d-inline-block mb-2" href="{{ url_for('target_profile',kind='engineer',eid=profile.id) }}">P.I. target history ↗</a>{% elif mode=='station' %}{% for s in entity_list if s.name==selected_target %}<a class="small d-inline-block mb-2" href="{{ url_for('target_profile',kind='station',eid=s.id) }}">Station target history ↗</a>{% endfor %}{% endif %}
             <span class="badge bg-secondary fs-6">{{ profile.subtitle }}</span>
             {% if profile.shift %}<span class="badge bg-light text-dark border ms-1">{{ profile.shift }} Shift</span>{% endif %}
             {% if profile.joined %}<small class="text-muted ms-3">Joined: <strong>{{ profile.joined }}</strong></small>{% endif %}

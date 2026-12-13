@@ -45,7 +45,7 @@
                                     <input type="number" name="order_{{ st.id }}" class="form-control form-control-sm text-center fw-bold" value="{{ st.sort_order }}" min="1" max="99" style="width: 90px;">
                                 </td>
                                 <td>
-                                    <input type="number" step="0.1" name="target_{{ st.id }}" class="form-control form-control-sm text-center fw-bold" value="{{ st.target_pi }}" min="0.5" max="20.0" style="width: 100px;">
+                                    <span class="fw-bold">{{ st.target_pi }}</span><br><a class="small" href="{{ url_for('target_profile',kind='station',eid=st.id) }}">View history / change target →</a>
                                 </td>
                             </tr>
                             {% endfor %}

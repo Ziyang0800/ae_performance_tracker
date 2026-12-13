@@ -5,6 +5,7 @@ import secrets
 from datetime import date
 from flask import request, session, jsonify
 import staff_lifecycle as life
+from pi_targets import value_at, station_target
 from staff_visibility import employment_timeline
 
 LABELS = {'active':'KPI active', 'training':'Under training', 'departed':'Departed',
@@ -16,6 +17,8 @@ def workspace_data(conn):
     people = []
     for row in conn.execute('SELECT e.*,s.name AS station_name,s.target_pi AS default_station_target FROM engineers e LEFT JOIN stations s ON s.id=e.station_id ORDER BY e.formal_name'):
         p = dict(row)
+        target_today = date.today()
+        p['custom_target_pi'] = value_at(conn,'engineer',p['id'],target_today.year,target_today.month,p['custom_target_pi'])
         p['state'] = life.state_at(conn, p['id'], today)
         p['status'] = LABELS[p['state']]
         profile = conn.execute('SELECT role FROM staff_lifecycle_profiles WHERE engineer_id=?', (p['id'],)).fetchone()
@@ -30,6 +33,8 @@ def workspace_data(conn):
             p['current_station_id'], p['current_station'] = st
         else:
             p['current_station_id'], p['current_station'] = p['station_id'], p['station_name'] or 'Unassigned'
+        assigned = conn.execute('SELECT target_pi FROM stations WHERE id=?',(p['current_station_id'],)).fetchone()
+        p['default_station_target'] = station_target(conn,p['current_station_id'],target_today.year,target_today.month,assigned[0] if assigned else 3.0)
         p['events'] = [dict(r) for r in conn.execute('SELECT * FROM staff_lifecycle_events WHERE engineer_id=? ORDER BY effective_date DESC,id DESC', (p['id'],))]
         recorded_assignments={(e['effective_date'][:7],json.loads(e['details']).get('station_id')) for e in p['events'] if not e['voided_at'] and e['action'] in ('transfer','rejoin')}
         for h in conn.execute('SELECT id,station_id,effective_year,effective_month FROM engineer_station_history WHERE engineer_id=?',(p['id'],)):

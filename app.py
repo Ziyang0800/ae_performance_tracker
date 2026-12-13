@@ -1,3 +1,5 @@
+from pi_targets import init_targets, station_target, individual_target, register as register_targets
+from incentives import register as register_incentives
 from access_control import init_access, register_access
 from staff_visibility import dashboard_training
 from team_workspace import workspace_data, register as register_team_workspace
@@ -308,6 +310,7 @@ def migrate_and_clean_database():
         cur.execute("CREATE INDEX IF NOT EXISTS idx_cal_period_user ON calibrations(cal_year, cal_month, cal_by);")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_att_period_name ON attendance(year, month, formal_name);")
 
+        init_targets(conn)
         init_access(conn)
         init_lifecycle(conn)
         init_history(conn)
@@ -339,7 +342,7 @@ def resolve_engineer_station(conn, engineer_id, fallback_station_id, rep_year, r
     """, (engineer_id, rep_year, rep_year, rep_month)).fetchone()
 
     if row:
-        return row["station_id"], row["station_name"], row["sort_order"], row["target_pi"], station_active(conn, row["station_id"], rep_year, rep_month)
+        return row["station_id"], row["station_name"], row["sort_order"], station_target(conn, row["station_id"], rep_year, rep_month, row["target_pi"]), station_active(conn, row["station_id"], rep_year, rep_month)
 
     fb = conn.execute("""
         SELECT s.id as station_id, s.name as station_name, s.sort_order, s.target_pi, s.is_active
@@ -347,12 +350,16 @@ def resolve_engineer_station(conn, engineer_id, fallback_station_id, rep_year, r
     """, (fallback_station_id,)).fetchone()
 
     if fb:
-        return fb["station_id"], fb["station_name"], fb["sort_order"], fb["target_pi"], station_active(conn, fb["station_id"], rep_year, rep_month)
+        return fb["station_id"], fb["station_name"], fb["sort_order"], station_target(conn, fb["station_id"], rep_year, rep_month, fb["target_pi"]), station_active(conn, fb["station_id"], rep_year, rep_month)
     return None, "Unassigned", 99, 3.0, 1
 
 
 @app.route("/", strict_slashes=False)
 def dashboard():
+    return render_template("dashboard.html", **monthly_dashboard_context(request.args.get("period")))
+
+
+def monthly_dashboard_context(period=None):
     conn = get_reporting_db()
     query_periods = """
         SELECT DISTINCT cal_year as yr, cal_month as mo FROM main.calibrations WHERE cal_year IS NOT NULL
@@ -379,7 +386,7 @@ def dashboard():
         available_periods.append(dict(val=current_value,label=f'{calendar.month_name[today.month]} {today.year}',year=today.year,month=today.month))
         available_periods.sort(key=lambda p:p['val'],reverse=True)
 
-    req_period = request.args.get("period")
+    req_period = period
     selected_period = next((p for p in available_periods if p["val"] == req_period), None)
     if not selected_period:
         selected_period = imported_default or (available_periods[0] if available_periods else {"val": "2026-08", "label": "August 2026",
@@ -447,7 +454,7 @@ def dashboard():
         if not st_active:
             continue
 
-        ind_target = e["custom_target_pi"] if e["custom_target_pi"] is not None else st_target
+        ind_target = individual_target(conn, e["id"], rep_year, rep_month, st_target, e["custom_target_pi"])
         e_dict = dict(e)
         e_dict.update({
             "username_clean": u_clean,
@@ -458,7 +465,7 @@ def dashboard():
 
     if not eligible_staff:
         conn.close()
-        return render_template("dashboard.html", empty=True, days_info=days_info, summary=[], station_metrics={},
+        return dict(empty=True, days_info=days_info, summary=[], station_metrics={},
                                warnings=[], report_period=report_period, tat_categories=TAT_CATEGORIES,
                                available_periods=available_periods, selected_period=selected_period["val"],
                                rep_year=rep_year, rep_month=rep_month, unmapped_techs=unmapped_techs,
@@ -593,7 +600,7 @@ def dashboard():
         overall_tat_str = f"{overall_tat_val}%" if overall_tat_val is not None else "N/A"
 
         individual_summary.append({
-            "username": u, "formal_name": fn, "display_name": dn, "station": st, "target_pi": ind_target,
+            "engineer_id": eng_id, "username": u, "formal_name": fn, "display_name": dn, "station": st, "target_pi": ind_target,
             "shift_hours": shift, "total_units": units, "mistakes": mistakes, "quality_pct": quality_pct,
             "total_hours": round(hrs, 1), "total_hours_int": int(round(hrs)), "effective_days": eff_days,
             "pi": pi, "pi_met": pi >= ind_target, "has_attendance": has_attendance,
@@ -615,8 +622,8 @@ def dashboard():
                         1) if num_stations > 0 else 0.0
 
     conn.close()
-    return render_template(
-        "dashboard.html", empty=False, days_info=days_info, days_list=days_list, summary=individual_summary,
+    return dict(
+        empty=False, days_info=days_info, days_list=days_list, summary=individual_summary,
         station_metrics=sorted_station_metrics, warnings=warnings_list, report_period=report_period,
         tat_categories=TAT_CATEGORIES, available_periods=available_periods, selected_period=selected_period["val"],
         rep_year=rep_year, rep_month=rep_month, unmapped_techs=unmapped_techs,
@@ -772,7 +779,8 @@ def export_excel():
     for e in all_engineers:
         u_clean = clean_username(e["username"])
         fn, st = e["formal_name"], e["station_name"] or "Unassigned"
-        target_pi = e["custom_target_pi"] if e["custom_target_pi"] is not None else (e["st_target"] or 3.0)
+        _, _, _, month_target, _ = resolve_engineer_station(conn, e["id"], e["station_id"], y, m)
+        target_pi = individual_target(conn, e["id"], y, m, month_target, e["custom_target_pi"])
         units = u_map.get(u_clean, 0)
         hrs = h_map.get(normalize_str(fn), 0.0)
         mistakes = m_map.get(e["id"], 0)
@@ -1878,8 +1886,7 @@ def history():
                 _, st_name, _, st_target, _ = resolve_engineer_station(conn, selected_eng["id"],
                                                                        selected_eng["station_id"], yr, mo)
                 latest_station_name = st_name
-                ind_target = selected_eng["custom_target_pi"] if selected_eng[
-                                                                     "custom_target_pi"] is not None else st_target
+                ind_target = individual_target(conn, selected_eng["id"], yr, mo, st_target, selected_eng["custom_target_pi"])
                 base_target_pi = ind_target
                 is_transfer_month = (prev_st_name is not None and prev_st_name != st_name)
                 transfer_note = f"Transferred from {prev_st_name}" if is_transfer_month else None
@@ -2031,7 +2038,7 @@ def history():
         selected_st = target_name if (target_name and target_name in valid_station_names) else (
             valid_station_names[0] if valid_station_names else "Signal Analyzer")
         st_obj = next((s for s in stations if s["name"] == selected_st), None)
-        st_target = st_obj["target_pi"] if st_obj else 3.0
+        st_target = station_target(conn,st_obj['id'],date.today().year,date.today().month,st_obj['target_pi']) if st_obj else 3.0
         selected_target, entity_list, distinct_years = selected_st, stations, []
         profile = {"id": None, "title": f"{selected_st} Station",
                    "subtitle": f"Station Default Target P.I.: {st_target} units/day", "timeline": None, "shift": None,
@@ -2062,7 +2069,7 @@ def history():
             for p in periods:
                 yr, mo = int(p["yr"]), int(p["mo"])
                 p_start, p_end = date(yr, mo, 1), date(yr, mo, calendar.monthrange(yr, mo)[1])
-                _, st_name, _, _, _ = resolve_engineer_station(conn, e["id"], e["station_id"], yr, mo)
+                _, st_name, _, monthly_station_target, _ = resolve_engineer_station(conn, e["id"], e["station_id"], yr, mo)
 
                 p_cals = df_cals_all[(df_cals_all["cal_by_clean"] == u_clean) & (df_cals_all["cal_year"] == yr) & (
                             df_cals_all["cal_month"] == mo)] if not df_cals_all.empty else pd.DataFrame()
@@ -2110,7 +2117,7 @@ def history():
                     continue
                 u_clean, fn, shift = clean_username(e["username"]), normalize_str(e["formal_name"]), (
                     e["shift_hours"] if e["shift_hours"] > 0 else 8.0)
-                _, st_name, _, _, _ = resolve_engineer_station(conn, e["id"], e["station_id"], yr, mo)
+                _, st_name, _, monthly_station_target, _ = resolve_engineer_station(conn, e["id"], e["station_id"], yr, mo)
 
                 u_cals = df_cals_all[(df_cals_all["cal_by_clean"] == u_clean) & (df_cals_all["cal_year"] == yr) & (
                             df_cals_all["cal_month"] == mo)] if not df_cals_all.empty else pd.DataFrame()
@@ -2132,7 +2139,7 @@ def history():
                 raw_equiv_days = hrs / shift
                 pi = round(units / (hrs / shift), 1) if hrs > 0 else 0.0
 
-                ind_target = e["custom_target_pi"] if e["custom_target_pi"] is not None else st_target
+                ind_target = individual_target(conn, e["id"], yr, mo, monthly_station_target, e["custom_target_pi"])
                 m_rows = df_mistakes_all[
                     (df_mistakes_all["engineer_id"] == e["id"]) & (df_mistakes_all["year"] == yr) & (
                                 df_mistakes_all["month"] == mo)]
@@ -2509,8 +2516,12 @@ def edit_team_member():
             return redirect(url_for("team"))
 
         custom_target = request.form.get("custom_target_pi", "").strip()
+        original_target = conn.execute('SELECT custom_target_pi FROM engineers WHERE id=?',(eng_id,)).fetchone()
         try:
-            custom_target_pi = float(custom_target) if custom_target else None
+            custom_target_pi = original_target[0] if original_target else None
+            if 'custom_target_pi' in request.form and (float(custom_target) if custom_target else None) != custom_target_pi:
+                flash('Use P.I. target history to record an effective reporting month and reason.', 'danger')
+                return redirect(url_for('target_profile',kind='engineer',eid=eng_id))
         except ValueError:
             flash("Invalid Custom Target P.I. value.", "danger")
             return redirect(url_for("team"))
@@ -2602,15 +2613,19 @@ def team():
                 st_name = request.form.get(f"name_{st_id}", "").strip().upper()
                 grp_name = request.form.get(f"group_{st_id}", "").strip()
                 sort_val = int(request.form.get(f"order_{st_id}", 99))
-                target_val = float(request.form.get(f"target_{st_id}", 3.0))
                 is_act = 1 if request.form.get(f"active_{st_id}") else 0
-                previous = conn.execute("SELECT is_active FROM stations WHERE id=?", (st_id,)).fetchone()
+                previous = conn.execute("SELECT is_active,target_pi FROM stations WHERE id=?", (st_id,)).fetchone()
+                if previous and f'target_{st_id}' in request.form and float(request.form[f'target_{st_id}']) != previous['target_pi']:
+                    conn.rollback()
+                    conn.close()
+                    flash('Use station target history to record an effective reporting month and reason.', 'danger')
+                    return redirect(url_for('target_profile',kind='station',eid=st_id))
                 if previous:
                     record_flag_change(conn, "station", int(st_id), previous[0], is_act)
                 if st_name:
                     conn.execute(
-                        "UPDATE stations SET name = ?, group_name = ?, sort_order = ?, target_pi = ?, is_active = ? WHERE id = ?",
-                        (st_name, grp_name, sort_val, target_val, is_act, st_id))
+                        "UPDATE stations SET name = ?, group_name = ?, sort_order = ?, is_active = ? WHERE id = ?",
+                        (st_name, grp_name, sort_val, is_act, st_id))
             conn.commit()
             flash("Station settings and names updated successfully!", "success")
 
@@ -2633,7 +2648,10 @@ def team():
 
     session.setdefault('team_token', secrets.token_urlsafe(32))
     workspace = workspace_data(conn)
-    stations = conn.execute("SELECT * FROM stations ORDER BY sort_order ASC, name ASC").fetchall()
+    stations = [dict(r) for r in conn.execute("SELECT * FROM stations ORDER BY sort_order ASC, name ASC")]
+    target_today = date.today()
+    for station in stations:
+        station['target_pi'] = station_target(conn,station['id'],target_today.year,target_today.month,station['target_pi'])
     all_engineers = conn.execute(
         "SELECT e.*, s.name as station_name, s.target_pi as default_station_target FROM engineers e LEFT JOIN stations s ON e.station_id = s.id ORDER BY s.sort_order ASC, s.name ASC, e.formal_name ASC").fetchall()
     muted_techs = conn.execute("SELECT * FROM ignored_technicians ORDER BY username").fetchall()
@@ -2706,6 +2724,8 @@ def github_deploy():
 
 
 register_team_workspace(app, get_db)
+register_targets(app, get_db)
+register_incentives(app, get_db, monthly_dashboard_context, resolve_engineer_station, is_working_day_status)
 register_access(app, get_db)
 
 

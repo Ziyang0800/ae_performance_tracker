@@ -1,3 +1,4 @@
+from pi_targets import station_target, individual_target
 from staff_lifecycle import employment_in_month
 import io
 import os
@@ -245,11 +246,11 @@ def resolve_engineer_station(conn, engineer_id, fallback_station_id, rep_year, r
     """, (engineer_id, rep_year, rep_year, rep_month)).fetchone()
 
     if row:
-        return row["station_id"], row["station_name"], row["sort_order"], row["target_pi"], station_active(conn, row["station_id"], rep_year, rep_month)
+        return row["station_id"], row["station_name"], row["sort_order"], station_target(conn, row["station_id"], rep_year, rep_month, row["target_pi"]), station_active(conn, row["station_id"], rep_year, rep_month)
 
     fb = conn.execute("SELECT s.id as station_id, s.name as station_name, s.sort_order, s.target_pi, s.is_active FROM stations s WHERE s.id = ?", (fallback_station_id,)).fetchone()
     if fb:
-        return fb["station_id"], fb["station_name"], fb["sort_order"], fb["target_pi"], station_active(conn, fb["station_id"], rep_year, rep_month)
+        return fb["station_id"], fb["station_name"], fb["sort_order"], station_target(conn, fb["station_id"], rep_year, rep_month, fb["target_pi"]), station_active(conn, fb["station_id"], rep_year, rep_month)
     return None, "Unassigned", 99, 3.0, 1
 
 
@@ -2101,7 +2102,7 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
                     shift = e["shift_hours"] if e["shift_hours"] > 0 else 8.0
                     hrs = df_att_q[(df_att_q["clean_name"] == fn_norm) & (df_att_q["year"] == ym_y) & (df_att_q["month"] == ym_m)]["capped_hours"].sum() if not df_att_q.empty else 0.0
                     eff_d = hrs / shift
-                    ind_target = e["custom_target_pi"] if e["custom_target_pi"] is not None else st_target
+                    ind_target = individual_target(conn, e["id"], ym_y, ym_m, st_target, e["custom_target_pi"])
                     act_pi = round(units / eff_d, 1) if eff_d > 0 else 0.0
                     if eff_d > 0 and act_pi < ind_target:
                         just_txt = "Unjustifiable, no containment action required since already resigned." if is_resigned_mo else "Pending justification / containment action."
