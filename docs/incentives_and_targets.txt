@@ -2,7 +2,10 @@ MONTHLY INCENTIVES AND DATED P.I. TARGETS
 
 Reports > Performance incentives
 Choose a reporting month and optionally a station; Export Excel exports that
-same scope. Amounts are calculated estimates, not records of payments made.
+same scope, in dashboard station sequence. Output and mistake counts are
+assessed active-service counts for standard AEs. MECH LAB shows recorded
+monthly totals, independently of its fixed incentive. N/A means not assessed.
+Amounts are calculated estimates, not records of payments made.
 
 STANDARD RULE
 Quality >=98% AND overall weighted TAT >=90% earns RM100. Individual P.I.
@@ -18,6 +21,9 @@ reporting inactivity does not suppress this explicit incentive exception.
 AE role is still required; support/admin accounts do not receive AE incentives.
 
 ATTENDANCE AND PARTIAL MONTHS
+Staff with no employment overlap in the selected month are omitted even if
+imported RES/NW placeholders or stray activity remain. Employment gaps are
+omitted; earlier service months and rejoining months remain reportable.
 No working attendance means no award, including MECH LAB. A numeric working
 status and positive actual hours are required. Leave-only or zero-hour records
 do not count as working attendance. Standard AEs need attendance in an assessed

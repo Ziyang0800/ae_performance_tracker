@@ -34,8 +34,17 @@ def report(conn, year, month, summary, resolve_station, working_day):
     attendance={}
     for row in conn.execute('SELECT * FROM main.attendance WHERE year=? AND month=?',(year,month)):
         attendance.setdefault(key(row['formal_name']),[]).append(row)
+    recorded_output={str(user or '').strip().casefold():count for user,count in conn.execute('SELECT LOWER(TRIM(cal_by)),COUNT(*) FROM main.calibrations WHERE cal_year=? AND cal_month=? GROUP BY LOWER(TRIM(cal_by))',(year,month))}
+    recorded_mistakes={eid:count for eid,count in conn.execute('SELECT engineer_id,mistakes FROM main.quality_logs WHERE year=? AND month=?',(year,month))}
     rows=[]
     for e in conn.execute("SELECT e.* FROM main.engineers e JOIN staff_roles r ON r.engineer_id=e.id WHERE r.role='AE' ORDER BY e.formal_name"):
+        first=f'{year:04d}-{month:02d}-01'
+        last=f'{year:04d}-{month:02d}-{calendar.monthrange(year,month)[1]:02d}'
+        service=life.employment_in_month(conn,e['id'],year,month)
+        # Imported RES/NW placeholders (or stray activity) do not extend service.
+        # Rejoining in this month is retained by the lifecycle segment check.
+        if (service is not None and not service[0]) or (service is None and ((e['resigned_date'] and e['resigned_date']<first) or (e['joined_date'] and e['joined_date']>last))):
+            continue
         _,station,station_order,_,_=resolve_station(conn,e['id'],e['station_id'],year,month)
         # An exact normalised station identity, never a substring match on people.
         mech=re.sub(r'[^A-Z]','',station.upper()) in ('MECHLAB','MECLAB','MECHANICALLAB')
@@ -51,22 +60,16 @@ def report(conn, year, month, summary, resolve_station, working_day):
             if state in (('active','training') if mech else ('active',)):
                 worked.append(day)
         r=metrics.get(e['id'])
-        row=dict(engineer_id=e['id'],name=e['display_name'] or e['formal_name'],formal_name=e['formal_name'],station=station,quality=None,tat=None,pi=None,target=None,output=0,worked_days=len(worked),rule='MECH LAB fixed' if mech else 'Standard')
+        row=dict(engineer_id=e['id'],name=e['display_name'] or e['formal_name'],formal_name=e['formal_name'],station=station,quality=None,tat=None,pi=None,target=None,output=None,mistakes=None,worked_days=len(worked),rule='MECH LAB fixed' if mech else 'Standard')
         if r:
-            row.update(quality=r['quality_pct'] if r['total_units']>0 else None,tat=r['overall_tat_val'],pi=r['pi'] if r['total_hours']>0 else None,target=r['target_pi'],output=r['total_units'])
+            row.update(quality=r['quality_pct'] if r['total_units']>0 else None,tat=r['overall_tat_val'],pi=r['pi'] if r['total_hours']>0 else None,target=r['target_pi'],output=r['total_units'],mistakes=r['mistakes'])
+        if mech:
+            row.update(output=recorded_output.get(str(e['username'] or '').strip().casefold(),0),mistakes=recorded_mistakes.get(e['id'],0))
         result=awards(row['quality'],row['tat'],row['pi'],row['target'],attended=bool(worked),mech=mech,no_activity=bool(r and (r['total_units']==0 or r['overall_tat_val'] is None)))
         if worked and not mech and not report_eligible(conn,e['id'],year,month):
             result=dict(qt_award=0,pi_award=0,fixed_award=0,total=0,pending=False,reason='Not eligible — outside assessed reporting scope')
         if not worked and service_attendance and not mech:
             result['reason']='Not eligible — no active-service attendance (training only)'
-        if not worked:
-            first=f'{year:04d}-{month:02d}-01'
-            last=f'{year:04d}-{month:02d}-{calendar.monthrange(year,month)[1]:02d}'
-            # Keep a useful audit row for this month, but omit staff whose service
-            # ended before it and who have neither attendance nor assessed data.
-            service=life.employment_in_month(conn,e['id'],year,month)
-            if not r and not attendance.get(key(e['formal_name'])) and ((service is not None and not service[0]) or (service is None and ((e['resigned_date'] and e['resigned_date']<first) or (e['joined_date'] and e['joined_date']>last)))):
-                continue
         row.update(result)
         row['station_sort_order']=station_order
         rows.append(row)
@@ -101,23 +104,27 @@ def register(app, get_db, monthly_context, resolve_station, working_day):
     def export_incentives():
         data=context()
         wb=Workbook();ws=wb.active;ws.title='Performance incentives'
-        ws.append(['Period','AE','Station','Rule','Quality %','TAT %','Actual P.I.','Target P.I.','Quality + TAT (RM)','P.I. (RM)','MECH fixed (RM)','Calculated amount (RM)','Status / reason'])
+        ws.append(['Period','AE','Station','Rule','Output','Mistakes','Quality %','TAT %','Actual P.I.','Target P.I.','Quality + TAT (RM)','P.I. (RM)','MECH fixed (RM)','Calculated amount (RM)','Status / reason'])
         for r in data['rows']:
-            ws.append([data['period'],r['formal_name'],r['station'],r['rule'],r['quality'],r['tat'],r['pi'],r['target'],r['qt_award'],r['pi_award'],r['fixed_award'],r['total'],('Needs review — ' if r['pending'] else '')+r['reason']])
+            ws.append([data['period'],r['formal_name'],r['station'],r['rule'],r['output'],r['mistakes'],r['quality'],r['tat'],r['pi'],r['target'],r['qt_award'],r['pi_award'],r['fixed_award'],r['total'],('Needs review — ' if r['pending'] else '')+r['reason']])
             # Names/reasons are text, even if an imported value starts with '='.
-            for col in (1,2,3,4,13): ws.cell(ws.max_row,col).data_type='s'
-        ws.append(['Total confirmed components',None,None,None,None,None,None,None,None,None,None,data['total'],f"{data['pending']} row(s) need review"])
+            for col in (1,2,3,4,15): ws.cell(ws.max_row,col).data_type='s'
+        total_row=[None]*15
+        total_row[0]='Total confirmed components';total_row[13]=data['total'];total_row[14]=f"{data['pending']} row(s) need review"
+        ws.append(total_row)
         for cell in ws[1]: cell.font=Font(color='FFFFFF',bold=True);cell.fill=PatternFill('solid',fgColor='174A8B');cell.alignment=Alignment(horizontal='center',vertical='center',wrap_text=True)
-        for col in 'ABCDEFGHIJKLM': ws.column_dimensions[col].width=18
-        ws.column_dimensions['B'].width=40;ws.column_dimensions['M'].width=60
+        for col in 'ABCDEFGHIJKLMNO': ws.column_dimensions[col].width=18
+        ws.column_dimensions['B'].width=40;ws.column_dimensions['O'].width=60
         for row in ws.iter_rows(min_row=2):
             for cell in row:
-                cell.alignment=Alignment(horizontal='left' if cell.column in (2,3,4,13) else 'center',vertical='center',wrap_text=True)
-                if cell.column in (9,10,11,12): cell.number_format='"RM "0.00'
-        ws.freeze_panes='D2';ws.auto_filter.ref=f'A1:M{max(1,ws.max_row-1)}'
+                cell.alignment=Alignment(horizontal='left' if cell.column in (2,3,4,15) else 'center',vertical='center',wrap_text=True)
+                if cell.column in (11,12,13,14): cell.number_format='"RM "0.00'
+        ws.freeze_panes='D2';ws.auto_filter.ref=f'A1:O{max(1,ws.max_row-1)}'
         rules=wb.create_sheet('Rules & scope')
         for text in ('Calculated monthly incentive; not a payment record.','Quality >= 98% AND TAT >= 90%: RM100. Individual P.I. >= applicable monthly target: RM50.','MECH LAB: fixed RM150 with recorded attendance during service, including training.','No attendance: ineligible. Training-only standard service: ineligible.','Partial active months use assessed results and fixed amounts without prorating.','Blank component amounts require review. No eligible activity does not earn that component.','Existing KPI rounding and TAT exceptions apply. Historical targets follow effective reporting months.','Total includes confirmed components only; pending components are not assumed to be zero awards.'):
             rules.append([text])
         rules.column_dimensions['A'].width=120
+        rules.append(['Standard AE output and mistakes are assessed active-service counts. MECH LAB counts are recorded monthly totals; its fixed award is independent of KPI results. Blank counts mean not assessed.'])
+        rules.append(['Staff with no employment overlap in the reporting month are omitted, including where imported RES/NW placeholders remain. Earlier employed months remain reportable.'])
         stream=BytesIO();wb.save(stream);stream.seek(0)
         return send_file(stream,as_attachment=True,download_name=f'AE_Incentives_{data["period"]}.xlsx',mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')

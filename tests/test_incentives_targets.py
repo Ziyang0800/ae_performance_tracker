@@ -144,8 +144,8 @@ class IncentiveTargetTests(unittest.TestCase):
         response=self.client.get('/export_incentives?period=2026-11')
         self.assertEqual(response.status_code,200)
         ws=openpyxl.load_workbook(io.BytesIO(response.data))['Performance incentives']
-        self.assertEqual(ws.cell(2,8).value,4)
-        self.assertEqual(ws.cell(2,12).value,report['total'])
+        self.assertEqual(ws.cell(2,10).value,4)
+        self.assertEqual(ws.cell(2,14).value,report['total'])
         monthly=self.client.get('/export_excel?period=2026-11')
         ws=openpyxl.load_workbook(io.BytesIO(monthly.data))['P.I. & Quality Summary']
         self.assertEqual(ws.cell(2,9).value,4)
@@ -169,6 +169,43 @@ class IncentiveTargetTests(unittest.TestCase):
         response=self.client.get('/export_incentives?period=2026-11')
         ws=openpyxl.load_workbook(io.BytesIO(response.data)).active
         self.assertEqual([ws.cell(i,2).value for i in (2,3)],expected)
+
+    def test_output_and_mistakes_match_assessed_report_and_excel(self):
+        row=self.rows('2026-10')[0]
+        self.assertEqual((row['output'],row['mistakes']),(4,1))
+        response=self.client.get('/export_incentives?period=2026-10')
+        ws=openpyxl.load_workbook(io.BytesIO(response.data)).active
+        self.assertEqual((ws.cell(2,5).value,ws.cell(2,6).value),(4,1))
+        html=self.client.get('/incentives?period=2026-10').data
+        self.assertIn(b'<th>Output</th><th>Mistakes</th>',html)
+
+    def test_departed_staff_placeholders_do_not_extend_monthly_service(self):
+        with self.connection() as conn:
+            conn.execute("UPDATE engineers SET resigned_date='2026-10-31' WHERE id=1")
+            conn.execute("UPDATE attendance SET raw_status='RES',actual_hours=0,capped_hours=0 WHERE month=11")
+            conn.execute("INSERT INTO attendance(formal_name,day,month,year,raw_status,actual_hours,capped_hours) VALUES ('Test Engineer',30,11,2026,'NW',0,0)")
+        before=self.snapshot()
+        self.assertEqual(self.rows('2026-11'),[])
+        self.assertEqual(len(self.rows('2026-10')),1)
+        self.assertEqual(before,self.snapshot())
+
+    def test_employment_gap_is_omitted_but_rejoining_month_is_retained(self):
+        with self.connection() as conn:
+            conn.execute("UPDATE engineers SET joined_date='2026-10-01',resigned_date='2026-10-31' WHERE id=1")
+            conn.row_factory=sqlite3.Row
+            life.begin_management(conn,1)
+            life.add_event(conn,1,'rejoin','2026-12-10',{'status':'active'},'Rejoining')
+            life.rebuild(conn,1)
+        self.assertEqual(self.rows('2026-11'),[])
+        self.assertEqual(len(self.rows('2026-12')),1)
+
+    def test_mech_counts_are_recorded_totals_without_changing_fixed_award(self):
+        with self.connection() as conn:
+            station=conn.execute("INSERT INTO stations(name,target_pi,is_active) VALUES ('MECH LAB',24,0)").lastrowid
+            conn.execute('UPDATE engineers SET station_id=? WHERE id=1',(station,))
+            conn.execute('UPDATE engineer_station_history SET station_id=? WHERE engineer_id=1',(station,))
+        row=self.rows('2026-10')[0]
+        self.assertEqual((row['output'],row['mistakes'],row['total']),(4,1,150))
 
 
 if __name__=='__main__': unittest.main()
