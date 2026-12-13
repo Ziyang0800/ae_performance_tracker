@@ -88,7 +88,7 @@ def reset_url(origin, token):
 
 
 def valid_password(password):
-    return isinstance(password, str) and 15 <= len(password) <= 128
+    return isinstance(password, str) and 12 <= len(password) <= 128
 
 
 def verify_password(stored, password):
@@ -247,7 +247,7 @@ def register_access(app, get_db):
             token = request.form.get('token','')
             password = request.form.get('password','')
             if not valid_password(password) or password != request.form.get('confirmation'):
-                error = 'Use 15–128 characters and enter the same password twice.'
+                error = 'Use 12–128 characters and enter the same password twice.'
             else:
                 with closing(get_db()) as conn:
                     with conn:

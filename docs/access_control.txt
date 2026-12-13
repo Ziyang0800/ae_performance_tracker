@@ -5,7 +5,7 @@ Manager username: markmich
 
 Only these two accounts are supported. Staff profiles do not create logins.
 Passwords use Argon2id hashes and cannot be read back. Use a passphrase of
-15-128 characters. There is no public registration or email delivery service.
+12-128 characters. There is no public registration or email delivery service.
 
 FIRST SETUP (PythonAnywhere Bash console, existing database)
   cd /home/nkw/ae_performance_tracker

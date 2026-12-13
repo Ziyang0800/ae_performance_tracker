@@ -127,6 +127,17 @@ class AccessTests(unittest.TestCase):
             stored=conn.execute('SELECT password_hash FROM access_users WHERE id=?',(self.manager,)).fetchone()[0]
         self.assertTrue(HASHER.verify(stored,'Another synthetic passphrase 2026!'))
 
+    def test_password_minimum_is_twelve_characters(self):
+        token=self.token(self.manager,'setup')
+        response=self.reset(token,'a'*11)
+        self.assertIn('Use 12–128 characters',response.get_data(as_text=True))
+        response=self.reset(token,'a'*129)
+        self.assertIn('Use 12–128 characters',response.get_data(as_text=True))
+        self.assertEqual(self.reset(token,'Synthetic12!').status_code,302)
+        with self.connection() as conn:
+            stored=conn.execute('SELECT password_hash FROM access_users WHERE id=?',(self.manager,)).fetchone()[0]
+        self.assertTrue(HASHER.verify(stored,'Synthetic12!'))
+
     def test_owner_only_management_requires_password_and_csrf(self):
         self.login('markmich')
         self.assertEqual(self.client.get('/access').status_code,403)
