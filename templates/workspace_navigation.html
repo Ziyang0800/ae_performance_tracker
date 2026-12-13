@@ -1,6 +1,6 @@
 {% set team_view = request.args.get('view', 'staff') %}
 {% set team_labels = {'staff':'Staff roster','timeline':'Employment timeline','stations':'Stations & groups','kpi':'KPI targets','muted':'Muted technicians','display':'Display preferences'} %}
-{% set section = 'Settings' if request.endpoint == 'access_manage' or (request.endpoint == 'team' and team_view == 'display') else 'Team' if request.endpoint in ['team','target_profile'] else 'Reports' if request.endpoint in ['history','analytics','incentive_report'] else 'Data' if request.endpoint in ['upload','upload_inspect','upload_confirm','upload_cancel'] else 'Dashboard' %}
+{% set section = 'Settings' if request.endpoint == 'access_manage' or (request.endpoint == 'team' and team_view == 'display') else 'Team' if request.endpoint in ['team','target_profile'] else 'Reports' if request.endpoint in ['history','analytics','incentive_report','tat_adjustment_review'] else 'Data' if request.endpoint in ['upload','upload_inspect','upload_confirm','upload_cancel'] else 'Dashboard' %}
 {% macro menu(label, entries) %}
 <div class="nav-item dropdown" data-nav-section="{{ label }}">
     <button class="nav-link dropdown-toggle{{ ' active' if section == label }}" type="button" data-bs-toggle="dropdown" aria-expanded="false">{{ label }}</button>
@@ -17,7 +17,7 @@
     <div class="collapse navbar-collapse" id="mainNavigation">
         <div class="navbar-nav ms-auto">
             <a class="nav-link{{ ' active' if section == 'Dashboard' }}" href="{{ url_for('dashboard') }}"{% if section == 'Dashboard' %} aria-current="page"{% endif %}>Dashboard</a>
-            {{ menu('Reports', [('Staff & Station History',url_for('history'),request.endpoint == 'history'),('Analytics & Trends',url_for('analytics'),request.endpoint == 'analytics'),('Performance incentives',url_for('incentive_report'),request.endpoint == 'incentive_report')]) }}
+            {{ menu('Reports', [('Staff & Station History',url_for('history'),request.endpoint in ['history','tat_adjustment_review']),('Analytics & Trends',url_for('analytics'),request.endpoint == 'analytics'),('Performance incentives',url_for('incentive_report'),request.endpoint == 'incentive_report')]) }}
             {{ menu('Team', [('Staff roster',url_for('team',view='staff'),request.endpoint == 'team' and team_view == 'staff'),('Employment timeline',url_for('team',view='timeline'),request.endpoint == 'team' and team_view == 'timeline'),('Stations & groups',url_for('team',view='stations'),request.endpoint == 'team' and team_view == 'stations'),('KPI targets',url_for('team',view='kpi'),request.endpoint == 'team' and team_view == 'kpi'),('Muted technicians',url_for('team',view='muted'),request.endpoint == 'team' and team_view == 'muted')]) }}
             {{ menu('Data', [('Import data',url_for('upload'),section == 'Data')]) }}
             {% set settings = [('Display preferences',url_for('team',view='display'),request.endpoint == 'team' and team_view == 'display')] %}

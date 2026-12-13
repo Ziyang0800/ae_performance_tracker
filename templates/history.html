@@ -432,9 +432,9 @@
             </div>
             <div class="modal-footer bg-light">
                 <small class="text-muted me-auto">
-                    Formula: Weighted avg of active categories: ETE (15%), NEW (35%), PSC_EXT (35%), PSC_INT (15%).
+                    Apply requires selecting exact units and recording a justification. Formula: Weighted avg of active categories: ETE (15%), NEW (35%), PSC_EXT (35%), PSC_INT (15%).
                 </small>
-                <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+                <button type="button" class="btn btn-primary btn-sm" onclick="openTatApplication()">Review units &amp; apply scenario</button><button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
             </div>
         </div>
     </div>
@@ -785,6 +785,7 @@
 
         function initSimulation() {
             simLedgerData = simHistory.map(row => ({
+                year: row.year, month: row.month,
                 period_label: row.period_label,
                 tat: row.tat,
                 tat_num: row.tat_num,
@@ -815,6 +816,13 @@
             simState = JSON.parse(JSON.stringify(activeSimMonth.cats));
             renderSimulationControls();
             calculateSimulation();
+        }
+
+        function openTatApplication() {
+            if (!activeSimMonth) return;
+            const params = new URLSearchParams({period: `${activeSimMonth.year}-${String(activeSimMonth.month).padStart(2,'0')}`});
+            Object.entries(simState).forEach(([label, category]) => params.set(label.toUpperCase(),category.met));
+            location.assign('{{ url_for("tat_adjustment_review",eid=profile.id) if profile and profile.id else "" }}?'+params);
         }
 
         function renderSimulationControls() {

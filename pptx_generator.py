@@ -363,7 +363,7 @@ def add_kpi_scorecard_slide(prs, conn, year, month):
 
         if active_ae_usernames:
             placeholders = ",".join(["?"] * len(active_ae_usernames))
-            q_cals = f"SELECT cal_by, category, mos, sender_dept, model_id FROM calibrations WHERE cal_year = ? AND cal_month = ? AND LOWER(TRIM(cal_by)) IN ({placeholders})"
+            q_cals = f"SELECT id, cal_by, category, mos, sender_dept, model_id FROM calibrations WHERE cal_year = ? AND cal_month = ? AND LOWER(TRIM(cal_by)) IN ({placeholders})"
             df_c = pd.read_sql(q_cals, conn, params=[y_num, m_num] + active_ae_usernames)
             df_c = with_tat_status(conn, df_c, y_num, m_num)
         else:
@@ -1528,7 +1528,7 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
     df_cals_q = pd.DataFrame()
     for (cy, cm) in quarter_months:
         df_m = pd.read_sql(
-            "SELECT service_id, model_id, serial_no, cal_date, cal_day, cal_month, cal_year, cal_by, category, mos, sender_dept FROM calibrations WHERE cal_year = ? AND cal_month = ?",
+            "SELECT id, service_id, model_id, serial_no, cal_date, cal_day, cal_month, cal_year, cal_by, category, mos, sender_dept FROM calibrations WHERE cal_year = ? AND cal_month = ?",
             conn, params=[cy, cm]
         )
         if not df_m.empty:
@@ -1958,7 +1958,7 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
         if active_ae_usernames:
             placeholders = ",".join(["?"] * len(active_ae_usernames))
             df_m_cals = pd.read_sql(
-                f"SELECT LOWER(TRIM(cal_by)) as cal_by_clean, category, mos, sender_dept, model_id FROM calibrations WHERE cal_year = ? AND cal_month = ? AND LOWER(TRIM(cal_by)) IN ({placeholders})",
+                f"SELECT id, LOWER(TRIM(cal_by)) as cal_by_clean, category, mos, sender_dept, model_id FROM calibrations WHERE cal_year = ? AND cal_month = ? AND LOWER(TRIM(cal_by)) IN ({placeholders})",
                 conn, params=[y_num, m_num] + active_ae_usernames
             )
         else:

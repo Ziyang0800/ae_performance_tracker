@@ -1,0 +1,56 @@
+APPLYING A TAT SIMULATOR SCENARIO
+
+Open Staff & Station History, select an AE, then open the TAT simulator.
+Choose a month and adjust category counts. Review units & apply scenario opens
+a review page for that exact AE/month. It never chooses records automatically.
+
+Select the specific unit(s) to mark Met or Late. The page shows Calibration ID,
+Service ID, model, serial number, reporting date, original imported MOS and the
+current effective assessment. Category counts must match the simulator scenario.
+Enter a factual justification with a supporting reference, select Review impact,
+then confirm Apply reviewed changes. Only the explicitly reviewed units change.
+
+Saved adjustments recalculate effective TAT on Dashboard, AE/station History,
+Analytics, monthly/quarterly Excel and PowerPoint, and calculated incentives.
+Output, quality, attendance, fractional-day calculations, target histories,
+rounding and the fiscal calendar are unchanged. No incentive is marked paid.
+
+MXG/VXG/XSG REMAINS A SEPARATE SHARED RULE
+The shared rule for SMA100A, SMBV100A, SMIQ03B and SMU200A retains priority,
+using each AE's station assignment for the reporting month. Covered units
+remain Met while the rule applies. The Apply workflow rejects marking those
+units Late. A unit adjustment does not edit, disable or replace this rule.
+
+AUDIT AND REVERSALS
+Each save records AE, reporting month, exact calibration IDs, original source
+snapshots, previous effective assessments, new unit assessments, justification,
+operator and UTC timestamp. The stored before/after TAT is an audit of the save,
+not a frozen KPI snapshot. History remains visible on the review page.
+Choose Use original rules and provide a new justification to clear a unit
+adjustment. Earlier entries are retained and marked as superseded.
+Imported calibrations.mos is never overwritten. Unit exports show imported MOS,
+effective TAT, station-exception status and unit-adjustment justification separately.
+Quarterly calculation audit exports identify the unit adjustment and reason too.
+
+SAFETY OF THE REVIEW
+Saving requires a signed preview that expires after 15 minutes and belongs to
+the signed-in operator. It is tied to the AE/month, reviewed units, source
+fingerprints, rule state, current adjustment history and justification. Changed
+sources or rules require a new preview. Duplicate submission is rejected.
+The batch and all unit events save in one transaction or roll back together.
+Normal login, session expiry and CSRF protection apply to the new routes.
+Only assessed units in the selected reporting scope are available; training
+records excluded by the existing lifecycle rules cannot be selected.
+
+REIMPORTS
+Adjustments are tied to exact source records, including their imported values.
+Changed or replaced imports do not inherit a previous adjustment automatically.
+The original adjustment remains in the audit history; changed/missing source
+records are labelled for review. Review the replacement units before applying a
+fresh adjustment. The reusable MXG/VXG/XSG rule continues to evaluate new imports.
+
+DEPLOYMENT
+Back up the live SQLite database first. The update adds tat_adjustment_batches
+and tat_adjustment_units only. No real adjustment is seeded during deployment;
+all existing MOS values and settings remain stored. Pull Git without force and
+reload the existing PythonAnywhere application via its Web panel.

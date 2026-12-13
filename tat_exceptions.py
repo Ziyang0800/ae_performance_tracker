@@ -2,6 +2,7 @@
 import json
 import re
 import pandas as pd
+from tat_adjustments import apply_unit_adjustments
 
 STATION = 'MXG/VXG/XSG'
 DEFAULT_MODELS = ['SMA100A', 'SMBV100A', 'SMIQ03B', 'SMU200A']
@@ -57,6 +58,7 @@ def with_tat_status(conn, frame, year=None, month=None):
     result = frame.copy()
     result['tat_mos'] = result['mos']
     result['tat_exception'] = False
+    result = apply_unit_adjustments(conn, result)
     rule = get_rule(conn)
     if result.empty or not rule or not rule['enabled']:
         return result
@@ -104,9 +106,14 @@ def annotate_export(conn, frame, username=None):
         'mos': (frame['TAT Status (MOS)'] == 'Met').astype(int),
         'model_id': frame['Model ID'], 'cal_year': frame['Year'], 'cal_month': frame['Month'],
         'cal_by': frame['Calibrated By'] if 'Calibrated By' in frame else username})
+    if 'Calibration ID' in frame:
+        inputs['id'] = frame['Calibration ID']
     effective = with_tat_status(conn, inputs)
     frame = frame.copy()
     frame['Effective TAT Status'] = effective['tat_mos'].map({1: 'Met', 0: 'Late'})
     frame['TAT Exception Applied'] = effective['tat_exception'].map({True: 'Yes', False: 'No'})
+    frame['Unit TAT Adjustment Applied'] = effective['tat_adjustment_applied'].map({True: 'Yes', False: 'No'})
+    frame['Unit TAT Adjustment Justification'] = effective['tat_adjustment_reason'].map(lambda value: "'"+value if value.startswith(('=', '+', '-', '@')) else value)
+    frame['Unit TAT Adjustment Needs Review'] = effective['tat_adjustment_stale'].map({True: 'Yes', False: 'No'})
     from staff_lifecycle import annotate_activity
     return annotate_activity(conn, frame, username)

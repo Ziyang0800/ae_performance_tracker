@@ -1,3 +1,4 @@
+from tat_adjustments import init_adjustments, register as register_tat_adjustments
 from pi_targets import init_targets, station_target, individual_target, register as register_targets
 from incentives import register as register_incentives
 from access_control import init_access, register_access
@@ -310,6 +311,7 @@ def migrate_and_clean_database():
         cur.execute("CREATE INDEX IF NOT EXISTS idx_cal_period_user ON calibrations(cal_year, cal_month, cal_by);")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_att_period_name ON attendance(year, month, formal_name);")
 
+        init_adjustments(conn)
         init_targets(conn)
         init_access(conn)
         init_lifecycle(conn)
@@ -474,7 +476,7 @@ def monthly_dashboard_context(period=None):
     eligible_staff.sort(key=lambda x: (x["station_sort_order"], x["station_name"], x["formal_name"]))
     clean_usernames = [s["username_clean"] for s in eligible_staff]
 
-    q_cal_all = f"SELECT LOWER(TRIM(cal_by)) as cal_by_clean, cal_day, category, mos, model_id FROM calibrations WHERE LOWER(TRIM(cal_by)) IN ({','.join(['?'] * len(clean_usernames))}) AND cal_month = ? AND cal_year = ?"
+    q_cal_all = f"SELECT id, LOWER(TRIM(cal_by)) as cal_by_clean, cal_day, category, mos, model_id FROM calibrations WHERE LOWER(TRIM(cal_by)) IN ({','.join(['?'] * len(clean_usernames))}) AND cal_month = ? AND cal_year = ?"
     df_cal_all = pd.read_sql(q_cal_all, conn, params=clean_usernames + [rep_month, rep_year])
     df_cal_all = with_tat_status(conn, df_cal_all, rep_year, rep_month)
 
@@ -757,7 +759,7 @@ def export_excel():
     all_engineers = [e for e in keep_engineers(conn, all_engineers, y, m)
                      if report_eligible(conn, e["id"], y, m)]
     df_cals = pd.read_sql(
-        "SELECT LOWER(TRIM(cal_by)) as cal_by_clean, category, mos, cal_day, model_id FROM calibrations WHERE cal_year = ? AND cal_month = ?",
+        "SELECT id, LOWER(TRIM(cal_by)) as cal_by_clean, category, mos, cal_day, model_id FROM calibrations WHERE cal_year = ? AND cal_month = ?",
         conn, params=[y, m])
     df_cals = with_tat_status(conn, df_cals, y, m)
     u_map = df_cals["cal_by_clean"].value_counts().to_dict() if not df_cals.empty else {}
@@ -905,7 +907,7 @@ def export_engineer_calibrations(eng_id):
             cal_year as [Year],
             category as [Category], 
             CASE WHEN mos = 1 THEN 'Met' ELSE 'Late' END as [TAT Status (MOS)], 
-            sender_dept as [Sender Dept]
+            sender_dept as [Sender Dept], id as [Calibration ID]
         FROM calibrations 
         WHERE LOWER(TRIM(cal_by)) = LOWER(TRIM(?)) 
         ORDER BY cal_date DESC, id DESC
@@ -1002,7 +1004,7 @@ def export_station_calibrations(station_name):
             e.formal_name as [Engineer Name],
             c.category as [Category], 
             CASE WHEN c.mos = 1 THEN 'Met' ELSE 'Late' END as [TAT Status (MOS)], 
-            c.sender_dept as [Sender Dept]
+            c.sender_dept as [Sender Dept], c.id as [Calibration ID]
         FROM calibrations c
         LEFT JOIN engineers e ON LOWER(TRIM(c.cal_by)) = LOWER(TRIM(e.username))
         WHERE e.id IN (
@@ -1136,7 +1138,7 @@ def calculate_quarterly_engine(conn, selected_quarter):
         df_c = pd.DataFrame()
         for (cy, cm) in months_list:
             df_m = pd.read_sql(
-                "SELECT service_id, model_id, serial_no, cal_date, cal_day, cal_month, cal_year, cal_by, category, mos FROM calibrations WHERE cal_year = ? AND cal_month = ?",
+                "SELECT id, service_id, model_id, serial_no, cal_date, cal_day, cal_month, cal_year, cal_by, category, mos FROM calibrations WHERE cal_year = ? AND cal_month = ?",
                 conn, params=[cy, cm])
             if not df_m.empty:
                 df_c = pd.concat([df_c, df_m], ignore_index=True)
@@ -1282,6 +1284,8 @@ def calculate_quarterly_engine(conn, selected_quarter):
                         r["service_id"], r["model_id"], r["serial_no"], r["cal_date"],
                         r["cal_month"], r["cal_year"], r["cal_by"], r["category"],
                         "Met" if r["mos"] == 1 else "Late", grp, st_nm,
+                        r['id'], 'Yes' if r['tat_adjustment_applied'] else 'No',
+                        ("'"+r['tat_adjustment_reason']) if r['tat_adjustment_reason'].startswith(('=','+','-','@')) else r['tat_adjustment_reason'],
                         "Met" if r["tat_mos"] == 1 else "Late", "Yes" if r["tat_exception"] else "No"
                     ])
 
@@ -1431,7 +1435,7 @@ def analytics():
     roster_usernames = {clean_username(e["username"]) for e in active_engineers if
                         clean_username(e["username"]) and clean_username(e["username"]) not in muted_users}
 
-    df_cals_all = pd.read_sql("SELECT category, mos, cal_by, cal_year, cal_month, model_id FROM calibrations", conn)
+    df_cals_all = pd.read_sql("SELECT id, category, mos, cal_by, cal_year, cal_month, model_id FROM calibrations", conn)
     df_cals_all = with_tat_status(conn, df_cals_all)
     if not df_cals_all.empty:
         df_cals_all["clean_by"] = df_cals_all["cal_by"].astype(str).str.strip().str.lower()
@@ -1690,7 +1694,7 @@ def export_quarterly_data():
 
     ws_cal = wb.create_sheet(title="Calibrations Breakdown")
     ws_cal.append(["Service ID", "Model ID", "Serial No", "Cal Date", "Month", "Year", "CalBy", "Category", "MOS",
-                   "Assigned Group", "AE Station", "Effective TAT Status", "TAT Exception Applied"])
+                   "Assigned Group", "AE Station", "Calibration ID", "Unit TAT Adjustment Applied", "Unit TAT Adjustment Justification", "Effective TAT Status", "TAT Exception Applied"])
     for c_i in range(1, ws_cal.max_column + 1):
         c = ws_cal.cell(row=1, column=c_i)
         c.fill, c.font, c.alignment = sub_fill, white_font, center
@@ -1830,7 +1834,7 @@ def history():
                 periods.append({"yr": pair[0], "mo": pair[1]})
 
     df_cals_all = pd.read_sql(
-        "SELECT LOWER(TRIM(cal_by)) as cal_by_clean, category, mos, cal_year, cal_month, model_id FROM calibrations", conn)
+        "SELECT id, LOWER(TRIM(cal_by)) as cal_by_clean, category, mos, cal_year, cal_month, model_id FROM calibrations", conn)
     df_cals_all = with_tat_status(conn, df_cals_all)
     df_att_all = pd.read_sql("SELECT formal_name, year, month, capped_hours FROM attendance", conn)
     if not df_att_all.empty:
@@ -2727,6 +2731,7 @@ register_team_workspace(app, get_db)
 register_targets(app, get_db)
 register_incentives(app, get_db, monthly_dashboard_context, resolve_engineer_station, is_working_day_status)
 register_access(app, get_db)
+register_tat_adjustments(app, get_reporting_db, TAT_CATEGORIES)
 
 
 if __name__ == "__main__":

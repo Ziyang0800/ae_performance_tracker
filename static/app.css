@@ -137,3 +137,5 @@ body:not([data-page="team"]) .card.shadow-sm { box-shadow: 0 2px 8px #17355906 !
 @media print {.workspace-breadcrumb {display:none;}}
 
 .incentive-table th,.incentive-table td{padding:16px 12px;text-align:center;white-space:nowrap}.incentive-table th:first-child,.incentive-table td:first-child,.incentive-table th:last-child,.incentive-table td:last-child{text-align:left;white-space:normal;min-width:180px}.incentive-table thead th{background:#edf3fa;color:#284b70;font-size:.82rem}.incentive-table td:last-child{min-width:240px}
+
+.tat-unit-review{max-height:520px}.tat-unit-review thead th{position:sticky;top:0;z-index:1;background:#edf3fa;color:#25486e}.tat-unit-review td,.tat-unit-review th{padding:14px 12px;font-size:.85rem}.tat-unit-review select{min-width:185px}
