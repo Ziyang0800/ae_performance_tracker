@@ -36,7 +36,7 @@ def report(conn, year, month, summary, resolve_station, working_day):
         attendance.setdefault(key(row['formal_name']),[]).append(row)
     rows=[]
     for e in conn.execute("SELECT e.* FROM main.engineers e JOIN staff_roles r ON r.engineer_id=e.id WHERE r.role='AE' ORDER BY e.formal_name"):
-        _,station,_,_,_=resolve_station(conn,e['id'],e['station_id'],year,month)
+        _,station,station_order,_,_=resolve_station(conn,e['id'],e['station_id'],year,month)
         # An exact normalised station identity, never a substring match on people.
         mech=re.sub(r'[^A-Z]','',station.upper()) in ('MECHLAB','MECLAB','MECHANICALLAB')
         worked=[]
@@ -68,7 +68,9 @@ def report(conn, year, month, summary, resolve_station, working_day):
             if not r and not attendance.get(key(e['formal_name'])) and ((service is not None and not service[0]) or (service is None and ((e['resigned_date'] and e['resigned_date']<first) or (e['joined_date'] and e['joined_date']>last)))):
                 continue
         row.update(result)
+        row['station_sort_order']=station_order
         rows.append(row)
+    rows.sort(key=lambda r:(r['station_sort_order'],r['station'],r['formal_name']))
     return rows
 
 
@@ -86,7 +88,7 @@ def register(app, get_db, monthly_context, resolve_station, working_day):
             calculated=monthly_context(period)
             summary=calculated['summary'] if (calculated['rep_year'],calculated['rep_month'])==(when.year,when.month) else []
             rows=report(conn,when.year,when.month,summary,resolve_station,working_day)
-        stations=sorted({r['station'] for r in rows})
+        stations=list(dict.fromkeys(r['station'] for r in rows))
         station=request.args.get('station','')
         if station: rows=[r for r in rows if r['station']==station]
         return dict(rows=rows,period=period,periods=periods,stations=stations,station=station,total=sum(r['total'] for r in rows),pending=sum(r['pending'] for r in rows),label=when.strftime('%B %Y'))

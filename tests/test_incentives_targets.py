@@ -156,5 +156,19 @@ class IncentiveTargetTests(unittest.TestCase):
         self.assertEqual(self.client.get('/history?mode=station&target=PNA').status_code,200)
         self.assertEqual(self.client.get('/incentives?period=2026-13').status_code,400)
 
+    def test_incentive_and_excel_order_follow_dashboard_station_sequence(self):
+        with self.connection() as conn:
+            conn.execute("INSERT INTO engineers(id,formal_name,username,station_id,shift_hours,activation_date) VALUES (2,'Alpha Engineer','alpha.ae',?,8,'2026-10-01')",(self.station_a,))
+            conn.execute("INSERT INTO staff_roles VALUES (2,'AE')")
+            conn.execute("INSERT INTO attendance(formal_name,day,month,year,raw_status,actual_hours,capped_hours) VALUES ('Alpha Engineer',1,11,2026,'8',8,8)")
+            conn.execute('UPDATE stations SET sort_order=1 WHERE id=?',(self.station_b,))
+            conn.execute('UPDATE stations SET sort_order=99 WHERE id=?',(self.station_a,))
+        expected=[r['formal_name'] for r in self.context()['summary']]
+        self.assertEqual(expected,['Test Engineer','Alpha Engineer'])
+        self.assertEqual([r['formal_name'] for r in self.rows()],expected)
+        response=self.client.get('/export_incentives?period=2026-11')
+        ws=openpyxl.load_workbook(io.BytesIO(response.data)).active
+        self.assertEqual([ws.cell(i,2).value for i in (2,3)],expected)
+
 
 if __name__=='__main__': unittest.main()
