@@ -87,7 +87,7 @@
                 📥 Export Station Calibrations (.xlsx)
             </a>
             {% endif %}
-        </div>{% if mode == 'engineer' and profile.id %}<button type="button" class="btn btn-primary btn-sm simulator-launch" data-bs-toggle="modal" data-bs-target="#tatSimModal">TAT simulator ↗</button>{% endif %}
+        </div>{% if mode == 'engineer' and profile.id %}<a class="btn btn-outline-primary btn-sm" href="{{ url_for('tat_adjustment_history',eid=profile.id) }}">Saved TAT adjustments</a><button type="button" class="btn btn-primary btn-sm simulator-launch" data-bs-toggle="modal" data-bs-target="#tatSimModal">TAT simulator ↗</button>{% endif %}
 </div>
 
 <!-- 1. PROFILE & SCORECARD -->

@@ -151,8 +151,49 @@ def validate_changes(state,data,categories):
     return changes,reason,after
 
 
-def register(app,get_reporting_db,categories):
+def audit_history(conn,eid,period=None):
+    from reporting_policy import report_eligible
+    query='SELECT * FROM tat_adjustment_batches WHERE engineer_id=?'
+    params=[eid]
+    if period:
+        query+=' AND period=?';params.append(period)
+    history=[dict(r) for r in conn.execute(query+' ORDER BY period DESC,id DESC',params)]
+    latest,sources=adjustment_state(conn)
+    for batch in history:
+        when=valid_period(batch['period'])
+        batch['can_review']=report_eligible(conn,eid,when.year,when.month)
+        batch['units']=[dict(r) for r in conn.execute('SELECT id,calibration_id,source_hash,source_json,previous_effective,new_mos FROM tat_adjustment_units WHERE batch_id=? ORDER BY id',(batch['id'],))]
+        for unit in batch['units']:
+            original=json.loads(unit['source_json'])
+            unit.update(model=original.get('model_id') or '',serial=original.get('serial_no') or '',service_id=original.get('service_id'))
+            source=sources.get(unit['calibration_id'])
+            if not source or fingerprint(source)!=unit['source_hash']:
+                unit['source_status']='Source changed or removed — not applied to replacement imports'
+            elif latest[unit['calibration_id']]['id']!=unit['id']:
+                unit['source_status']='Superseded by a later recorded adjustment'
+            else:
+                unit['source_status']='Using original rules' if unit['new_mos'] is None else 'Current recorded unit adjustment'
+    return history
+
+
+def register(app,get_reporting_db,categories,get_raw_db):
     signer=URLSafeTimedSerializer(app.secret_key,salt='tat-adjustment-preview')
+
+    @app.get('/history/tat-adjustments/<int:eid>')
+    def tat_adjustment_history(eid):
+        period=request.args.get('period','')
+        if period:
+            try: valid_period(period)
+            except ValueError: abort(400,'Choose a valid reporting month.')
+        # Audit access must survive changed reporting eligibility or pending
+        # assessed-quality reviews. This endpoint reads records and never applies.
+        with closing(get_raw_db()) as conn:
+            person=conn.execute('SELECT id,formal_name FROM main.engineers WHERE id=?',(eid,)).fetchone()
+            if person is None: abort(404)
+            periods=[r[0] for r in conn.execute('SELECT DISTINCT period FROM tat_adjustment_batches WHERE engineer_id=? ORDER BY period DESC',(eid,))]
+            if period and period not in periods: periods=sorted(periods+[period],reverse=True)
+            history=audit_history(conn,eid,period or None)
+        return render_template('tat_adjustment_history.html',person=dict(person),period=period,periods=periods,history=history)
 
     @app.get('/history/tat-review/<int:eid>')
     def tat_adjustment_review(eid):
@@ -167,18 +208,7 @@ def register(app,get_reporting_db,categories):
                         if not 0<=count<=state['actual']['categories'][cat['label']]['total']:
                             raise ValueError('Simulator counts no longer match the available units.')
                         desired[cat['label']]=count
-                history=[dict(r) for r in conn.execute('SELECT * FROM tat_adjustment_batches WHERE engineer_id=? AND period=? ORDER BY id DESC',(eid,period))]
-                latest,sources=adjustment_state(conn)
-                for batch in history:
-                    batch['units']=[dict(r) for r in conn.execute('SELECT id,calibration_id,source_hash,previous_effective,new_mos FROM tat_adjustment_units WHERE batch_id=? ORDER BY id',(batch['id'],))]
-                    for unit in batch['units']:
-                        source=sources.get(unit['calibration_id'])
-                        if not source or fingerprint(source)!=unit['source_hash']:
-                            unit['source_status']='Source changed or removed — not applied to replacement imports'
-                        elif latest[unit['calibration_id']]['id']!=unit['id']:
-                            unit['source_status']='Superseded by a later recorded adjustment'
-                        else:
-                            unit['source_status']='Using original rules' if unit['new_mos'] is None else 'Current recorded unit adjustment'
+                history=audit_history(conn,eid,period)
         except (ValueError,TypeError) as exc:
             abort(400,str(exc))
         return render_template('tat_review.html',state=state,desired=desired,history=history,categories=categories)

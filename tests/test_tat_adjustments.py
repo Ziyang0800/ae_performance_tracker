@@ -230,5 +230,42 @@ class TatAdjustmentTests(unittest.TestCase):
         with self.connection() as conn: conn.execute('UPDATE engineers SET track_performance=0 WHERE id=1')
         self.assertEqual(self.client.get('/history/tat-review/1?period=2026-11').status_code,400)
 
+    def test_history_has_a_direct_read_only_saved_adjustments_button(self):
+        html=self.client.get('/history?mode=engineer&target=1').data
+        self.assertIn(b'href="/history/tat-adjustments/1"',html)
+        response=self.client.get('/history/tat-adjustments/1')
+        self.assertEqual(response.status_code,200)
+        self.assertIn(b'No saved TAT adjustments',response.data)
+        self.assertNotIn(b'Apply reviewed changes',response.data)
+        self.assertEqual(self.client.post('/history/tat-adjustments/1').status_code,405)
+        self.assertEqual(self.web.app.test_client().get('/history/tat-adjustments/1').status_code,302)
+
+    def test_saved_adjustments_can_be_filtered_by_month(self):
+        self.apply()
+        with self.connection() as conn:
+            october=conn.execute('SELECT id FROM calibrations WHERE cal_month=10 AND mos=0').fetchone()[0]
+        preview=self.preview(period='2026-10',version=self.state('2026-10')['version'],changes=[dict(id=october,value=1)],justification='Separate October adjustment')
+        self.assertEqual(self.apply(preview).status_code,200)
+        all_months=self.client.get('/history/tat-adjustments/1').data
+        self.assertIn(b'Separate October adjustment',all_months)
+        self.assertIn(b'Reviewed customer delay; ticket TEST-123',all_months)
+        november=self.client.get('/history/tat-adjustments/1?period=2026-11').data
+        self.assertNotIn(b'Separate October adjustment',november)
+        self.assertIn(b'Reviewed customer delay; ticket TEST-123',november)
+        self.assertIn(b'TEST_A',november)
+        self.assertEqual(self.client.get('/history/tat-adjustments/1?period=2026-13').status_code,400)
+
+    def test_saved_audit_survives_changed_scope_source_and_blocked_reporting_projection(self):
+        self.apply()
+        with self.connection() as conn:
+            conn.execute('UPDATE engineers SET track_performance=0 WHERE id=1')
+            conn.execute("UPDATE calibrations SET serial_no='Changed source' WHERE id=?",(self.late,))
+        with patch.object(self.web,'reporting_views',side_effect=AssertionError('Audit must not require reporting projections')):
+            response=self.client.get('/history/tat-adjustments/1')
+        self.assertEqual(response.status_code,200)
+        self.assertIn(b'Archived reporting scope',response.data)
+        self.assertIn(b'Source changed or removed',response.data)
+        self.assertIn(b'Reviewed customer delay; ticket TEST-123',response.data)
+
 
 if __name__=='__main__': unittest.main()

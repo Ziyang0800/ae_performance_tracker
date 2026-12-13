@@ -2731,7 +2731,7 @@ register_team_workspace(app, get_db)
 register_targets(app, get_db)
 register_incentives(app, get_db, monthly_dashboard_context, resolve_engineer_station, is_working_day_status)
 register_access(app, get_db)
-register_tat_adjustments(app, get_reporting_db, TAT_CATEGORIES)
+register_tat_adjustments(app, get_reporting_db, TAT_CATEGORIES, get_db)
 
 
 if __name__ == "__main__":

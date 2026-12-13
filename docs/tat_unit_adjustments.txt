@@ -26,6 +26,11 @@ Each save records AE, reporting month, exact calibration IDs, original source
 snapshots, previous effective assessments, new unit assessments, justification,
 operator and UTC timestamp. The stored before/after TAT is an audit of the save,
 not a frozen KPI snapshot. History remains visible on the review page.
+For direct access, select an AE in History and click Saved TAT adjustments.
+The separate view-only audit page defaults to all saved months and supports a
+reporting-month filter. It shows justification, operator, timestamp, before/after
+TAT and unit/model/serial details. Audit access remains available after reporting
+eligibility changes or when assessed-quality reviews block report generation.
 Choose Use original rules and provide a new justification to clear a unit
 adjustment. Earlier entries are retained and marked as superseded.
 Imported calibrations.mos is never overwritten. Unit exports show imported MOS,
