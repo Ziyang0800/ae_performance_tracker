@@ -7,7 +7,7 @@ import sqlite3
 import time
 import unittest
 from unittest.mock import patch
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 
 from access_control import HASHER, digest, issue_reset, SESSION_SECONDS, REMEMBER_SECONDS
 from test_regressions import RegressionTests
@@ -88,6 +88,57 @@ class AccessTests(unittest.TestCase):
         self.assertIn('Display preferences',html)
         self.assertNotIn('Users &amp; access',html)
         self.assertNotIn('href="/access"',html)
+
+    def test_manager_permissions_and_account_isolation(self):
+        with self.connection() as conn:
+            nadia = conn.execute("INSERT INTO access_users(username,role,password_hash,created_at) VALUES ('nadia','manager',?,0)", (type(self).owner_test_hash,)).lastrowid
+        self.login('nadia')
+        history = self.client.get('/history?mode=engineer&target=1').get_data(as_text=True)
+        self.assertIn('TAT simulator', history)
+        self.assertIn('Saved TAT adjustments', history)
+        self.assertNotIn('apply scenario', history)
+        self.assertNotIn('Add staff member', self.client.get('/team').get_data(as_text=True))
+        self.assertEqual(self.client.get('/export_engineer_calibrations/1').status_code, 200)
+        self.assertEqual(self.client.get('/upload').status_code, 403)
+        self.assertEqual(self.client.get('/history/tat-review/1').status_code, 403)
+        for route in self.web.app.url_map.iter_rules():
+            if 'POST' not in route.methods or route.endpoint in ('access_reset','access_login','access_logout','github_deploy'):
+                continue
+            path = re.sub(r'<[^>]+>', '1', route.rule).replace('/targets/1/', '/targets/station/')
+            with self.subTest(path=path):
+                self.assertEqual(self.client.post(path, data={'_csrf': self.csrf()}).status_code, 403)
+        owner = self.web.app.test_client()
+        self.login(client=owner)
+        form = {'action':'disable', 'password':self.password, '_csrf':self.csrf(owner)}
+        for invalid in (None, self.owner):
+            owner.post('/access', data=dict(form, manager_id=invalid))
+            self.assertEqual(owner.get('/access').status_code, 200)
+            self.assertEqual(self.client.get('/').status_code, 200)
+        owner.post('/access', data=dict(form, manager_id=nadia))
+        self.assertEqual(self.client.get('/').status_code, 302)
+        self.assertEqual(self.login('markmich').status_code, 302)
+        self.assertEqual(self.client.post('/team', data={'_csrf':self.csrf()}).status_code, 403)
+        response = owner.post('/access', data=dict(form, manager_id=nadia, action='reset'))
+        self.assertIn('link for nadia', response.get_data(as_text=True))
+        with self.connection() as conn:
+            self.assertEqual(conn.execute('SELECT user_id FROM access_reset_tokens').fetchone()[0], nadia)
+
+    def test_legacy_account_upgrade(self):
+        from access_control import init_access, USER_SCHEMA
+        with closing(sqlite3.connect(':memory:')) as conn:
+            conn.execute('PRAGMA foreign_keys=ON')
+            conn.execute(USER_SCHEMA.replace('role TEXT NOT NULL', 'role TEXT NOT NULL UNIQUE'))
+            conn.execute("INSERT INTO access_users VALUES (5,'ziyanang','owner','hash',1,0,NULL),(9,'markmich','manager','hash',1,0,NULL)")
+            conn.execute("CREATE TABLE access_sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER REFERENCES access_users(id),created_at INTEGER,expires_at INTEGER)")
+            conn.execute("INSERT INTO access_sessions VALUES ('session',9,0,1)")
+            init_access(conn)
+            init_access(conn)
+            self.assertEqual(conn.execute("SELECT username,password_hash FROM access_users ORDER BY id").fetchall(),
+                             [('ziyanang','hash'), ('markmich','hash'), ('nadia',None)])
+            self.assertEqual(conn.execute("SELECT user_id FROM access_sessions").fetchone(), (9,))
+            self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone(), (1,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute("INSERT INTO access_users(username,role,created_at) VALUES ('another','owner',0)")
 
     def token(self, user_id, purpose='reset'):
         with self.connection() as conn:
@@ -184,13 +235,13 @@ class AccessTests(unittest.TestCase):
     def test_owner_only_management_requires_password_and_csrf(self):
         self.login('markmich')
         self.assertEqual(self.client.get('/access').status_code,403)
-        self.assertEqual(self.client.post('/access',data={'action':'reset','password':self.password,'_csrf':self.csrf()}).status_code,403)
+        self.assertEqual(self.client.post('/access',data={'action':'reset','manager_id':self.manager,'password':self.password,'_csrf':self.csrf()}).status_code,403)
         self.client.post('/logout',data={'_csrf':self.csrf()})
         self.login('ziyanang')
-        self.assertEqual(self.client.post('/access',data={'action':'reset','password':self.password}).status_code,400)
-        response=self.client.post('/access',data={'action':'reset','password':'wrong','_csrf':self.csrf()})
+        self.assertEqual(self.client.post('/access',data={'action':'reset','manager_id':self.manager,'password':self.password}).status_code,400)
+        response=self.client.post('/access',data={'action':'reset','manager_id':self.manager,'password':'wrong','_csrf':self.csrf()})
         self.assertNotIn('id="resetLink"',response.get_data(as_text=True))
-        response=self.client.post('/access',data={'action':'reset','password':self.password,'_csrf':self.csrf()})
+        response=self.client.post('/access',data={'action':'reset','manager_id':self.manager,'password':self.password,'_csrf':self.csrf()})
         self.assertIn('/auth/reset#',response.get_data(as_text=True))
         self.assertEqual(self.client.get('/mute_technician?username=someone').status_code,405)
         self.assertEqual(self.client.post('/api/update_cell',json={}).status_code,400)
@@ -204,7 +255,7 @@ class AccessTests(unittest.TestCase):
         self.login('markmich')
         other=self.web.app.test_client()
         self.login('ziyanang',other)
-        self.assertEqual(other.post('/access',data={'action':'disable','password':self.password,'_csrf':self.csrf(other)}).status_code,200)
+        self.assertEqual(other.post('/access',data={'action':'disable','manager_id':self.manager,'password':self.password,'_csrf':self.csrf(other)}).status_code,200)
         self.assertEqual(self.client.get('/').status_code,302)
 
     def test_login_throttle_and_generic_failures(self):

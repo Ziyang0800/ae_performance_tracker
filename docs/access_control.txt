@@ -1,9 +1,9 @@
 PRIVATE WORKSPACE ACCESS
 
 Owner username: ziyanang
-Manager username: markmich
+Manager usernames: markmich and nadia
 
-Only these two accounts are supported. Staff profiles do not create logins.
+Staff profiles do not create logins.
 Passwords use Argon2id hashes and cannot be read back. Use a passphrase of
 12-128 characters. There is no public registration or email delivery service.
 
@@ -14,8 +14,8 @@ FIRST SETUP (PythonAnywhere Bash console, existing database)
 
 Open the printed Owner setup link privately. It works once, for 24 hours.
 Choose the Owner password yourself, then sign in as ziyanang. Under Users &
-access, confirm your current Owner password and create the Manager setup link.
-Share that link privately with markmich, who chooses their own password.
+access, confirm your current Owner password and select a Manager to create their setup link.
+Share each link privately with its named recipient.
 Do not post setup/recovery links in issues, logs or public messages.
 An existing account set cannot be overwritten by running init again.
 
@@ -25,7 +25,7 @@ links work once, for 30 minutes. A replacement invalidates earlier unused links.
 Owner: use a signed-in PythonAnywhere Bash console:
   cd /home/nkw/ae_performance_tracker
   /home/nkw/.virtualenvs/myenv/bin/python manage_access.py recover ziyanang
-This command also supports markmich. Recovery re-enables the chosen account
+This command also supports markmich and nadia. Recovery re-enables the chosen account
 and signs out all its existing sessions. Changing a password through any link
 also signs out all sessions for that account. No previous password is needed
 for console recovery, so protect the hosting account carefully.
@@ -37,8 +37,9 @@ that sign-in to 30 days and persists across browser restarts on the same device.
 Both limits are absolute and never extend automatically with activity. Clearing
 browser cookies or using private browsing prevents persistence.
 Signing out immediately revokes that session on the server. The Owner can sign
-out or disable the Manager. Both accounts can use operational pages/exports;
-only the Owner can administer access. All application URLs and downloads
+out or disable each Manager independently. Managers can view reports,
+export data and simulate TAT. Only the Owner can import, edit, apply TAT
+changes and administer access. All application URLs and downloads
 require login except login/help/reset and the authentication stylesheet.
 The deployment webhook instead requires its own verified GitHub HMAC secret.
 
@@ -63,6 +64,7 @@ Back up the live SQLite database using sqlite3.Connection.backup before deploy.
 Install requirements in the application virtualenv before deploying new code.
 Inspect/preserve local hosting edits, update Git without force, then reload the
 existing PythonAnywhere application. Do not upload a replacement database.
-Authentication creates separate access_* tables in the existing database;
+The multi-manager upgrade backs up the database under instance/ before
+rebuilding access_users and adding nadia with password setup pending.
 KPI source records and calculation rules are unchanged. Password hashes,
 session-token hashes and reset-token hashes must remain private backups.

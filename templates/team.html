@@ -3,13 +3,13 @@
 <link rel="stylesheet" href="{{ url_for('static',filename='team.css',v='timeline-20261209') }}">
 <div class="team-workspace">
   <div class="tw-breadcrumb">Workspace / Team & settings</div>
-  <div class="tw-heading"><div><h1>Team & settings</h1><p>The people, assignments and changes behind your reports.</p></div><button class="btn btn-primary" id="addStaff">＋ Add staff member</button></div>
+  <div class="tw-heading"><div><h1>Team & settings</h1><p>The people, assignments and changes behind your reports.</p></div>{% if can_edit %}<button class="btn btn-primary" id="addStaff">＋ Add staff member</button>{% endif %}</div>
   <div class="nav tw-tabs" role="tablist" aria-label="Team settings">
     {% for id,label in [('staff','Staff'),('timeline','Timeline'),('stations','Stations & groups'),('kpi','KPI targets'),('display','Display settings'),('muted','Muted technicians')] %}
     <button class="nav-link {{ 'active' if id=='staff' }}" id="{{ id }}-tab" data-bs-toggle="tab" data-bs-target="#{{ 'active' if id=='staff' else id }}-pane" type="button" role="tab" aria-controls="{{ 'active' if id=='staff' else id }}-pane" aria-selected="{{ 'true' if id=='staff' else 'false' }}">{{ label }}</button>
     {% endfor %}
   </div>
-  {% if pending_quality %}<div class="alert alert-warning">{{ pending_quality|length }} assessed quality count(s) need review after source records changed. <button class="btn btn-sm btn-outline-dark" id="reviewQuality">Review counts</button></div>{% endif %}
+  {% if pending_quality and can_edit %}<div class="alert alert-warning">{{ pending_quality|length }} assessed quality count(s) need review after source records changed. <button class="btn btn-sm btn-outline-dark" id="reviewQuality">Review counts</button></div>{% endif %}
   <div class="tab-content">
     <div class="tab-pane fade show active" id="active-pane" role="tabpanel" aria-labelledby="staff-tab">
       <div class="tw-layout"><div class="tw-list-column"><section class="tw-roster" aria-labelledby="rosterTitle">
@@ -27,7 +27,7 @@
     {% include 'team_settings.html' %}
   </div>
 </div>
-{% include 'team_dialogs.html' %}
+{% if can_edit %}{% include 'team_dialogs.html' %}
 <dialog id="changeDialog" aria-labelledby="changeTitle"><form id="changeForm"><div class="tw-dialog-heading"><div><p id="changePerson"></p><h2 id="changeTitle">Record a staff change</h2></div><button type="button" class="tw-close" aria-label="Close change dialog">×</button></div>
   <div class="tw-dialog-body" id="changeFields">
     <div id="hireFields" hidden><label for="newFormal">Formal name</label><input id="newFormal" class="form-control" maxlength="160"><label for="newUsername">Username (CalBy)</label><input id="newUsername" class="form-control" maxlength="160"><div class="tw-form-grid"><div><label for="newRole">Role</label><select id="newRole" class="form-select"><option>AE</option><option>Admin</option></select></div><div><label for="newShift">Shift hours</label><input id="newShift" type="number" step="0.1" min="0.1" max="24" value="8" class="form-control"></div></div></div>
@@ -40,9 +40,9 @@
     <div class="tw-impact"><strong>Reporting effect</strong><p id="changeImpact"></p></div>
   </div><div id="changeReview" class="tw-dialog-body" hidden></div><div class="tw-dialog-error" id="changeError" role="alert" hidden></div>
   <div class="tw-dialog-footer"><button type="button" class="btn btn-outline-secondary" id="changeBack">Cancel</button><button type="submit" class="btn btn-primary" id="changeNext">Review impact →</button></div>
-</form></dialog>
-<script id="teamData" type="application/json">{{ {'people':people,'timeline':timeline,'token':session.team_token,'pending_quality':pending_quality,'selected':request.args.get('selected','')}|tojson }}</script>
-<script src="{{ url_for('static',filename='team_edit.js') }}"></script>
-<script src="{{ url_for('static',filename='team.js') }}" defer></script>
+</form></dialog>{% endif %}
+<script id="teamData" type="application/json">{{ {'canEdit':can_edit,'people':people,'timeline':timeline,'token':session.team_token,'pending_quality':pending_quality,'selected':request.args.get('selected','')}|tojson }}</script>
+{% if can_edit %}<script src="{{ url_for('static',filename='team_edit.js') }}"></script>{% endif %}
+<script src="{{ url_for('static',filename='team.js',v='manager-view') }}" defer></script>
 <script src="{{ url_for('static',filename='team_timeline.js',v='20261209') }}" defer></script>
 {% endblock %}

@@ -97,7 +97,7 @@
         {{ tat_rule.name }} — Shared TAT exception
         <span class="badge {{ 'bg-success' if tat_rule.enabled else 'bg-secondary' }} ms-2">{{ 'Enabled' if tat_rule.enabled else 'Disabled' }}</span>
     </summary>
-    <form method="POST" action="{{ url_for('update_tat_exception') }}" class="card-body">
+{% if can_edit %}    <form method="POST" action="{{ url_for('update_tat_exception') }}" class="card-body">
         <input type="hidden" name="token" value="{{ session.tat_rule_token }}">
         <input type="hidden" name="mode" value="{{ mode }}">
         <input type="hidden" name="target" value="{{ selected_target }}">
@@ -112,6 +112,11 @@
         <p class="small text-muted">Case and surrounding spaces are ignored. No wildcard or partial matches. Saving recalculates TAT across screens, Excel exports, and newly generated PowerPoint reports. Output, working hours, equivalent days, PI and quality are unaffected. Imported MOS is preserved; unit exports include the effective TAT and exception flag.</p>
         <button class="btn btn-primary btn-sm" type="submit">Save shared TAT rule</button>
     </form>
+{% else %}
+    <div class="card-body">Models counted as TAT met when enabled for the reporting station and month
+        <div class="fw-semibold">{{ tat_rule.models|join(', ') }}</div>
+    </div>
+{% endif %}
 </details>
 {% endif %}
 <div class="card shadow-sm p-4 bg-white border-0 mb-4 history-profile">
@@ -432,9 +437,9 @@
             </div>
             <div class="modal-footer bg-light">
                 <small class="text-muted me-auto">
-                    Apply requires selecting exact units and recording a justification. Formula: Weighted avg of active categories: ETE (15%), NEW (35%), PSC_EXT (35%), PSC_INT (15%).
+                    {% if can_edit %}Apply requires selecting exact units and recording a justification.{% else %}Preview only. Simulations leave all reports unchanged.{% endif %} Formula: Weighted avg of active categories: ETE (15%), NEW (35%), PSC_EXT (35%), PSC_INT (15%).
                 </small>
-                <button type="button" class="btn btn-primary btn-sm" onclick="openTatApplication()">Review units &amp; apply scenario</button><button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+                {% if can_edit %}<button type="button" class="btn btn-primary btn-sm" onclick="openTatApplication()">Review units &amp; apply scenario</button>{% endif %}<button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
             </div>
         </div>
     </div>

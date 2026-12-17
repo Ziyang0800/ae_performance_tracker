@@ -1,10 +1,12 @@
-"""Two-account authentication, absolute sessions and single-use recovery links."""
+"""Workspace authentication, absolute sessions and single-use recovery links."""
 import hashlib
 import hmac
 import os
 from pathlib import Path
 import re
 import secrets
+import sqlite3
+import tempfile
 import time
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -33,13 +35,59 @@ def digest(value):
     return hashlib.sha256(value.encode('utf-8')).hexdigest()
 
 
-def init_access(conn):
-    conn.executescript('''
+USER_SCHEMA = """
     CREATE TABLE IF NOT EXISTS access_users (
         id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
-        role TEXT NOT NULL UNIQUE CHECK(role IN ('owner','manager')),
+        role TEXT NOT NULL CHECK(role IN ('owner','manager')),
         password_hash TEXT, enabled INTEGER NOT NULL DEFAULT 1,
         created_at INTEGER NOT NULL, last_login INTEGER);
+"""
+
+
+def migrate_accounts(conn):
+    # SQLite requires rebuilding the parent table to remove UNIQUE(role).
+    # Preserve IDs so sessions, credentials and outstanding links keep working.
+    database = conn.execute("PRAGMA database_list").fetchone()[2]
+    if database:
+        directory = Path(database).parent / "instance"
+        directory.mkdir(exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=directory, prefix="before-managers-", suffix=".db", delete=False) as file:
+            backup_path = file.name
+        with closing(sqlite3.connect(backup_path)) as backup:
+            conn.backup(backup)
+            if backup.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise RuntimeError("Account migration backup failed verification")
+
+    foreign_keys = conn.execute("PRAGMA foreign_keys").fetchone()[0]
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if has_unique_role(conn):
+                conn.execute(USER_SCHEMA.replace("access_users", "new_access_users"))
+                conn.execute("INSERT INTO new_access_users SELECT id,username,role,password_hash,enabled,created_at,last_login FROM access_users")
+                conn.execute("DROP TABLE access_users")
+                conn.execute("ALTER TABLE new_access_users RENAME TO access_users")
+                conn.execute("CREATE UNIQUE INDEX single_owner ON access_users(role) WHERE role='owner'")
+                if conn.execute("SELECT 1 FROM access_users WHERE username='markmich' AND role='manager'").fetchone():
+                    conn.execute("INSERT INTO access_users(username,role,created_at) VALUES ('nadia','manager',?)", (int(time.time()),))
+                    audit(conn, None, 'manager_nadia_setup_pending')
+                for table in ('access_sessions', 'access_reset_tokens'):
+                    if conn.execute(f"PRAGMA foreign_key_check({table})").fetchone():
+                        raise RuntimeError("Invalid account reference")
+    finally:
+        if foreign_keys:
+            conn.execute("PRAGMA foreign_keys=ON")
+
+
+def has_unique_role(conn):
+    return any(row[2] and not row[4] and
+               conn.execute("SELECT name FROM pragma_index_info(?)", (row[1],)).fetchone()[0] == 'role'
+               for row in conn.execute("PRAGMA index_list(access_users)"))
+
+
+def init_access(conn):
+    conn.executescript(USER_SCHEMA + '''
     CREATE TABLE IF NOT EXISTS access_sessions (
         token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES access_users(id),
         created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL);
@@ -54,6 +102,9 @@ def init_access(conn):
         id INTEGER PRIMARY KEY, user_id INTEGER, action TEXT NOT NULL,
         occurred_at INTEGER NOT NULL);
     ''')
+    if has_unique_role(conn):
+        migrate_accounts(conn)
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS single_owner ON access_users(role) WHERE role='owner'")
 
 
 def audit(conn, user_id, action):
@@ -62,15 +113,15 @@ def audit(conn, user_id, action):
 
 
 def ensure_accounts(conn, owner='ziyanang', manager='markmich'):
-    if owner.casefold() == manager.casefold():
-        raise ValueError('The two usernames must be different.')
+    if len({owner.casefold(), manager.casefold(), 'nadia'}) != 3:
+        raise ValueError('The usernames must be different.')
     for username in (owner, manager):
         if not re.fullmatch(r'[a-zA-Z0-9._-]{3,64}', username):
             raise ValueError('Use 3–64 letters, numbers, dots, underscores or hyphens.')
     if conn.execute('SELECT 1 FROM access_users').fetchone():
         raise ValueError('Accounts already exist. Use recover instead of initial setup.')
     with conn:
-        for username, role in ((owner, 'owner'), (manager, 'manager')):
+        for username, role in ((owner, 'owner'), (manager, 'manager'), ('nadia', 'manager')):
             conn.execute('INSERT INTO access_users(username,role,created_at) VALUES (?,?,?)',
                          (username, role, int(time.time())))
         audit(conn, None, 'console_initial_setup')
@@ -194,6 +245,11 @@ def register_access(app, get_db):
             if request.path.startswith('/api/') or request.is_json or request.method not in ('GET','HEAD','OPTIONS'):
                 return jsonify(error='Sign in to continue.', login=url_for('access_login')), 401
             return redirect(url_for('access_login'))
+        if not public and g.access_user['role'] != 'owner':
+            if request.endpoint in ('upload', 'tat_adjustment_review', 'access_manage'):
+                abort(403)
+            if request.method not in ('GET', 'HEAD', 'OPTIONS') and request.endpoint != 'access_logout':
+                abort(403, 'Only the Owner can change tracker data.')
         if request.method not in ('GET','HEAD','OPTIONS'):
             supplied = request.headers.get('X-CSRF-Token') or request.form.get('_csrf','')
             expected = session.get('_access_csrf','')
@@ -216,7 +272,7 @@ def register_access(app, get_db):
 
     @app.context_processor
     def access_context():
-        return dict(access_user=g.get('access_user'), access_nonce=g.get('access_nonce'))
+        return dict(access_user=g.get('access_user'), can_edit=bool(g.access_user and g.access_user['role'] == 'owner'), access_nonce=g.get('access_nonce'))
 
     @app.route('/login', methods=['GET','POST'], endpoint='access_login')
     def login():
@@ -296,7 +352,7 @@ def register_access(app, get_db):
     def manage():
         if g.access_user['role'] != 'owner':
             abort(403)
-        link, error = None, None
+        link, error, target = None, None, None
         with closing(get_db()) as conn:
             if request.method == 'POST':
                 with conn:
@@ -309,7 +365,10 @@ def register_access(app, get_db):
                     else:
                         conn.execute('DELETE FROM access_attempts WHERE account_key=? AND kind=?',
                                      (digest(user['username'].casefold()), 'reauth'))
-                        target = conn.execute("SELECT * FROM access_users WHERE role='manager'").fetchone()
+                        target = conn.execute(
+                            "SELECT * FROM access_users WHERE role='manager' AND id=?",
+                            (request.form.get('manager_id', type=int),)
+                        ).fetchone()
                         action = request.form.get('action')
                         if action == 'reset' and target:
                             purpose = 'reset' if target['password_hash'] else 'setup'
@@ -317,15 +376,15 @@ def register_access(app, get_db):
                             link = reset_url(app.config['AUTH_PUBLIC_ORIGIN'], issue_reset(conn,target['id'],purpose,user['id']))
                         elif action == 'revoke' and target:
                             conn.execute('DELETE FROM access_sessions WHERE user_id=?', (target['id'],))
-                            audit(conn,user['id'],'manager_sessions_revoked')
-                            flash('Manager sessions signed out.', 'success')
+                            audit(conn,user['id'],f"manager_sessions_revoked_for_{target['id']}")
+                            flash(f"Signed out {target['username']} on all devices.", 'success')
                         elif action == 'disable' and target:
                             conn.execute('UPDATE access_users SET enabled=0 WHERE id=?', (target['id'],))
                             conn.execute('DELETE FROM access_sessions WHERE user_id=?', (target['id'],))
                             conn.execute('UPDATE access_reset_tokens SET used_at=? WHERE user_id=? AND used_at IS NULL', (int(time.time()),target['id']))
-                            audit(conn,user['id'],'manager_disabled')
-                            flash('Manager access disabled.', 'success')
+                            audit(conn,user['id'],f"manager_disabled_for_{target['id']}")
+                            flash(f"Disabled access for {target['username']}.", 'success')
                         else:
                             error = 'Choose an available manager action.'
             users = [dict(row) for row in conn.execute('SELECT id,username,role,enabled,password_hash IS NOT NULL AS ready,last_login FROM access_users ORDER BY role DESC')]
-        return render_template('access_manage.html', users=users, reset_link=link, error=error)
+        return render_template('access_manage.html', users=users, reset_link=link, target=target, error=error)

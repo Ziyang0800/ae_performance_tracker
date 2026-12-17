@@ -6,11 +6,11 @@
                     <h6 class="fw-bold mb-0">Station Sequence, Targets & Names</h6>
                     <small class="text-muted">Quarterly segment metrics follow model mappings. Station groups provide the existing fallback for labor allocation.</small>
                 </div>
-                <button type="button" class="btn btn-outline-primary btn-sm ms-auto me-2" data-bs-toggle="modal" data-bs-target="#newStationModal">＋ Add station</button><button form="stationsForm" type="submit" class="btn btn-primary btn-sm fw-bold px-3">Save Station Settings</button>
+{% if can_edit %}                <button type="button" class="btn btn-outline-primary btn-sm ms-auto me-2" data-bs-toggle="modal" data-bs-target="#newStationModal">＋ Add station</button><button form="stationsForm" type="submit" class="btn btn-primary btn-sm fw-bold px-3">Save Station Settings</button>{% endif %}
             </div>
 
             <form id="stationsForm" method="POST">
-                <input type="hidden" name="action" value="update_stations">
+                <input {{ 'disabled' if not can_edit }} type="hidden" name="action" value="update_stations">
                 <div class="table-responsive">
                     <table class="table table-hover align-middle mb-0" style="font-size: 0.85rem;">
                         <thead class="table-light">
@@ -26,14 +26,14 @@
                             {% for st in stations %}
                             <tr>
                                 <td class="text-center">
-                                    <input type="hidden" name="station_id" value="{{ st.id }}">
-                                    <input class="form-check-input" type="checkbox" name="active_{{ st.id }}" value="1" {{ 'checked' if st.is_active else '' }}>
+                                    <input {{ 'disabled' if not can_edit }} type="hidden" name="station_id" value="{{ st.id }}">
+                                    <input {{ 'disabled' if not can_edit }} class="form-check-input" type="checkbox" name="active_{{ st.id }}" value="1" {{ 'checked' if st.is_active else '' }}>
                                 </td>
                                 <td>
-                                    <input type="text" name="name_{{ st.id }}" class="form-control form-control-sm fw-bold text-primary" value="{{ st.name }}" required>
+                                    <input {{ 'disabled' if not can_edit }} type="text" name="name_{{ st.id }}" class="form-control form-control-sm fw-bold text-primary" value="{{ st.name }}" required>
                                 </td>
                                 <td>
-                                    <select name="group_{{ st.id }}" class="form-select form-select-sm fw-semibold">
+                                    <select {{ 'disabled' if not can_edit }} name="group_{{ st.id }}" class="form-select form-select-sm fw-semibold">
                                         <option value="CSG" {{ 'selected' if st.group_name and st.group_name.upper() == 'CSG' else '' }}>CSG</option>
                                         <option value="EiSG+Scope" {{ 'selected' if st.group_name and 'EISG' in st.group_name.upper() else '' }}>EiSG+Scope</option>
                                         <option value="STDS LAB" {{ 'selected' if st.group_name and 'STD' in st.group_name.upper() else '' }}>STDS LAB</option>
@@ -42,10 +42,10 @@
                                     </select>
                                 </td>
                                 <td>
-                                    <input type="number" name="order_{{ st.id }}" class="form-control form-control-sm text-center fw-bold" value="{{ st.sort_order }}" min="1" max="99" style="width: 90px;">
+                                    <input {{ 'disabled' if not can_edit }} type="number" name="order_{{ st.id }}" class="form-control form-control-sm text-center fw-bold" value="{{ st.sort_order }}" min="1" max="99" style="width: 90px;">
                                 </td>
                                 <td>
-                                    <span class="fw-bold">{{ st.target_pi }}</span><br><a class="small" href="{{ url_for('target_profile',kind='station',eid=st.id) }}">View history / change target →</a>
+                                    <span class="fw-bold">{{ st.target_pi }}</span><br><a class="small" href="{{ url_for('target_profile',kind='station',eid=st.id) }}">View history{% if can_edit %} / change target{% endif %} →</a>
                                 </td>
                             </tr>
                             {% endfor %}
@@ -64,19 +64,19 @@
                     <h6 class="fw-bold mb-0">Executive KPI Scorecard Targets & Headcount</h6>
                     <small class="text-muted">Configure the target thresholds and fiscal label shown on the executive briefing slide.</small>
                 </div>
-                <button form="kpiForm" type="submit" class="btn btn-primary btn-sm fw-bold px-3">Save KPI Targets</button>
+{% if can_edit %}                <button form="kpiForm" type="submit" class="btn btn-primary btn-sm fw-bold px-3">Save KPI Targets</button>{% endif %}
             </div>
 
             <form id="kpiForm" method="POST">
-                <input type="hidden" name="action" value="update_kpis">
+                <input {{ 'disabled' if not can_edit }} type="hidden" name="action" value="update_kpis">
                 <div class="row g-3 mb-3">
                     <div class="col-md-6">
                         <label class="form-label fw-bold small text-secondary">Target Column Header Label</label>
-                        <input type="text" name="target_label" class="form-control form-control-sm fw-bold text-primary" value="{{ kpi_configs[0].target_label if kpi_configs else 'Q2 FY\'26 Target' }}" required>
+                        <input {{ 'disabled' if not can_edit }} type="text" name="target_label" class="form-control form-control-sm fw-bold text-primary" value="{{ kpi_configs[0].target_label if kpi_configs else 'Q2 FY\'26 Target' }}" required>
                     </div>
                     <div class="col-md-6">
                         <label class="form-label fw-bold small text-secondary">Target Lab Headcount (Slide 4)</label>
-                        <input type="number" name="target_headcount" class="form-control form-control-sm fw-bold text-success" value="{{ target_headcount }}" min="1" max="100" required>
+                        <input {{ 'disabled' if not can_edit }} type="number" name="target_headcount" class="form-control form-control-sm fw-bold text-success" value="{{ target_headcount }}" min="1" max="100" required>
                     </div>
                 </div>
                 <div class="table-responsive">
@@ -89,12 +89,12 @@
                         </thead>
                         <tbody>
                             {% for k in kpi_configs %}
-                            <input type="hidden" name="kpi_key" value="{{ k.kpi_key }}">
+                            <input {{ 'disabled' if not can_edit }} type="hidden" name="kpi_key" value="{{ k.kpi_key }}">
                             <tr>
                                 <td class="fw-bold text-dark">{{ k.kpi_name }}</td>
                                 <td class="text-center">
                                     <div class="input-group input-group-sm justify-content-center">
-                                        <input type="number" step="0.1" name="val_{{ k.kpi_key }}" class="form-control form-control-sm text-center fw-bold" value="{{ k.target_value }}" style="max-width: 100px;" required>
+                                        <input {{ 'disabled' if not can_edit }} type="number" step="0.1" name="val_{{ k.kpi_key }}" class="form-control form-control-sm text-center fw-bold" value="{{ k.target_value }}" style="max-width: 100px;" required>
                                         <span class="input-group-text">{{ k.unit }}</span>
                                     </div>
                                 </td>
@@ -123,7 +123,7 @@
                         <tr>
                             <th>Username</th>
                             <th>Reason</th>
-                            <th class="text-end" style="width: 140px;">Action</th>
+{% if can_edit %}                            <th class="text-end" style="width: 140px;">Action</th>{% endif %}
                         </tr>
                     </thead>
                     <tbody>
@@ -131,9 +131,9 @@
                         <tr>
                             <td><code>{{ m.username }}</code></td>
                             <td>{{ m.reason or 'FTE / Untracked Tech' }}</td>
-                            <td class="text-end">
+{% if can_edit %}                            <td class="text-end">
                                 <button type="button" data-post-action="/unmute_technician/{{ m.id }}" class="btn btn-outline-primary btn-sm py-0">Unmute</button>
-                            </td>
+                            </td>{% endif %}
                         </tr>
                         {% else %}
                         <tr><td colspan="3" class="text-center text-muted py-3">No muted technicians.</td></tr>
@@ -147,10 +147,10 @@
     <div class="card-body">
         <h5 class="fw-bold" id="displaySettingsTitle">Display settings</h5>
         <form method="POST" action="{{ url_for('team') }}" class="row g-3 align-items-end">
-            <input type="hidden" name="action" value="update_display_settings">
+            <input {{ 'disabled' if not can_edit }} type="hidden" name="action" value="update_display_settings">
             <div class="col-md-7">
                 <label for="showWorkingHours" class="form-label fw-semibold">Working hours and equivalent days</label>
-                <select id="showWorkingHours" name="show_working_hours" class="form-select" aria-describedby="hoursVisibilityHelp" required>
+                <select {{ 'disabled' if not can_edit }} id="showWorkingHours" name="show_working_hours" class="form-select" aria-describedby="hoursVisibilityHelp" required>
                     <option value="1" {{ 'selected' if show_working_hours else '' }}>Show working hours and equivalent days</option>
                     <option value="0" {{ 'selected' if not show_working_hours else '' }}>Hide working hours and equivalent days</option>
                 </select>
@@ -160,7 +160,7 @@
                 </div>
             </div>
             <div class="col-md-auto">
-                <button type="submit" class="btn btn-primary">Save display settings</button>
+{% if can_edit %}                <button type="submit" class="btn btn-primary">Save display settings</button>{% endif %}
             </div>
         </form>
     </div>

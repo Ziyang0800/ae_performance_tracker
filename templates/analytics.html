@@ -343,7 +343,7 @@
         </div>
     </div>
 </div>
-<!-- Upload Mapped Models Modal -->
+{% if can_edit %}<!-- Upload Mapped Models Modal -->
 <div class="modal fade" id="uploadModelModal" tabindex="-1" aria-labelledby="uploadModelModalLabel" aria-hidden="true">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -368,7 +368,7 @@
             </form>
         </div>
     </div>
-</div>
+</div>{% endif %}
 
 <section class="report-coverage" id="report-coverage"><div class="section-heading"><h2>Coverage & exclusions</h2></div>    {% if excluded_models and (excluded_models.calibrations or excluded_models.rejections) %}
     <div class="alert alert-warning" role="status">
@@ -395,9 +395,9 @@
                 {% endfor %}
             </div>
         </div>
-        <button type="button" class="btn btn-danger btn-sm fw-bold shadow-sm text-nowrap ms-3" data-bs-toggle="modal" data-bs-target="#mapModelsModal">
+{% if can_edit %}        <button type="button" class="btn btn-danger btn-sm fw-bold shadow-sm text-nowrap ms-3" data-bs-toggle="modal" data-bs-target="#mapModelsModal">
             Assign Groups Now
-        </button>
+        </button>{% endif %}
     </div>
     {% endif %}
 
@@ -410,20 +410,20 @@
             <a href="{{ url_for('download_unmapped_models') }}" class="btn btn-sm btn-outline-dark">
                 <i class="bi bi-download me-1"></i> Download Unmapped Models (.xlsx)
             </a>
-            <!-- 2. Click this button to open the upload modal -->
+{% if can_edit %}            <!-- 2. Click this button to open the upload modal -->
             <button type="button" class="btn btn-sm btn-primary" data-bs-toggle="modal" data-bs-target="#uploadModelModal">
                 <i class="bi bi-upload me-1"></i> Upload Mapped Models (.xlsx)
-            </button>
+            </button>{% endif %}
         </div>
     </div>
-    <div class="card-body">
+{% if can_edit %}    <div class="card-body">
         <p class="text-muted small mb-0">
             You can either map them directly row-by-row below or click <strong>Download Unmapped Models</strong> to fill them out in Excel and re-upload.
         </p>
-    </div>
+    </div>{% endif %}
 </div></details>
 </section>
-{% if unmapped_models_in_quarter %}
+{% if can_edit %}{% if unmapped_models_in_quarter %}
 <div class="modal fade" id="mapModelsModal" tabindex="-1" aria-labelledby="mapModelsModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-lg">
         <div class="modal-content">
@@ -474,7 +474,7 @@
         </div>
     </div>
 </div>
-{% endif %}
+{% endif %}{% endif %}
 
 <script>
     const rawTimeline = {{ timeline_json | safe }};

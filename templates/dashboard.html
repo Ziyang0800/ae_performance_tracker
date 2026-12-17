@@ -86,9 +86,9 @@
         {% for u in unmapped_techs %}
         <span class="badge bg-white text-dark border p-2">
             <code>{{ u.username }}</code> ({{ u.units }} units)
-            <button type="button" data-post-action="/mute_technician?username={{ u.username | urlencode }}&period={{ selected_period }}" class="btn btn-outline-secondary btn-xs py-0 ms-2" title="Mute untracked technician / FTE">
+{% if can_edit %}            <button type="button" data-post-action="/mute_technician?username={{ u.username | urlencode }}&period={{ selected_period }}" class="btn btn-outline-secondary btn-xs py-0 ms-2" title="Mute untracked technician / FTE">
                 🔕 Mute
-            </button>
+            </button>{% endif %}
         </span>
         {% endfor %}
     </div>
@@ -337,7 +337,7 @@
     <div class="card-header card-header-slate fw-bold d-flex justify-content-between align-items-center py-3">
         <div>
             <span>{{ "Daily Output & Attendance Logs" if show_working_hours else "Daily Output Logs" }}</span>
-            <small class="fw-normal ms-2" style="opacity: 0.85;">(Double-click any cell to edit)</small>
+{% if can_edit %}            <small class="fw-normal ms-2" style="opacity: 0.85;">(Double-click any cell to edit)</small>{% endif %}
         </div>
         <small style="opacity: 0.9;">
             <span class="badge" style="background-color: #FF6720; color: #fff;">Weekend</span>
@@ -387,13 +387,13 @@
                     {% for att in s.daily_attendance %}
                         {% set d_info = days_info[loop.index0] %}
                         {% set cell_color = ph_bg if d_info.is_ph else (wknd_bg if d_info.is_weekend else row_bg) %}
-                        <td class="{{ cell_color }} editable-cell {{ 'att-leave' if (att in ['AL', 'MC', 'PH', 'PL', 'CP', 'UPL']) else '' }}"
+                        <td class="{{ cell_color }} {{ 'editable-cell' if can_edit }} {{ 'att-leave' if (att in ['AL', 'MC', 'PH', 'PL', 'CP', 'UPL']) else '' }}"
                             data-type="hours"
                             data-user="{{ s.username }}"
                             data-formal="{{ s.formal_name }}"
                             data-day="{{ d_info.day_num }}"
                             data-val="{{ att }}"
-                            title="Double-click to edit hours">
+                            {% if can_edit %}title="Double-click to edit hours"{% endif %}>
                             {{ att }}
                         </td>
                     {% endfor %}
@@ -406,13 +406,13 @@
                     {% for out in s.daily_output %}
                         {% set d_info = days_info[loop.index0] %}
                         {% set cell_color = ph_bg if d_info.is_ph else (wknd_bg if d_info.is_weekend else row_bg) %}
-                        <td class="{{ cell_color }} editable-cell {{ 'text-danger fw-bold' if out.is_zero_work else ('text-dark fw-bold' if out.has_val else '') }}"
+                        <td class="{{ cell_color }} {{ 'editable-cell' if can_edit }} {{ 'text-danger fw-bold' if out.is_zero_work else ('text-dark fw-bold' if out.has_val else '') }}"
                             data-type="output"
                             data-user="{{ s.username }}"
                             data-formal="{{ s.formal_name }}"
                             data-day="{{ d_info.day_num }}"
                             data-val="{{ out.val or '0' }}"
-                            title="Double-click to edit output units">
+                            {% if can_edit %}title="Double-click to edit output units"{% endif %}>
                             {% if out.is_zero_work %}0{% elif out.has_val %}{{ out.val }}{% endif %}
                         </td>
                     {% endfor %}
@@ -424,7 +424,7 @@
 </div>
 
 <!-- INLINE EDIT CELL MODAL -->
-<div class="modal fade" id="editCellModal" tabindex="-1" aria-hidden="true">
+{% if can_edit %}<div class="modal fade" id="editCellModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-sm">
         <div class="modal-content">
             <form id="editCellForm">
@@ -445,7 +445,7 @@
             </form>
         </div>
     </div>
-</div>
+</div>{% endif %}
 
 {% endif %}
 

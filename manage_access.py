@@ -1,4 +1,4 @@
-"""Run on the application server to initialise or recover the two login accounts."""
+"""Run on the application server to initialise or recover the login accounts."""
 import argparse
 from contextlib import closing
 from pathlib import Path
@@ -13,7 +13,7 @@ def main():
     parser.add_argument('--db', default=str(Path(__file__).with_name('performance_tracker.db')))
     parser.add_argument('--base-url', default=os.environ.get('AUTH_PUBLIC_ORIGIN','https://nkw.pythonanywhere.com'))
     sub = parser.add_subparsers(dest='command', required=True)
-    setup = sub.add_parser('init', help='Create the two pending accounts and an Owner setup link')
+    setup = sub.add_parser('init', help='Create the pending accounts and an Owner setup link')
     setup.add_argument('--owner', default='ziyanang')
     setup.add_argument('--manager', default='markmich')
     recovery = sub.add_parser('recover', help='Revoke sessions and issue a 30-minute recovery link')
@@ -32,10 +32,10 @@ def main():
                 owner = conn.execute("SELECT id FROM access_users WHERE role='owner'").fetchone()
                 with conn:
                     token = issue_reset(conn, owner[0], 'setup')
-                print(f'Owner: {args.owner}; Manager: {args.manager}')
+                print(f'Owner: {args.owner}; Managers: {args.manager}, nadia')
                 print('Owner setup link (single use, valid for 24 hours):')
                 print(reset_url(args.base_url, token))
-                print('After signing in, use Users & access to generate the Manager setup link.')
+                print('After signing in, use Users & access to generate each Manager setup link.')
             elif args.command == 'recover':
                 user = conn.execute('SELECT id FROM access_users WHERE username=? COLLATE NOCASE',(args.username,)).fetchone()
                 if not user:

@@ -95,7 +95,7 @@ class TatAdjustmentTests(unittest.TestCase):
         other=self.web.app.test_client()
         with other.session_transaction() as session:
             session['access_sid']=sid;session['_access_csrf']='synthetic-csrf'
-        self.assertEqual(other.post('/api/tat-adjustments/apply',json={'token':preview.json['token']},headers={'X-CSRF-Token':'synthetic-csrf'}).status_code,400)
+        self.assertEqual(other.post('/api/tat-adjustments/apply',json={'token':preview.json['token']},headers={'X-CSRF-Token':'synthetic-csrf'}).status_code,403)
         self.assertEqual(self.apply(preview).status_code,200)
         self.assertEqual(self.apply(preview).status_code,400)
         with self.connection() as conn:
