@@ -263,7 +263,9 @@ class StaffLifecycleTests(test_regressions.RegressionTests):
         with self.connection() as conn:
             conn.execute("INSERT OR REPLACE INTO system_settings(setting_key,setting_val) VALUES ('show_working_hours','0')")
         hidden=self.client.get('/?period=2026-11').get_data(as_text=True)
-        self.assertNotIn('Recorded hours',hidden)
+        self.assertIn('Recorded hours',hidden)
+        self.assertIn('>Hidden</span>',hidden)
+        self.assertNotIn('70.0 hrs',hidden)
         self.assertEqual(self.context()['training_staff'][0]['hours'],70.0)
 
 

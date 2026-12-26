@@ -11,7 +11,6 @@ from reporting_policy import (engineer_tracked, report_eligible, station_active,
                               keep_stations, filter_period_rows, model_exclusions)
 
 import pandas as pd
-from display_settings import show_working_hours
 
 from pptx import Presentation
 from pptx.util import Inches, Pt
@@ -430,7 +429,6 @@ def add_kpi_scorecard_slide(prs, conn, year, month):
 # GENERATE MONTHLY PRESENTATION DECK (DASHBOARD EXPORT)
 # =============================================================================
 def generate_monthly_deck(conn, year, month):
-    display_hours = show_working_hours(conn)
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
@@ -692,7 +690,7 @@ def generate_monthly_deck(conn, year, month):
             "prev_pi": st_prev_pi, "prev_units": st_prev_units
         })
 
-        rows_per_person = 2 if display_hours else 1
+        rows_per_person = 2  # PowerPoint always pairs working hours with output.
         rows_cnt, cols_cnt = 2 + (len(st_engineers) * rows_per_person), 2 + num_days
         tbl_height = 0.28 * 2 + 0.20 * (len(st_engineers) * rows_per_person)
         table_shape = slide.shapes.add_table(rows_cnt, cols_cnt, Inches(0.22), Inches(1.35), Inches(12.89), Inches(tbl_height))
@@ -725,20 +723,18 @@ def generate_monthly_deck(conn, year, month):
             ph_bg = ODD_PH if is_odd_person else EVEN_PH
 
             c_name_master = tbl.cell(curr_row, 0)
-            if display_hours:
-                c_name_master.merge(tbl.cell(curr_row + 1, 0))
+            c_name_master.merge(tbl.cell(curr_row + 1, 0))
             format_cell_native(c_name_master, w_bg, disp_name, font_size=8.5, bold=True, text_color=TEXT_BLACK)
-            if display_hours:
-                format_cell_native(tbl.cell(curr_row, 1), w_bg, "Working Hrs", font_size=8, bold=True, text_color=TEXT_BLACK)
+            format_cell_native(tbl.cell(curr_row, 1), w_bg, "Working Hrs", font_size=8, bold=True, text_color=TEXT_BLACK)
 
-                for d in range(1, num_days + 1):
-                    val = matrix["hours"][d - 1]
-                    cell_bg = ph_bg if val == "PH" else (wknd_bg if date(year, month, d).weekday() >= 5 else w_bg)
-                    disp_val = "" if (date(year, month, d).weekday() >= 5 and val in ["NW", "-", "0", ""]) else val
-                    t_color = CODE_SPECIAL if val in ["ADV", "MC", "AL", "PL", "CP", "UPL"] else TEXT_BLACK
-                    format_cell_native(tbl.cell(curr_row, d + 1), cell_bg, disp_val, font_size=8, bold=(val in ["ADV", "MC", "AL", "PL", "CP", "UPL"]), text_color=t_color)
+            for d in range(1, num_days + 1):
+                val = matrix["hours"][d - 1]
+                cell_bg = ph_bg if val == "PH" else (wknd_bg if date(year, month, d).weekday() >= 5 else w_bg)
+                disp_val = "" if (date(year, month, d).weekday() >= 5 and val in ["NW", "-", "0", ""]) else val
+                t_color = CODE_SPECIAL if val in ["ADV", "MC", "AL", "PL", "CP", "UPL"] else TEXT_BLACK
+                format_cell_native(tbl.cell(curr_row, d + 1), cell_bg, disp_val, font_size=8, bold=(val in ["ADV", "MC", "AL", "PL", "CP", "UPL"]), text_color=t_color)
 
-            output_row = curr_row + (1 if display_hours else 0)
+            output_row = curr_row + 1
             format_cell_native(tbl.cell(output_row, 1), w_bg, "Output", font_size=8, bold=True, text_color=TEXT_BLACK)
             for d in range(1, num_days + 1):
                 out_val, h_val, is_work = matrix["output"][d - 1], matrix["hours"][d - 1], matrix["is_working"][d - 1]
@@ -1338,7 +1334,6 @@ def _add_quarterly_comparison_slides(prs, conn, q_key, quarter_months, quarterly
 
 
 def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
-    display_hours = show_working_hours(conn)
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
@@ -2205,19 +2200,15 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
             if key == "pi":
                 n_rows = 2 + len(blk_rows)
                 t_h = min(5.5, 0.23 * n_rows)
-                pi_columns = 7 if display_hours else 6
+                pi_columns = 7
                 tbl_c = slide_c.shapes.add_table(n_rows, pi_columns, Inches(0.3), Inches(curr_y), Inches(12.73), Inches(t_h)).table
                 set_native_table_grid_style(tbl_c)
-                c_ws = [Inches(2.1), Inches(1.4), Inches(1.0), Inches(1.0), Inches(0.9)]
-                c_ws += [Inches(1.0), Inches(5.33)] if display_hours else [Inches(6.33)]
+                c_ws = [Inches(2.1), Inches(1.4), Inches(1.0), Inches(1.0), Inches(0.9), Inches(1.0), Inches(5.33)]
                 for i, w in enumerate(c_ws):
                     tbl_c.columns[i].width = w
                 c_top = tbl_c.cell(0, 0); c_top.merge(tbl_c.cell(0, pi_columns - 1))
                 format_cell_native(c_top, light_blue_hdr, blk_title, font_size=9, bold=True, text_color=TEXT_BLACK)
-                pi_headers = ["AE NAME", "STATION", "TARGET P.I.", "ACTUAL P.I.", "UNITS"]
-                if display_hours:
-                    pi_headers.append("EFF. DAYS")
-                pi_headers.append("JUSTIFICATION FOR MISSED P.I.")
+                pi_headers = ["AE NAME", "STATION", "TARGET P.I.", "ACTUAL P.I.", "UNITS", "EFF. DAYS", "JUSTIFICATION FOR MISSED P.I."]
                 for i, h_t in enumerate(pi_headers):
                     format_cell_native(tbl_c.cell(1, i), light_blue_hdr, h_t, font_size=8, bold=True, text_color=TEXT_BLACK)
                 for r_i, rw in enumerate(blk_rows, start=2):
@@ -2227,8 +2218,7 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
                     format_cell_native(tbl_c.cell(r_i, 2), bg, rw["target"], font_size=7.5, text_color=TEXT_BLACK)
                     format_cell_native(tbl_c.cell(r_i, 3), bg, rw["actual"], font_size=7.5, bold=True, text_color=KPI_RED)
                     format_cell_native(tbl_c.cell(r_i, 4), bg, rw["units"], font_size=7.5, text_color=TEXT_BLACK)
-                    if display_hours:
-                        format_cell_native(tbl_c.cell(r_i, 5), bg, rw["days"], font_size=7.5, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 5), bg, rw["days"], font_size=7.5, text_color=TEXT_BLACK)
                     format_cell_native(tbl_c.cell(r_i, pi_columns - 1), bg, rw["just"], font_size=7.5, text_color=KPI_RED if rw["is_red"] else TEXT_BLACK, align=PP_ALIGN.LEFT, margin_left=0.06)
             else:
                 n_rows = 3 + len(blk_rows)

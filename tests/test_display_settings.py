@@ -106,14 +106,18 @@ class DisplaySettingsTests(test_regressions.RegressionTests):
         self.set_display(False)
         hidden_html = self.client.get("/?period=2026-11").get_data(as_text=True)
         hidden = Tables(hidden_html).get("piSummaryTable")
-        for row_a, row_b in zip(shown, hidden):
-            self.assertEqual([v for index,v in enumerate(row_a) if index not in (5,7)], row_b)
+        self.assertEqual(hidden[0], [label.replace(" ⬍", "") if i in (5, 7) else label
+                                     for i, label in enumerate(shown[0])])
+        self.assertEqual(hidden[1:], [["Hidden" if i in (5, 7) else value for i, value in enumerate(row)]
+                                      for row in shown[1:]])
         self.assertNotIn('data-type="hours"', hidden_html)
-        self.assertIn("sortTable('piSummaryTable', 7, true)", hidden_html)
-        matrix = next(rows for name, rows in Tables(hidden_html).tables if rows and rows[0] and 'Engineer / Station' in ''.join(rows[0][0]))
-        self.assertEqual(len(matrix[-1]), 33)  # November output: engineer, type, total, 30 days
-        self.assertIn('rowspan="1"', hidden_html)
-        self.assertNotIn("Working Hours", " ".join(hidden[0]))
+        self.assertIn("sortTable('piSummaryTable', 9, true)", hidden_html)
+        self.assertNotIn("sortTable('piSummaryTable', 7, true)", hidden_html)
+        self.assertIn("Includes hours", hidden_html)
+        matrix = Tables(hidden_html).get(None)
+        self.assertEqual(matrix[-2][1:], ["Hours", "Hidden"])
+        self.assertIn('colspan="31"', hidden_html)
+        self.assertEqual(matrix[-1], Tables(shown_html).get(None)[-1])
         self.set_display(True)
         self.assertEqual(shown, Tables(self.client.get("/?period=2026-11").get_data(as_text=True)).get("piSummaryTable"))
 
@@ -152,7 +156,7 @@ class DisplaySettingsTests(test_regressions.RegressionTests):
             for name in hidden.sheetnames:
                 self.assertEqual(list(shown[name].values),list(hidden[name].values))
 
-    def test_monthly_and_quarterly_pptx_remove_sensitive_fields(self):
+    def test_monthly_and_quarterly_pptx_ignore_dashboard_visibility(self):
         with self.connection() as conn:
             conn.execute("UPDATE kpi_configs SET target_value=99 WHERE kpi_key='pi'")
             conn.execute("UPDATE engineers SET custom_target_pi=99 WHERE id=1")
@@ -167,7 +171,11 @@ class DisplaySettingsTests(test_regressions.RegressionTests):
                 self.assertNotIn(label,self.presentation_text(shown),route)
             self.set_display(False)
             hidden_bytes,hidden=self.pptx(route)
-            self.assertNotIn(label,self.presentation_text(hidden),route)
+            self.assertEqual(self.presentation_text(shown), self.presentation_text(hidden), route)
+            if route.startswith("/export_pptx?"):
+                hour_rows = [row for slide in hidden.slides for shape in slide.shapes if shape.has_table
+                             for row in shape.table.rows if len(row.cells) > 2 and row.cells[1].text == "Working Hrs"]
+                self.assertEqual(hour_rows[0].cells[2].text, "10")
             self.assertEqual(len(shown.slides),len(hidden.slides))
             with zipfile.ZipFile(io.BytesIO(shown_bytes)) as a, zipfile.ZipFile(io.BytesIO(hidden_bytes)) as b:
                 charts=[n for n in a.namelist() if n.startswith("ppt/charts/chart") and n.endswith(".xml")]
