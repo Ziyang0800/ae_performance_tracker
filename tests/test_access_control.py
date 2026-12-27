@@ -148,10 +148,40 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(html.count('1 active'), 2)
         self.assertIn('This session', html)
         self.assertIn('Sign in', html)
-        self.assertIn('Last sign-in (UTC)',html)
+        self.assertIn('Last sign-in (MYT)',html)
         for token, in tokens:
             self.assertNotIn(token,html)
         self.assertNotIn(self.password, html)
+
+    def test_owner_can_end_one_session_only(self):
+        from access_control import session_reference,digest
+        self.login()
+        first,second=self.web.app.test_client(),self.web.app.test_client()
+        self.login('markmich',client=first)
+        self.login('markmich',client=second)
+        with first.session_transaction() as state:
+            ref=session_reference(digest(state['access_sid']))
+        payload=dict(action='end_session',account_id=self.manager,reference=ref,password=self.password)
+        self.assertEqual(first.post('/access',data=dict(payload,_csrf=self.csrf(first))).status_code,403)
+        self.assertIn(ref,self.client.get('/access').text)
+        self.client.post('/access',data=dict(payload,_csrf=self.csrf(),password='incorrect'))
+        self.assertEqual(first.get('/').status_code,200)
+        self.client.post('/access',data=dict(payload,_csrf=self.csrf()))
+        self.assertEqual(first.get('/').status_code,302)
+        self.assertEqual(second.get('/').status_code,200)
+        self.assertEqual(self.client.get('/access').status_code,200)
+
+    def test_public_brand_and_private_readiness_details(self):
+        for path in ('ae-tab.svg','ae-mark.svg'):
+            with self.client.get('/static/'+path) as asset:
+                self.assertEqual(asset.status_code,200)
+        self.login('markmich')
+        with self.connection() as conn:
+            conn.execute("UPDATE calibrations SET model_id='HIDDEN-CHECK'")
+        html=self.client.get('/?period=2026-11').text
+        self.assertIn('Review pending',html)
+        self.assertNotIn('HIDDEN-CHECK',html)
+        self.assertNotIn('readiness-body',html)
 
     def test_console_recovery_cannot_reenable_manager(self):
         from manage_access import main

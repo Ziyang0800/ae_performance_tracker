@@ -45,13 +45,16 @@
 
 <div class="report-page-heading"><div class="page-eyebrow">Workspace / Staff & station history</div><h1>Performance history</h1><p>Review career performance, station assignments and the months behind each result.</p></div>
 <div class="desktop-toolbar history-toolbar" aria-label="History controls">
-    <form method="GET" action="/history" class="d-flex align-items-center gap-3 history-selector">
+    <form id="historySelect" method="GET" action="/history" class="d-flex align-items-center gap-3 history-selector">
         <select aria-label="History view" name="mode" class="form-select form-select-sm fw-bold border-secondary shadow-sm" style="width: 140px;" onchange="location.href='/history?mode=' + this.value;">
             <option value="engineer" {{ 'selected' if mode == 'engineer' else '' }}>By Engineer</option>
             <option value="station" {{ 'selected' if mode == 'station' else '' }}>By Station</option>
         </select>
 
-        <select aria-label="Staff member or station" name="target" class="form-select form-select-sm fw-bold border-primary text-primary shadow-sm" style="width: 280px;" onchange="this.form.submit()">
+        <div class="entity-picker">
+            <button type="button" class="btn btn-sm btn-light" data-step="-1" aria-label="Previous profile">{{ icon('prev') }}</button>
+            <input type="search" autocomplete="off" class="form-control form-control-sm" aria-label="Search staff or stations" placeholder="Find a profile" id="findProfile">
+            <select aria-label="Staff member or station" name="target" class="form-select form-select-sm fw-bold border-primary text-primary shadow-sm" style="width: 280px;" onchange="this.form.submit()">
             {% if mode == 'engineer' %}
                 {% for e in entity_list %}
                     <option value="{{ e.id }}" {{ 'selected' if e.id|string == selected_target|string else '' }}>
@@ -66,6 +69,8 @@
                 {% endfor %}
             {% endif %}
         </select>
+            <button type="button" class="btn btn-sm btn-light" data-step="1" aria-label="Next profile">{{ icon('next') }}</button>
+        </div>
 
         {% if mode == 'engineer' %}
         <div class="form-check form-switch mb-0">
@@ -75,22 +80,34 @@
         </div>
         {% endif %}
     </form>        <div class="d-flex gap-2">
-            <button type="button" class="btn btn-outline-secondary btn-sm fw-bold shadow-sm" onclick="window.print()" title="Print or save 1-on-1 appraisal summary as PDF">
-                🖨️ Print View
+            <button type="button" class="btn btn-outline-secondary btn-sm fw-bold shadow-sm" data-print-history title="Print or save 1-on-1 appraisal summary as PDF">
+                {{ icon('print') }} Print View
             </button>
             {% if mode == 'engineer' and profile.id %}
             <a href="/export_engineer_calibrations/{{ profile.id }}" class="btn btn-outline-success btn-sm fw-bold shadow-sm">
-                📥 Export Calibrations (.xlsx)
+                {{ icon('download') }} Export Excel
             </a>
             {% elif mode == 'station' and selected_target %}
             <a href="{{ url_for('export_station_calibrations', station_name=selected_target) }}" class="btn btn-outline-success btn-sm fw-bold shadow-sm">
-                📥 Export Station Calibrations (.xlsx)
+                {{ icon('download') }} Export Excel
             </a>
             {% endif %}
-        </div>{% if mode == 'engineer' and profile.id %}<a class="btn btn-outline-primary btn-sm" href="{{ url_for('tat_adjustment_history',eid=profile.id) }}">Saved TAT adjustments</a><button type="button" class="btn btn-primary btn-sm simulator-launch" data-bs-toggle="modal" data-bs-target="#tatSimModal">TAT simulator ↗</button>{% endif %}
+        </div>
+        {% if mode == 'engineer' and profile.id %}<button type="button" class="btn btn-primary btn-sm simulator-launch" data-bs-toggle="modal" data-bs-target="#tatSimModal">TAT simulator</button>{% endif %}
 </div>
+<nav class="report-links" aria-label="History sections">
+    <a href="#overview" data-open-panel="overview">Overview</a>
+    <a href="#records" data-open-panel="records">Monthly records</a>
+    <a href="#trends" data-open-panel="trends">Trends</a>
+    {% if mode == 'engineer' and profile.id %}
+        <a href="{{ url_for('tat_adjustment_history',eid=profile.id) }}">Saved TAT adjustments</a>
+        <a href="{{ url_for('target_profile',kind='engineer',eid=profile.id) }}">P.I. target history</a>
+    {% elif mode == 'station' %}
+        {% for st in entity_list if st.name == selected_target %}<a href="{{ url_for('target_profile',kind='station',eid=st.id) }}">Station target history</a>{% endfor %}
+    {% endif %}
+</nav>
 
-<!-- 1. PROFILE & SCORECARD -->
+<section data-panel="overview">
 {% if tat_rule %}
 <details class="card shadow-sm border-primary mb-4">
     <summary class="card-header fw-bold text-primary">
@@ -123,9 +140,7 @@
     <div class="d-flex justify-content-between align-items-start mb-3">
         <div>
             <h4 class="fw-bold text-dark mb-1">{{ profile.title }}</h4>
-            {% if mode=='engineer' and profile.id %}<a class="small d-inline-block mb-2" href="{{ url_for('target_profile',kind='engineer',eid=profile.id) }}">P.I. target history ↗</a>
-            {% if can_edit %}<a class="small d-inline-block ms-2 me-2 mb-2" href="{{ url_for('correction_history', eid=profile.id) }}">Correction history ↗</a>{% endif %}
-            {% elif mode=='station' %}{% for s in entity_list if s.name==selected_target %}<a class="small d-inline-block mb-2" href="{{ url_for('target_profile',kind='station',eid=s.id) }}">Station target history ↗</a>{% endfor %}{% endif %}
+            {% if can_edit and mode=='engineer' and profile.id %}<a class="small d-inline-block me-2 mb-2" href="{{ url_for('correction_history', eid=profile.id) }}">Correction history ↗</a>{% endif %}
             <span class="badge bg-secondary fs-6">{{ profile.subtitle }}</span>
             {% if profile.shift %}<span class="badge bg-light text-dark border ms-1">{{ profile.shift }} Shift</span>{% endif %}
             {% if profile.joined %}<small class="text-muted ms-3">Joined: <strong>{{ profile.joined }}</strong></small>{% endif %}
@@ -157,7 +172,7 @@
                 <small class="d-block" style="color: #495057;">units / equiv. day</small>
                 {% if mode == 'engineer' and lifetime.pi_diff is defined %}
                     <span class="badge {{ 'bg-success-subtle text-success border border-success' if lifetime.pi_diff >= 0 else 'bg-danger-subtle text-danger border border-danger' }} mt-1" style="font-size: 0.72rem;">
-                        {{ '+' if lifetime.pi_diff >= 0 else '' }}{{ lifetime.pi_diff }} vs Target ({{ profile.base_target_pi }})
+                        {{ '+' if lifetime.pi_diff >= 0 else '' }}{{ lifetime.pi_diff }} vs latest reported target ({{ profile.base_target_pi }})
                     </span>
                 {% endif %}
             </div>
@@ -187,30 +202,16 @@
     </div>
 
     {% if mode == 'engineer' and appraisal_summary.total_months %}
-    <div class="alert alert-light border shadow-sm p-3 mb-0">
-        <div class="d-flex align-items-center gap-2 mb-1">
-            <span class="fs-5">📋</span>
-            <strong class="text-dark">Performance Appraisal Insights:</strong>
-        </div>
-        <div class="row g-2 small text-secondary">
-            <div class="col-md-6">
-                <strong>⭐ Top Strengths:</strong>
-                Consistent productivity hitting P.I. target in
-                <strong class="text-success">{{ appraisal_summary.pi_met_cnt }} of {{ appraisal_summary.total_months }} months ({{ appraisal_summary.pi_hit_rate }}%)</strong>;
-                Strongest turnaround in <strong class="text-primary">{{ appraisal_summary.top_category }} ({{ appraisal_summary.top_category_rate }}% Avg)</strong>.
-            </div>
-            <div class="col-md-6">
-                <strong>🎯 Coaching Focus:</strong>
-                Turnaround SLA periodically dips in
-                <strong class="text-danger">{{ appraisal_summary.low_category }} ({{ appraisal_summary.low_category_rate }}% Avg)</strong>
-                during peak workload cycles.
-            </div>
-        </div>
+    <div class="history-evidence">
+        <strong>Monthly P.I. target met</strong>
+        <span>{{ appraisal_summary.pi_met_cnt }} of {{ appraisal_summary.total_months }} months with recorded activity ({{ appraisal_summary.pi_hit_rate }}%)</span>
+        <button type="button" class="btn btn-link btn-sm" data-open-panel="records">See monthly results {{ icon('next') }}</button>
     </div>
     {% endif %}
 </div>
 
-<!-- 2. TREND CHARTS -->
+</section>
+<section data-panel="trends">
 <div class="row g-4 mb-4">
     <div class="col-lg-6">
         <div class="card shadow-sm h-100 p-3 bg-white border-0">
@@ -219,7 +220,7 @@
                     {{ "AE Monthly Output Comparison" if mode == 'station' else "Monthly Output & Productivity Journey" }}
                 </h6>
                 {% if mode == 'engineer' %}
-                <span class="badge bg-danger-subtle text-danger border border-danger">Target P.I. Line: {{ profile.base_target_pi }}</span>
+                <span class="badge bg-danger-subtle text-danger border border-danger">Latest reported P.I. target: {{ profile.base_target_pi }}</span>
                 {% endif %}
             </div>
             <small class="text-muted mb-2 d-block">
@@ -260,7 +261,8 @@
     </div>
 </div>
 
-<!-- 3. LEDGER -->
+</section>
+<section data-panel="records">
 {% if mode == 'engineer' %}
 <div class="card shadow-sm mb-4 bg-white border-0">
     <div class="card-header bg-white fw-bold d-flex justify-content-between align-items-center py-3">
@@ -304,7 +306,7 @@
                     <td>
                         <span class="badge bg-secondary">{{ r.station }}</span>
                         {% if r.transfer_note %}
-                            <br><span class="badge bg-primary text-white mt-1" style="font-size: 0.68rem;">🔁 {{ r.transfer_note }}</span>
+                            <br><span class="badge bg-primary text-white mt-1" style="font-size: 0.68rem;">{{ icon('swap') }} {{ r.transfer_note }}</span>
                         {% endif %}
                     </td>
                     <td class="fw-bold text-primary">{{ r.units }}</td>
@@ -382,13 +384,14 @@
     </div>
 </div>
 
+</section>
 <!-- SIMULATION MODAL -->
 <div class="modal fade simulator-panel" id="tatSimModal" tabindex="-1" aria-labelledby="tatSimModalLabel" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-centered">
         <div class="modal-content shadow border-0">
             <div class="modal-header bg-dark text-white">
                 <h5 class="modal-title fw-bold" id="tatSimModalLabel">
-                    🧮 What-If TAT Simulator &mdash; {{ profile.title }}
+                    {{ icon('chart') }} What-If TAT Simulator &mdash; {{ profile.title }}
                 </h5>
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
@@ -456,7 +459,7 @@
         <div class="d-flex align-items-center gap-2">
             <button type="button" class="btn btn-outline-secondary btn-xs" onclick="toggleAllMonths(true)">Expand All</button>
             <button type="button" class="btn btn-outline-secondary btn-xs" onclick="toggleAllMonths(false)">Collapse All</button>
-            <span class="badge bg-primary">Target P.I.: {{ profile.subtitle }}</span>
+            <span class="badge bg-primary">{{ profile.subtitle }}</span>
         </div>
     </div>
     <div class="p-3">
@@ -524,6 +527,7 @@
         {% endfor %}
     </div>
 </div>
+</section>
 {% endif %}
 
 <script>
@@ -534,6 +538,7 @@
         const stOutputDatasets = {{ station_ae_output_datasets | safe }};
         const stPiDatasets = {{ station_ae_pi_datasets | safe }};
 
+        window.startReportCharts = function () {
         new Chart(document.getElementById('historyChart1'), {
             type: 'bar',
             data: { labels: chartLabels, datasets: stOutputDatasets },
@@ -557,6 +562,8 @@
             }
         });
 
+        };
+
         function toggleAllMonths(expand) {
             document.querySelectorAll('[id^="stationMonth_"]').forEach(el => {
                 const instance = bootstrap.Collapse.getOrCreateInstance(el, { toggle: false });
@@ -576,6 +583,53 @@
         const chartPscInt = {{ chart_psc_int | safe }};
         const baseTargetPi = {{ profile.base_target_pi | default(2.0) }};
 
+        function calculateLinearRegression(yValues) {
+            const validPoints = [];
+            yValues.forEach((y, x) => {
+                if (y !== null && y !== undefined && !isNaN(y)) {
+                    validPoints.push({ x: x, y: y });
+                }
+            });
+
+            const n = validPoints.length;
+            if (n < 2) return { trendPoints: yValues.map(() => null), slope: 0 };
+
+            let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0;
+            validPoints.forEach(pt => {
+                sumX += pt.x;
+                sumY += pt.y;
+                sumXY += (pt.x * pt.y);
+                sumXX += (pt.x * pt.x);
+            });
+
+            const slope = (n * sumXY - sumX * sumY) / (n * sumXX - sumX * sumX);
+            const intercept = (sumY - slope * sumX) / n;
+
+            const trendPoints = yValues.map((val, x) => {
+                if (x >= validPoints[0].x && x <= validPoints[validPoints.length - 1].x) {
+                    return Math.min(100, Math.max(0, Math.round((slope * x + intercept) * 10) / 10));
+                }
+                return null;
+            });
+
+            return { trendPoints: trendPoints, slope: slope };
+        }
+
+        const { trendPoints, slope } = calculateLinearRegression(chartTats);
+
+        const trajBadge = document.getElementById('tatTrajectoryBadge');
+        if (trajBadge && chartTats.filter(v => v !== null).length > 1) {
+            const slopeMonthly = slope.toFixed(1);
+            if (slope > 0.3) {
+                trajBadge.innerHTML = `<span class="badge bg-success-subtle text-success border border-success" style="font-size: 0.72rem;">↗ Improving (+${slopeMonthly}%/mo)</span>`;
+            } else if (slope < -0.3) {
+                trajBadge.innerHTML = `<span class="badge bg-danger-subtle text-danger border border-danger" style="font-size: 0.72rem;">↘ Declining (${slopeMonthly}%/mo)</span>`;
+            } else {
+                trajBadge.innerHTML = `<span class="badge bg-secondary-subtle text-secondary border" style="font-size: 0.72rem;">→ Steady (±0.0%/mo)</span>`;
+            }
+        }
+
+        window.startReportCharts = function () {
         new Chart(document.getElementById('historyChart1'), {
             data: {
                 labels: chartLabels,
@@ -626,52 +680,6 @@
                 }
             }
         });
-
-        function calculateLinearRegression(yValues) {
-            const validPoints = [];
-            yValues.forEach((y, x) => {
-                if (y !== null && y !== undefined && !isNaN(y)) {
-                    validPoints.push({ x: x, y: y });
-                }
-            });
-
-            const n = validPoints.length;
-            if (n < 2) return { trendPoints: yValues.map(() => null), slope: 0 };
-
-            let sumX = 0, sumY = 0, sumXY = 0, sumXX = 0;
-            validPoints.forEach(pt => {
-                sumX += pt.x;
-                sumY += pt.y;
-                sumXY += (pt.x * pt.y);
-                sumXX += (pt.x * pt.x);
-            });
-
-            const slope = (n * sumXY - sumX * sumY) / (n * sumXX - sumX * sumX);
-            const intercept = (sumY - slope * sumX) / n;
-
-            const trendPoints = yValues.map((val, x) => {
-                if (x >= validPoints[0].x && x <= validPoints[validPoints.length - 1].x) {
-                    return Math.min(100, Math.max(0, Math.round((slope * x + intercept) * 10) / 10));
-                }
-                return null;
-            });
-
-            return { trendPoints: trendPoints, slope: slope };
-        }
-
-        const { trendPoints, slope } = calculateLinearRegression(chartTats);
-
-        const trajBadge = document.getElementById('tatTrajectoryBadge');
-        if (trajBadge) {
-            const slopeMonthly = slope.toFixed(1);
-            if (slope > 0.3) {
-                trajBadge.innerHTML = `<span class="badge bg-success-subtle text-success border border-success" style="font-size: 0.72rem;">↗ Improving (+${slopeMonthly}%/mo)</span>`;
-            } else if (slope < -0.3) {
-                trajBadge.innerHTML = `<span class="badge bg-danger-subtle text-danger border border-danger" style="font-size: 0.72rem;">↘ Declining (${slopeMonthly}%/mo)</span>`;
-            } else {
-                trajBadge.innerHTML = `<span class="badge bg-secondary-subtle text-secondary border" style="font-size: 0.72rem;">→ Steady (±0.0%/mo)</span>`;
-            }
-        }
 
         let chart2Instance = new Chart(document.getElementById('historyChart2'), {
             type: 'line',
@@ -736,8 +744,8 @@
             }
         });
 
-        function switchTatSeries(category, btnElem) {
-            document.querySelectorAll('.btn-group .btn-xs').forEach(b => b.classList.remove('active'));
+        window.switchTatSeries = function(category, btnElem) {
+            btnElem.parentElement.querySelectorAll('.btn-xs').forEach(b => b.classList.remove('active'));
             btnElem.classList.add('active');
 
             let seriesData = chartTats;
@@ -755,6 +763,8 @@
             chart2Instance.data.datasets[1].label = `${seriesLabel} Trend`;
             chart2Instance.update();
         }
+
+        };
 
         function filterLedgerYear(year, btnElem) {
             btnElem.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
@@ -973,7 +983,6 @@
 
         // Initialize when page loads or modal opens
         document.addEventListener('DOMContentLoaded', () => {
-            initSimulation();
             const modalElem = document.getElementById('tatSimModal');
             if (modalElem) {
                 modalElem.addEventListener('show.bs.modal', () => {

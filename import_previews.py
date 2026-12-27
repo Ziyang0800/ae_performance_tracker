@@ -11,6 +11,9 @@ from flask import session
 
 
 def init_previews(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS import_receipts (
+        kind TEXT NOT NULL, file_hash TEXT NOT NULL, recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(kind,file_hash))""")
     conn.execute('''CREATE TABLE IF NOT EXISTS import_previews (
         token TEXT PRIMARY KEY, owner TEXT UNIQUE NOT NULL,
         expires INTEGER NOT NULL, manifest TEXT NOT NULL)''')
@@ -32,6 +35,49 @@ def cleanup(folder, token):
             path(folder, token, kind).unlink(missing_ok=True)
         except OSError:
             logging.exception('Could not remove a temporary import file')
+
+
+def period_counts(dates):
+    return {str(period): int(count) for period,count in dates.dt.strftime('%Y-%m').value_counts().items()}
+
+
+def impact(conn, folder, token, counts):
+    """Inspect source counts before applying exclusions and reporting policy."""
+    source = {'att': ('Attendance','attendance','year','month'),
+              'cal': ('Calibrations','calibrations','cal_year','cal_month'),
+              'rej': ('Rejections','rejection_logs','reject_year','reject_month')}
+    rows = []
+    for kind, periods in counts.items():
+        label, table, year_col, month_col = source[kind]
+        digest = hashlib.sha256(path(folder,token,kind).read_bytes()).hexdigest()
+        prior = conn.execute("SELECT recorded_at FROM import_receipts WHERE kind=? AND file_hash=?",
+                             (kind,digest)).fetchone()
+        for period,incoming in sorted(periods.items()):
+            key = tuple(map(int,period.split('-')))
+            existing = conn.execute(f"SELECT COUNT(*) FROM {table} WHERE {year_col}=? AND {month_col}=?",key).fetchone()[0]
+            warnings = []
+            if kind=='cal':
+                changes = conn.execute("""SELECT DISTINCT correction_id FROM output_exclusions x
+                    JOIN calibrations c ON x.calibration_id=c.id WHERE c.cal_year=? AND c.cal_month=?""",key)
+                warnings.extend(f"Output correction #{r[0]}" for r in changes)
+                batches = conn.execute("""SELECT DISTINCT u.batch_id FROM tat_adjustment_units u
+                    JOIN calibrations c ON c.id=u.calibration_id WHERE c.cal_year=? AND c.cal_month=?
+                    AND u.new_mos IS NOT NULL AND u.id IN
+                    (SELECT MAX(id) FROM tat_adjustment_units GROUP BY calibration_id)""",key)
+                warnings.extend(f"TAT batch #{r[0]} needs revalidation" for r in batches)
+            elif kind=='rej':
+                warnings.extend(f"Quality correction #{r[0]}" for r in conn.execute(
+                    "SELECT correction_id FROM quality_overrides WHERE year=? AND month=?",key))
+                warnings.extend(f"Assessed mistakes · {r[0]}" for r in conn.execute(
+                    """SELECT e.formal_name FROM staff_quality_reviews q JOIN engineers e ON q.engineer_id=e.id
+                    WHERE q.year=? AND q.month=?""",key))
+            else:
+                warnings.extend(f"{name} · {day} (recorded edit)" for name,day in conn.execute(
+                    """SELECT DISTINCT subject,period FROM workspace_events WHERE kind='Corrections'
+                    AND period LIKE ?""",(period+'-%',)))
+            rows.append(dict(label=label,period=period,incoming=incoming,existing=existing,
+                             warnings=warnings,prior=prior[0] if prior else None))
+    return rows
 
 
 def remember(conn, folder, token, kinds, models, metadata):

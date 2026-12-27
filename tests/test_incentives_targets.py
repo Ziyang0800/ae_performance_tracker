@@ -40,6 +40,29 @@ class IncentiveTargetTests(unittest.TestCase):
                 with self.web.app.test_request_context('/incentives?period='+period):
                     return self.web.app.view_functions['incentive_report']()['rows']
 
+    def test_calendar_year_and_range_sum_monthly_results_after_transfer(self):
+        monthly=[self.rows(period)[0] for period in ('2026-10','2026-11')]
+        response=self.client.get('/incentives?year=2026')
+        self.assertEqual(response.status_code,200)
+        self.assertIn('2 of 12 months with data',response.text)
+        self.assertIn('months-1',response.text)
+        book=openpyxl.load_workbook(io.BytesIO(self.client.get('/export_incentives?year=2026').data))
+        overview=book['AE summary']
+        self.assertEqual(overview['M2'].value,sum(row['total'] for row in monthly))
+        self.assertEqual(overview['E2'].value,sum(row['output'] for row in monthly))
+        for i,row in enumerate(monthly,2):
+            values=[book['Monthly results'].cell(i,col).value for col in (3,5,6,7,8,9,10,14)]
+            self.assertEqual(values,[row[k] for k in ('station','output','mistakes','quality','tat','pi','target','total')])
+        scoped=openpyxl.load_workbook(io.BytesIO(self.client.get('/export_incentives?start=2026-10&end=2026-11&station=PNA').data))
+        self.assertEqual(scoped.active['C2'].value,1)
+        self.assertEqual(scoped.active['M2'].value,monthly[-1]['total'])
+        self.assertEqual(scoped['Monthly results']['A2'].value,'2026-11')
+
+    def test_invalid_and_empty_ranges_do_not_use_another_month(self):
+        for query in ('year=0000','start=2026-12&end=2026-03','start=2026-11','scope=invalid'):
+            self.assertEqual(self.client.get('/incentives?'+query).status_code,400)
+        self.assertIn('0 of 12 months with data',self.client.get('/incentives?year=2019').text)
+
     def test_award_boundaries_and_independent_components(self):
         self.assertEqual(awards(98,90,1.4,1.4)['total'],150)
         self.assertEqual(awards(97.9,100,1.4,1.4)['total'],50)

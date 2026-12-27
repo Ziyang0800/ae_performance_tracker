@@ -13,7 +13,7 @@ def comparison(context, station, monthly_context):
     result = dict(period=previous, label=f'{calendar.month_abbr[day.month]} {day.year}', available=False)
     if context['empty'] or previous not in {p['val'] for p in context['available_periods']}:
         return result
-    prior = monthly_context(previous)
+    prior = monthly_context(previous, totals_only=True)
     if prior['selected_period'] != previous or prior['empty']:
         return result
     if station:

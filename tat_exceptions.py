@@ -73,30 +73,32 @@ def with_tat_status(conn, frame, year=None, month=None):
         histories.setdefault(eid, []).append((int(yr)*100+int(mo), sid))
     models = set(rule['models'])
     cache = {}
+    # Resolve station history only for models covered by the shared rule.
+    candidates = result['model_id'].astype(str).str.strip().str.upper().isin(models)
+    matching = result.loc[candidates]
     flags = []
-    for _, row in result.iterrows():
-        matched = False
-        if str(row['model_id']).strip().upper() in models:
-            engineer = engineers.get(str(row[user_col]).strip().lower())
-            try:
-                period = int(row.get('cal_year', year))*100+int(row.get('cal_month', month))
-                if period % 100 not in range(1, 13):
-                    raise ValueError('Invalid month')
-            except (ValueError, TypeError, OverflowError):
-                period = None
-            if engineer and period is not None:
-                eid, fallback = engineer
-                key = (eid, period)
-                if key not in cache:
-                    sid = fallback
-                    for effective, historical_sid in histories.get(eid, []):
-                        if effective > period:
-                            break
-                        sid = historical_sid
-                    cache[key] = sid == rule['station_id']
-                matched = cache[key]
-        flags.append(matched)
-    result['tat_exception'] = flags
+    for user, cy, cm in zip(matching[user_col], matching.get('cal_year', [year]*len(matching)),
+                            matching.get('cal_month', [month]*len(matching))):
+        engineer = engineers.get(str(user).strip().lower())
+        try:
+            period = int(cy)*100 + int(cm)
+        except (ValueError, TypeError, OverflowError):
+            period = None
+        if not engineer or period is None or period % 100 not in range(1, 13):
+            flags.append(False)
+            continue
+        eid, fallback = engineer
+        key = (eid, period)
+        if key not in cache:
+            sid = fallback
+            for effective, historical_sid in histories.get(eid, []):
+                if effective > period:
+                    break
+                sid = historical_sid
+            cache[key] = sid == rule['station_id']
+        flags.append(cache[key])
+    if flags:
+        result.loc[candidates, 'tat_exception'] = flags
     result.loc[result['tat_exception'], 'tat_mos'] = 1
     return result
 

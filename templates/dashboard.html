@@ -58,6 +58,12 @@
     <h1>Performance dashboard</h1>
     {% if can_edit %}<a class="quiet-link" href="{{ url_for('correction_history', period=selected_period) }}">Correction history →</a>{% endif %}
 </div>
+{% if can_edit and import_links %}
+<nav class="alert alert-success d-flex align-items-center gap-3 flex-wrap" aria-label="Imported months">
+<strong>Review imported months</strong>
+{% for m in import_links %}<a href="{{ url_for('dashboard',period=m,station='') }}">{{ m }}</a>{% endfor %}
+<a href="{{ url_for('activity_history',category='Imports') }}">Import history</a></nav>
+{% endif %}
 <form class="desktop-toolbar dashboard-toolbar" action="{{ url_for('dashboard') }}" method="get" aria-label="Monthly report controls">
     <div class="d-flex align-items-center gap-2 flex-wrap">
         <label class="eyebrow" for="periodSelect">Month</label>
@@ -173,7 +179,7 @@
         <div class="d-flex align-items-center gap-2">
             <span>Productivity Index (P.I.) & Quality Summary</span>
             <span class="badge bg-primary-subtle text-primary border ms-2">
-                ⚡ P.I. Hit Rate: {{ pi_met_aes }}/{{ total_aes }} AE{{ "s" if total_aes != 1 }} ({{ "%.1f"|format(pi_met_aes / total_aes * 100) if total_aes > 0 else 0 }}%)
+                {{ icon('chart') }} P.I. Hit Rate: {{ pi_met_aes }}/{{ total_aes }} AE{{ "s" if total_aes != 1 }} ({{ "%.1f"|format(pi_met_aes / total_aes * 100) if total_aes > 0 else 0 }}%)
             </span>
         </div>
         <span class="badge bg-light text-dark border">Quality Target &ge; 98.0%</span>
@@ -252,7 +258,7 @@
         <div class="d-flex align-items-center gap-2">
             <span>Turn-Around Time (TAT) Compliance</span>
             <span class="badge bg-success-subtle text-success border ms-2">
-                🎯 TAT Hit Rate: {{ tat_met_aes }}/{{ total_aes }} AE{{ "s" if total_aes != 1 }} ({{ "%.1f"|format(tat_met_aes / total_aes * 100) if total_aes > 0 else 0 }}%)
+                {{ icon('chart') }} TAT Hit Rate: {{ tat_met_aes }}/{{ total_aes }} AE{{ "s" if total_aes != 1 }} ({{ "%.1f"|format(tat_met_aes / total_aes * 100) if total_aes > 0 else 0 }}%)
             </span>
         </div>
         <span class="badge bg-danger">TAT Target &ge; 90%</span>

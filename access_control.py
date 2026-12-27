@@ -202,18 +202,37 @@ def configure_secret(app):
     return secret
 
 
+def malaysia_time(value):
+    if isinstance(value, (int,float)):
+        stamp = datetime.fromtimestamp(value,timezone.utc)
+    else:
+        stamp = datetime.fromisoformat(str(value).replace('Z','+00:00'))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+    return stamp.astimezone(timezone(timedelta(hours=8)))
+
+
+def session_reference(token_hash):
+    # The public action identifier is separate from both the cookie and its stored digest.
+    return digest('session-management:' + token_hash)
+
+
 def access_overview(conn):
     users = [dict(row) for row in conn.execute("""
-        SELECT id, username, role, enabled, password_hash IS NOT NULL AS ready, last_login
+        SELECT id, username, role, enabled, password_hash IS NOT NULL AS ready, last_login,
+               (SELECT max(occurred_at) FROM access_audit a WHERE a.user_id=access_users.id
+                AND a.action='sign_in_failed') AS last_failure
         FROM access_users ORDER BY role DESC,username""")]
     names = {u['id']: u['username'] for u in users}
     sessions = conn.execute("""
-        SELECT s.user_id,s.created_at,s.expires_at,s.token_hash=? AS is_current
+        SELECT s.token_hash,s.user_id,s.created_at,s.expires_at,s.token_hash=? AS is_current
         FROM access_sessions s JOIN access_users u ON u.id=s.user_id
         WHERE s.expires_at>? AND u.enabled=1 AND u.password_hash IS NOT NULL
         ORDER BY s.created_at DESC""", (digest(session['access_sid']), int(time.time()))).fetchall()
     for user in users:
-        user['sessions'] = [row for row in sessions if row['user_id']==user['id']]
+        user['sessions'] = [dict(created_at=row['created_at'], expires_at=row['expires_at'],
+                                 is_current=row['is_current'], reference=session_reference(row['token_hash']))
+                            for row in sessions if row['user_id']==user['id']]
     page = max(1, min(1000000, request.args.get('page', 1, type=int)))
     events = []
     for row in conn.execute("""SELECT occurred_at,user_id,action FROM access_audit
@@ -226,9 +245,9 @@ def access_overview(conn):
 
 
 def register_access(app, get_db):
-    @app.template_filter('utc_time')
-    def utc_time(stamp):
-        return datetime.fromtimestamp(stamp, timezone.utc).strftime('%d %b %Y, %H:%M') if stamp else 'Never'
+    @app.template_filter('my_time')
+    def my_time(stamp):
+        return malaysia_time(stamp).strftime('%d %b %Y, %H:%M') if stamp else 'Never'
 
     app.secret_key = configure_secret(app)
     app.session_interface = AccessCookieSessionInterface()
@@ -252,7 +271,7 @@ def register_access(app, get_db):
         if app.config['SESSION_COOKIE_SECURE'] and not request.is_secure and not app.testing:
             return redirect(app.config['AUTH_PUBLIC_ORIGIN'].rstrip('/') + request.path, code=308)
         public = request.endpoint in ('access_login','access_forgot','access_reset') or (
-            request.endpoint == 'static' and request.view_args.get('filename') == 'access.css')
+            request.endpoint == 'static' and request.view_args.get('filename') in ('access.css','ae-mark.svg','ae-tab.svg'))
         # The webhook performs its own mandatory HMAC verification and fails closed.
         if request.endpoint == 'github_deploy':
             return None
@@ -294,7 +313,7 @@ def register_access(app, get_db):
             response.headers['Strict-Transport-Security'] = 'max-age=31536000'
         if request.endpoint in ('access_login','access_forgot','access_reset'):
             nonce = g.get('access_nonce','')
-            response.headers['Content-Security-Policy'] = f"default-src 'none'; style-src 'self'; script-src 'nonce-{nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+            response.headers['Content-Security-Policy'] = f"default-src 'none'; img-src 'self'; style-src 'self'; script-src 'nonce-{nonce}'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
         return response
 
     @app.context_processor
@@ -399,7 +418,20 @@ def register_access(app, get_db):
                             (request.form.get('manager_id', type=int),)
                         ).fetchone()
                         action = request.form.get('action')
-                        if action == 'enable' and target and not target['enabled']:
+                        if action == 'end_session':
+                            user_id = request.form.get('account_id', type=int)
+                            ref = request.form.get('reference','')
+                            candidates = conn.execute('''SELECT token_hash FROM access_sessions
+                                WHERE user_id=? AND expires_at>? AND token_hash<>?''',
+                                (user_id, int(time.time()), digest(session['access_sid'])))
+                            key = next((r[0] for r in candidates if session_reference(r[0])==ref), None)
+                            if key:
+                                conn.execute('DELETE FROM access_sessions WHERE token_hash=? AND user_id=?', (key,user_id))
+                                audit(conn,user['id'],f"session_revoked_for_{user_id}")
+                                flash('The selected session has ended.', 'success')
+                            else:
+                                error='This session has expired, is current or is no longer available.'
+                        elif action == 'enable' and target and not target['enabled']:
                             conn.execute('UPDATE access_users SET enabled=1 WHERE id=?', (target['id'],))
                             audit(conn, user['id'], f"manager_reactivated_for_{target['id']}")
                             flash(f"Reactivated {target['username']}. No password link was created.", 'success')

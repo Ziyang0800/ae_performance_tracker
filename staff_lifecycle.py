@@ -207,15 +207,18 @@ def reporting_views(conn):
         CASE WHEN p.engineer_id IS NULL THEN e.resigned_date ELSE NULL END AS resigned_date,e.custom_target_pi
         FROM main.engineers e LEFT JOIN staff_lifecycle_profiles p ON p.engineer_id=e.id;
     CREATE TEMP VIEW eligible_calibrations AS SELECT c.* FROM main.calibrations c WHERE
-        NOT EXISTS (SELECT 1 FROM staff_lifecycle_profiles p JOIN main.engineers e ON e.id=p.engineer_id WHERE LOWER(TRIM(e.username))=LOWER(TRIM(c.cal_by))) OR
+        c.cal_by IS NULL OR LOWER(TRIM(c.cal_by)) NOT IN (
+            SELECT LOWER(TRIM(e.username)) FROM staff_lifecycle_profiles p JOIN main.engineers e ON e.id=p.engineer_id WHERE e.username IS NOT NULL) OR
         EXISTS (SELECT 1 FROM staff_lifecycle_segments s JOIN main.engineers e ON e.id=s.engineer_id WHERE LOWER(TRIM(e.username))=LOWER(TRIM(c.cal_by)) AND s.status='active' AND printf('%04d-%02d-%02d',c.cal_year,c.cal_month,c.cal_day) BETWEEN s.start_date AND s.end_date);
     CREATE TEMP VIEW calibrations AS SELECT c.* FROM eligible_calibrations c
         WHERE NOT EXISTS (SELECT 1 FROM output_exclusions x WHERE x.calibration_id=c.id);
     CREATE TEMP VIEW attendance AS SELECT a.* FROM main.attendance a WHERE
-        NOT EXISTS (SELECT 1 FROM staff_lifecycle_profiles p JOIN main.engineers e ON e.id=p.engineer_id WHERE staff_name_key(e.formal_name)=staff_name_key(a.formal_name)) OR
+        staff_name_key(a.formal_name) NOT IN (
+            SELECT staff_name_key(e.formal_name) FROM staff_lifecycle_profiles p JOIN main.engineers e ON e.id=p.engineer_id) OR
         EXISTS (SELECT 1 FROM staff_lifecycle_segments s JOIN main.engineers e ON e.id=s.engineer_id WHERE staff_name_key(e.formal_name)=staff_name_key(a.formal_name) AND s.status='active' AND printf('%04d-%02d-%02d',a.year,a.month,a.day) BETWEEN s.start_date AND s.end_date);
     CREATE TEMP VIEW rejection_logs AS SELECT r.* FROM main.rejection_logs r WHERE
-        NOT EXISTS (SELECT 1 FROM staff_lifecycle_profiles p JOIN main.engineers e ON e.id=p.engineer_id WHERE LOWER(TRIM(e.username))=LOWER(TRIM(r.cal_by))) OR
+        r.cal_by IS NULL OR LOWER(TRIM(r.cal_by)) NOT IN (
+            SELECT LOWER(TRIM(e.username)) FROM staff_lifecycle_profiles p JOIN main.engineers e ON e.id=p.engineer_id WHERE e.username IS NOT NULL) OR
         EXISTS (SELECT 1 FROM staff_lifecycle_segments s JOIN main.engineers e ON e.id=s.engineer_id WHERE LOWER(TRIM(e.username))=LOWER(TRIM(r.cal_by)) AND s.status='active' AND substr(r.reject_date,1,10) BETWEEN s.start_date AND s.end_date);
     CREATE TEMP VIEW assessed_quality AS SELECT q.id,q.engineer_id,q.year,q.month,
         CASE WHEN p.engineer_id IS NULL THEN q.mistakes

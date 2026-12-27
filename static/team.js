@@ -17,7 +17,7 @@
       (!query||`${p.formal_name} ${p.username}`.toLowerCase().includes(query))&&
       (!$('stationFilter').value||String(p.current_station_id)===$('stationFilter').value)&&
       (!$('roleFilter').value||p.role===$('roleFilter').value));
-    $('rosterBody').innerHTML=list.map(p=>`<tr class="${p.id===selected?.id?'tw-selected':''}"><td><div class="tw-person"><span class="tw-avatar">${esc(initials(p))}</span><div><button class="tw-name" data-person="${p.id}">${esc(p.formal_name)}</button><div class="tw-sub">${p.events.some(e=>e.action==='rejoin'&&!e.voided_at)?'Rejoined · ':''}${esc(p.role)} · ${esc(p.username)}</div></div></div></td><td>${badge(p)}</td><td class="tw-station-col">${esc(p.current_station)}</td><td class="tw-start-col">${esc(p.current_start||'Not recorded')}</td><td><button class="tw-arrow" data-person="${p.id}" aria-label="View ${esc(p.formal_name)}">›</button></td></tr>`).join('');
+    $('rosterBody').innerHTML=list.map(p=>`<tr class="${p.id===selected?.id?'tw-selected':''} ${p.state==='training'?'tw-training':''}"><td><div class="tw-person"><span class="tw-avatar">${esc(initials(p))}</span><div><button class="tw-name" data-person="${p.id}">${esc(p.formal_name)}</button><div class="tw-sub">${p.events.some(e=>e.action==='rejoin'&&!e.voided_at)?'Rejoined · ':''}${esc(p.role)} · ${esc(p.username)}</div></div></div></td><td>${badge(p)}</td><td class="tw-station-col">${esc(p.current_station)}</td><td class="tw-start-col">${esc(p.current_start||'Not recorded')}</td><td><button class="tw-arrow" data-person="${p.id}" aria-label="View ${esc(p.formal_name)}">›</button></td></tr>`).join('');
     $('noStaff').hidden=!!list.length;
     $('rosterCountText').textContent=`Showing ${list.length} staff member${list.length===1?'':'s'}`;
     const counts={current:people.filter(p=>!['departed','scheduled'].includes(p.state)).length};
@@ -119,6 +119,12 @@
   const publishTab = b => {
     sessionStorage.setItem('teamSettingsTab',b.id);
     const view=b.id.replace('-tab','');
+    const isSettings = key => ['display','kpi'].includes(key);
+    $('teamTitle').textContent = isSettings(view) ? 'Settings' : 'Team';
+    if ($('addStaff')) $('addStaff').hidden = view !== 'staff';
+    document.querySelectorAll('.tw-tabs [data-bs-toggle=tab]').forEach(tab => {
+      tab.hidden = isSettings(tab.id.replace('-tab','')) !== isSettings(view);
+    });
     const url=new URL(location.href);url.searchParams.set('view',view);url.hash='';history.replaceState(null,'',url);
     document.dispatchEvent(new CustomEvent('workspace-tab-changed',{detail:view}));
   };

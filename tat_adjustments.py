@@ -49,11 +49,13 @@ def apply_unit_adjustments(conn, frame):
     if frame.empty or 'id' not in frame:
         return frame
     states,sources=adjustment_state(conn)
-    for index,row in frame.iterrows():
-        event=states.get(row['id'])
+    if not states:
+        return frame
+    for index, unit_id in frame.loc[frame['id'].isin(states), 'id'].items():
+        event=states.get(unit_id)
         if not event or event['new_mos'] is None:
             continue
-        source=sources.get(row['id'])
+        source=sources.get(unit_id)
         if source is None or fingerprint(source)!=event['source_hash']:
             frame.at[index,'tat_adjustment_stale']=True
             continue

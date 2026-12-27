@@ -201,6 +201,30 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
         self.assertEqual(response.status_code,200)
         return re.search(r'name="preview_token" value="(\w+)"',response.text)[1]
 
+    def test_preflight_compares_sources_and_detects_only_saved_duplicate(self):
+        book=io.BytesIO()
+        pd.DataFrame([dict(CalBy='test.ae',CalDate='2026-11-12',Category='CRD_NEW',MOS=1)]).to_excel(book,index=False)
+        def inspect():
+            return self.client.post('/upload/inspect',data={
+                'calibration_file':(io.BytesIO(book.getvalue()),'new.xlsx')}).text
+        first=inspect()
+        self.assertIn('What will change',first)
+        self.assertIn('<td>4</td><td>1</td><td>-3</td>',first)
+        second=inspect()
+        self.assertNotIn('Identical file imported',second)
+        token=re.search(r'name="preview_token" value="(\w+)"',second)[1]
+        result=self.client.post('/upload/confirm',data={'preview_token':token},follow_redirects=True)
+        self.assertIn('Review imported months',result.text)
+        self.assertIn('Identical file imported',inspect())
+
+    def test_activity_date_range_uses_malaysian_local_day(self):
+        with self.connection() as conn:
+            conn.execute("""INSERT INTO workspace_events(kind,actor,subject,period,detail,created_at)
+                VALUES ('Imports','owner','Overnight','2026-11','Imported','2026-11-30 18:01:00')""")
+        self.assertNotIn('Overnight',self.client.get('/activity?until=2026-11-30').text)
+        self.assertIn('Overnight',self.client.get('/activity?since=2026-12-01&until=2026-12-01').text)
+        self.assertEqual(self.client.get('/activity?since=2026-12-01&until=2026-11-01').status_code,400)
+
     def test_stale_cancel_confirm_replay_and_tamper(self):
         before = self.snapshot()
         old = self.inspect_cal(5)

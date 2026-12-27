@@ -188,3 +188,72 @@ body:not([data-page="team"]) .card.shadow-sm { box-shadow: 0 2px 8px #17355906 !
 .activity-table td:first-child { white-space: nowrap; }
 .activity-table td:nth-child(4) { max-width: 220px; }
 .activity-table td:last-child { width: 36%; }
+
+/* Desktop reporting workspace */
+#pageProgress { position:fixed; z-index:1100; inset:0 0 auto; height:3px; background:#134399; overflow:hidden }
+#pageProgress::after { content:""; display:block; width:40%; height:100%; background:#75ffe2; animation:progress-slide 1.25s infinite ease-in-out }
+@keyframes progress-slide { from {transform:translateX(-100%)} to {transform:translateX(250%)} }
+@media(prefers-reduced-motion:reduce){#pageProgress::after{animation:none;width:100%}}
+.ui-icon { vertical-align:-.15em; flex:none }
+.review-pending { padding:5px 10px; border-radius:6px; color:#835000; background:#fff1d5; font-size:.85rem; font-weight:600; width:fit-content }
+.desk-notice { position:fixed; top:84px; right:22px; z-index:1060; max-width:min(520px,75vw); box-shadow:0 6px 20px #14234419 }
+.report-links,.coverage-line,.history-evidence,.entity-picker { display:flex; align-items:center; gap:12px }
+.report-links { gap:22px; flex-wrap:wrap; border-bottom:1px solid #ccd9e7; margin:0 0 18px }
+.report-links a { padding:8px 1px 11px; color:#41546b; border-bottom:3px solid transparent; font-weight:600; text-decoration:none; font-size:.91rem }
+.report-links a[aria-current],.report-links a:hover { border-color:#1260c7; color:#0b4f9e }
+.coverage-line { margin-bottom:16px; font-size:.86rem; color:#486078; flex-wrap:wrap }
+.coverage-line strong {color:#123966}
+.history-evidence {padding:12px 15px; background:#edf5ff; border-radius:7px; font-size:.9rem}
+.history-evidence button {margin-left:auto}
+.entity-picker {gap:4px}
+#findProfile {width:128px}
+#historySelect select[name=target] { width:clamp(195px,19vw,380px)!important }
+#historySelect {gap:9px!important; flex-wrap:wrap}
+.history-toolbar {flex-wrap:wrap;gap:8px}
+body[data-page=history] .history-toolbar,body[data-page=analytics] .desktop-toolbar { margin-bottom:10px!important; padding:12px 14px }
+.history-profile {padding:16px!important}
+.expand-chart {align-self:flex-end; margin-top:10px}
+.card:fullscreen {padding:2rem!important; overflow:auto; background:white}
+.card:fullscreen div[style*="height: 300px"],.card:fullscreen div[style*="height: 250px"] {height:calc(100vh - 175px)!important}
+body.print-ready [data-panel][hidden] {display:block!important}
+@media print { .report-links,.expand-chart,#pageProgress,.page-actions,.desk-notice {display:none!important}
+body[data-page=history] [data-panel][hidden] {display:block!important} }
+
+.award-form {justify-content:flex-start; align-items:end; flex-wrap:wrap; gap:14px; padding:10px 14px; margin-bottom:12px}
+.award-form label {color:#546584; font-size:.78rem; font-weight:600}
+.award-form select,.award-form input {margin-top:4px; min-width:130px; max-width:220px}
+.award-strip,.award-find {display:flex; align-items:center; gap:20px; flex-wrap:wrap; margin-bottom:12px}
+.award-strip {background:#eaf2fd; padding:12px 18px; border-radius:10px; color:#123b72; gap:4vw}
+.award-strip strong {font-size:1.15rem; font-variant-numeric:tabular-nums}
+.award-strip small,.incentive-table small {display:block; color:#526685; font-size:.78rem}
+.award-strip details {max-width:260px;font-size:.83rem}
+.award-find input {max-width:220px}
+.award-find .btn b {font-weight:600; margin-left:3px}
+#awardCount {margin-left:auto; font-size:.84rem; color:#475d79}
+.award-rules {max-width:580px; font-size:.87rem; color:#3d5979}
+.award-rules summary {text-align:right; color:#195593; font-weight:600}
+.award-rules p {font-size:.83rem; margin-bottom:6px}
+.award-scroll {overflow:auto; max-height:calc(100vh - 195px); display:block}
+.award-scroll .incentive-table {font-size:.88rem; font-variant-numeric:tabular-nums}
+.award-scroll .incentive-table :is(td,th) {padding:10px 9px; vertical-align:middle}
+.award-scroll .incentive-table :is(td,th):first-child {min-width:145px; max-width:210px}
+.award-scroll .incentive-table :is(td,th):last-child {min-width:110px; text-align:center}
+.award-scroll .incentive-table>thead>tr>th {position:sticky; top:0; z-index:3}
+.award-scroll .incentive-table>*>tr>:is(:first-child,:last-child):not([colspan]) {position:sticky; z-index:2}
+.award-scroll .incentive-table>*>tr>:first-child {left:0}
+.award-scroll .incentive-table>*>tr>:last-child {right:0}
+.award-scroll .incentive-table>thead>tr>th:is(:first-child,:last-child) {z-index:4}
+.award-scroll .incentive-table td.award-breakdown {max-width:none; padding:12px; background:#eaf2fd}
+.award-breakdown>div {font-weight:650; padding:0 0 9px; text-align:left}
+.award-scroll .incentive-table td.award-total {color:#085f53; font-weight:700; background:#effaf6; white-space:nowrap}
+.award-total small {color:#915100}
+.person-expand {border:0; background:none; padding:0; color:#184c87; text-align:left; font-weight:650}
+.person-expand[aria-expanded=true] svg {transform:rotate(90deg)}
+.incentive-table details {max-width:165px; white-space:normal; cursor:pointer; text-align:left}
+
+body[data-page=incentive_report] .report-page-heading {display:flex; align-items:start; justify-content:space-between; margin-bottom:14px}
+body[data-page=incentive_report] .award-rules {margin-top:6px}
+body[data-page=incentive_report] .award-rules p {margin-top:8px}
+body[data-page=incentive_report] .award-scroll .incentive-table th {color:#214468}
+body[data-page=incentive_report] .award-breakdown .table {font-size:.84rem}
+body[data-page=incentive_report] .incentive-table details summary {white-space:nowrap}

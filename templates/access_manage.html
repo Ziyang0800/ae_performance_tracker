@@ -13,19 +13,39 @@
     <input aria-label="Single-use link" id="resetLink" class="form-control" readonly value="{{ reset_link }}" onclick="this.select()">
 </div>
 {% endif %}
+<details class="card p-3 mb-3"><summary class="fw-semibold">Compare permissions</summary>
+<table class="table table-sm mb-0 mt-2"><thead><tr><th>Permission</th><th>Owner</th><th>Manager</th></tr></thead>
+<tbody><tr><td>View reports, profiles and saved TAT adjustments</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Export reports and simulate TAT</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Import, edit data or save adjustments</td><td>Yes</td><td>No</td></tr>
+<tr><td>Review data issues and activity history</td><td>Yes</td><td>Summary status only</td></tr>
+<tr><td>Manage access and global settings</td><td>Yes</td><td>No</td></tr></tbody></table></details>
 <section class="card p-3 mb-4" aria-label="Account overview">
     <table class="table align-middle mb-1">
-        <thead><tr><th>Account</th><th>Role</th><th>Status</th><th>Last sign-in (UTC)</th><th>Active sessions</th></tr></thead>
+        <thead><tr><th>Account</th><th>Role</th><th>Status</th><th>Last sign-in (MYT)</th><th>Last failed sign-in (MYT)</th><th>Active sessions</th></tr></thead>
         <tbody>
         {% for user in users %}
             <tr><td class="fw-semibold">{{ user.username }}</td><td>{{ user.role|title }}</td>
                 <td><span class="badge {{ 'text-bg-secondary' if not user.enabled else 'bg-success-subtle text-success' if user.ready else 'bg-warning-subtle text-dark' }}">{{ 'Disabled' if not user.enabled else 'Active' if user.ready else 'Password setup pending' }}</span></td>
-                <td>{{ user.last_login|utc_time }}</td>
+                <td>{{ user.last_login|my_time }}</td>
+                <td class="{{ 'text-danger' if user.last_failure and user.last_failure > (user.last_login or 0) }}">{{ user.last_failure|my_time }}</td>
                 <td>{% if user.sessions %}<details>
                     <summary class="text-primary">{{ user.sessions|length }} active</summary>
                     {% for item in user.sessions %}
                     <div class="small mt-2"><strong>{{ 'Remember me' if item.expires_at-item.created_at>86400 else '24-hour sign-in' }}{{ ' · This session' if item.is_current }}</strong>
-                        <div>Started {{ item.created_at|utc_time }} UTC</div><div>Expires {{ item.expires_at|utc_time }} UTC</div>
+                        <div>Started {{ item.created_at|my_time }} MYT</div><div>Expires {{ item.expires_at|my_time }} MYT</div>
+                        {% if not item.is_current %}
+                        <details class="mt-1">
+                            <summary class="text-danger">End this session</summary>
+                            <form method="post" class="mt-2">
+                                <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                                <input type="hidden" name="account_id" value="{{ user.id }}">
+                                <input type="hidden" name="reference" value="{{ item.reference }}">
+                                <label>Confirm with your Owner password<input type="password" name="password" autocomplete="current-password" class="form-control form-control-sm" required maxlength="128"></label>
+                                <button name="action" value="end_session" class="btn btn-sm btn-danger">Sign out this session</button>
+                            </form>
+                        </details>
+                        {% endif %}
                     </div>
                     {% endfor %}
                 </details>{% else %}0{% endif %}</td>
@@ -70,9 +90,9 @@
     <h2 class="h5">Access history</h2>
     <div class="table-responsive report-table-scroll">
         <table class="table align-middle">
-            <thead><tr><th>Time (UTC)</th><th>Account</th><th>Event</th></tr></thead>
+            <thead><tr><th>Time (MYT)</th><th>Account</th><th>Event</th></tr></thead>
             <tbody>{% for event in events %}
-            <tr><td class="text-nowrap">{{ event.at|utc_time }}</td><td>{{ event.user }}</td>
+            <tr><td class="text-nowrap">{{ event.at|my_time }}</td><td>{{ event.user }}</td>
                 <td>{{ event.action }}{% if event.subject %} · {{ event.subject }}{% endif %}</td></tr>
             {% else %}<tr><td colspan="3">No access events recorded.</td></tr>{% endfor %}</tbody>
         </table>

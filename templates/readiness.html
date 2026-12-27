@@ -1,5 +1,10 @@
 {% set reviews = checks.pending|length + checks.stale|length %}
 {% set has_issues = warnings or checks.models or reviews or unmapped_techs %}
+{% if not can_edit %}
+{% if has_issues or empty %}
+<div class="review-pending" role="status">Data readiness · {{ 'Review pending' if has_issues else 'No assessed data' }}</div>
+{% endif %}
+{% else %}
 <details class="readiness mb-3 {{ 'attention' if has_issues }}">
     <summary>
         <strong>Data readiness</strong>
@@ -21,7 +26,7 @@
             <section><h3>Model mapping</h3>
                 <p>These models have no matching report group. Counts include calibrations and rejections.</p>
                 <div class="readiness-list">{% for model, count in checks.models %}<span>{{ model }} <b>× {{ count }}</b></span>{% endfor %}</div>
-                <a href="{{ url_for('analytics') }}">Review group coverage</a>
+                <a href="{{ url_for('analytics',_anchor='report-coverage') }}">Review group coverage</a>
             </section>
         {% endif %}
         {% if reviews %}
@@ -43,3 +48,5 @@
         {% endif %}
     </div>
 </details>
+
+{% endif %}

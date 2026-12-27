@@ -1,0 +1,20 @@
+{% macro icon(name) -%}
+{% set path = {
+  'print':'M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6zM17 12h1',
+  'download':'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
+  'upload':'M12 16V3m-5 5 5-5 5 5M4 16v5h16v-5',
+  'chart':'M3 3v18h18M8 16v-4m5 4V6m5 10V9',
+  'edit':'M4 16 16 4l4 4L8 20H4zM14 6l4 4',
+  'expand':'M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6',
+  'next':'m9 5 7 7-7 7', 'prev':'m15 5-7 7 7 7',
+  'calendar':'M4 5h16v16H4zM4 10h16M8 3v4m8-4v4',
+  'check':'m4 12 5 5L20 6','alert':'M12 8v5m0 3v.2M12 3 2 21h20z',
+  'info':'M12 11v5m0-9v.2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
+  'clock':'M12 6v6l4 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
+  'close':'M5 5l14 14M5 19 19 5',
+  'settings':'M3 7h6m5 0h7M3 17h10m5 0h3M9 5h5v4H9zM13 15h5v4h-5z',
+  'swap':'M3 8h17l-4-4M21 16H4l4 4',
+  'person':'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 6 0 0 1 16 0'
+} %}
+<svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{ path[name] }}"/></svg>
+{%- endmacro %}

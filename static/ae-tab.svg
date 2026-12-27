@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" role="img" aria-label="AE Performance Tracker">
+  <rect width="16" height="16" rx="3.5" fill="#1449af"/>
+  <path fill="#73ffdf" d="M6 4H14L13 6H7ZM7 7H13L12 9H8ZM8 10H15L14 12H9Z"/>
+  <path fill="white" fill-rule="evenodd" d="M1 12L5 4H7.5L10 12H7.75L7.4 10.75H4L3.35 12ZM4.8 9H6.95L6.25 6.35Z"/>
+</svg>

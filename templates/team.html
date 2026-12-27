@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% block content %}
-<link rel="stylesheet" href="{{ url_for('static',filename='team.css',v='timeline-20261209') }}">
+<link rel="stylesheet" href="{{ url_for('static',filename='team.css',v='workspace-4') }}">
 <div class="team-workspace">
   <div class="tw-breadcrumb">Workspace / Team & settings</div>
-  <div class="tw-heading"><div><h1>Team & settings</h1><p>The people, assignments and changes behind your reports.</p></div>{% if can_edit %}<button class="btn btn-primary" id="addStaff">＋ Add staff member</button>{% endif %}</div>
+  <div class="tw-heading"><div><h1 id="teamTitle">Team</h1></div>{% if can_edit %}<button class="btn btn-primary" id="addStaff">＋ Add staff member</button>{% endif %}</div>
   <div class="nav tw-tabs" role="tablist" aria-label="Team settings">
     {% for id,label in [('staff','Staff'),('timeline','Timeline'),('stations','Stations & groups'),('kpi','KPI targets'),('display','Display settings'),('muted','Muted technicians')] %}
     <button class="nav-link {{ 'active' if id=='staff' }}" id="{{ id }}-tab" data-bs-toggle="tab" data-bs-target="#{{ 'active' if id=='staff' else id }}-pane" type="button" role="tab" aria-controls="{{ 'active' if id=='staff' else id }}-pane" aria-selected="{{ 'true' if id=='staff' else 'false' }}">{{ label }}</button>
@@ -12,6 +12,11 @@
   {% if pending_quality and can_edit %}<div class="alert alert-warning">{{ pending_quality|length }} assessed quality count(s) need review after source records changed. <button class="btn btn-sm btn-outline-dark" id="reviewQuality">Review counts</button></div>{% endif %}
   <div class="tab-content">
     <div class="tab-pane fade show active" id="active-pane" role="tabpanel" aria-labelledby="staff-tab">
+      {% if upcoming %}<details class="upcoming">
+          <summary>{{ icon('calendar') }} {{ upcoming|length }} upcoming changes · Next on {{ upcoming[0][0] }}</summary>
+          {% for when,eid,name,e in upcoming %}<div class="mt-2"><time>{{ when[:7] if e.precision=='month' else when }}</time>
+          <a href="{{ url_for('team',selected=eid,view='staff') }}">{{ name }}</a> · {{ {'activate':'KPI activation','legacy_transfer':'Station assignment','transfer':'Transfer','depart':'Departure','rejoin':'Rejoin','join':'Join','train':'Under training'}.get(e.action,e.action|title) }} {{ e.station }}</div>{% endfor %}
+      </details>{% endif %}
       <div class="tw-layout"><div class="tw-list-column"><section class="tw-roster" aria-labelledby="rosterTitle">
         <div class="tw-roster-head"><div><h2 id="rosterTitle">Staff roster</h2><p id="rosterSummary"></p></div><span class="tw-meta">{{ now_label|default('') }}</span></div>
         <div class="tw-filters" aria-label="Staff status filters">
@@ -43,6 +48,6 @@
 </form></dialog>{% endif %}
 <script id="teamData" type="application/json">{{ {'canEdit':can_edit,'people':people,'timeline':timeline,'token':session.team_token,'pending_quality':pending_quality,'selected':request.args.get('selected','')}|tojson }}</script>
 {% if can_edit %}<script src="{{ url_for('static',filename='team_edit.js') }}"></script>{% endif %}
-<script src="{{ url_for('static',filename='team.js',v='manager-view') }}" defer></script>
+<script src="{{ url_for('static',filename='team.js',v='workspace-4') }}" defer></script>
 <script src="{{ url_for('static',filename='team_timeline.js',v='20261209') }}" defer></script>
 {% endblock %}

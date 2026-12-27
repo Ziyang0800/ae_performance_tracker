@@ -45,13 +45,14 @@
     document.querySelectorAll('[data-session-expiry]').forEach(element => {
         const date = new Date(Number(element.dataset.sessionExpiry) * 1000);
         element.dateTime = date.toISOString();
-        element.textContent = new Intl.DateTimeFormat(undefined, {dateStyle:'medium', timeStyle:'short'}).format(date);
+        element.textContent = new Intl.DateTimeFormat('en-GB', {dateStyle:'medium', timeStyle:'short',timeZone:'Asia/Kuala_Lumpur'}).format(date) + ' MYT';
     });
     document.addEventListener('workspace-tab-changed', event => {
         const labels = {staff:'Staff roster',timeline:'Employment timeline',stations:'Stations & groups',kpi:'KPI targets',display:'Display preferences',muted:'Muted technicians'};
         const view = event.detail;
         document.getElementById('workspacePage').textContent = labels[view];
-        const section = view === 'display' ? 'Settings' : 'Team';
+        document.title = labels[view] + ' · AE Tracker';
+        const section = ['display','kpi'].includes(view) ? 'Settings' : 'Team';
         document.getElementById('workspaceSection').textContent = section;
         document.querySelectorAll('[data-nav-section]').forEach(menu => {
             menu.querySelector('button').classList.toggle('active',menu.dataset.navSection === section);
@@ -137,5 +138,128 @@
         const next = document.getElementById('nextPeriod');
         if (previous) previous.disabled = currentIndex < 0 || currentIndex === options.length - 1;
         if (next) next.disabled = currentIndex <= 0;
+    }
+})();
+
+(() => {
+    const bar = document.getElementById('pageProgress');
+    let timer;
+    function loading() {
+        clearTimeout(timer);
+        timer = setTimeout(() => { bar.hidden = false; }, 220);
+    }
+    window.addEventListener('pageshow', () => { clearTimeout(timer); bar.hidden = true; });
+    window.addEventListener('beforeunload', loading);
+    document.querySelectorAll('.desk-notice').forEach(el => {
+        setTimeout(() => { if (!el.matches(':hover,:focus-within')) el.remove(); }, 6500);
+    });
+
+    const selector = document.getElementById('historySelect');
+    if (selector) {
+        const picker = selector.querySelector('select[name="target"]');
+        const search = selector.querySelector('#findProfile');
+        const original = [...picker.options];
+        const current = picker.value;
+        function refresh() {
+            selector.querySelectorAll('[data-step]').forEach(button => {
+                const index = picker.selectedIndex + Number(button.dataset.step);
+                button.disabled = !picker.options[index];
+            });
+        }
+        selector.querySelectorAll('[data-step]').forEach(btn => btn.onclick = () => {
+            picker.selectedIndex += Number(btn.dataset.step);
+            selector.requestSubmit();
+        });
+        search.oninput = () => {
+            const term = search.value.trim().toLowerCase();
+            const matches = original.filter(o => o.text.toLowerCase().includes(term));
+            picker.replaceChildren(...matches);
+            if (matches.some(o => o.value === current)) picker.value = current;
+            if (!matches.length) {
+                picker.add(new Option('No matching profiles', ''));
+                picker.options[0].disabled = true;
+            }
+            refresh();
+        };
+        search.addEventListener('keydown', event => {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                if (picker.value) selector.requestSubmit();
+            }
+        });
+        refresh();
+    }
+
+    const panels = [...document.querySelectorAll('[data-panel]')];
+    if (!panels.length) return;
+    let chartLoad;
+    const trends = document.querySelector('[data-panel="trends"],[data-panel="performance-trends"]');
+    function loadCharts() {
+        if (!trends || !window.startReportCharts) return Promise.resolve();
+        if (chartLoad) return chartLoad;
+        const status = document.createElement('p');
+        status.setAttribute('role','status');
+        status.textContent = 'Loading charts…';
+        trends.prepend(status);
+        chartLoad = new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = 'https://cdn.jsdelivr.net/npm/chart.js';
+            script.onload = resolve;
+            script.onerror = reject;
+            document.head.append(script);
+        }).then(() => {
+            window.startReportCharts();
+            status.remove();
+        }).catch(() => {
+            status.textContent = 'Charts could not load. Refresh to try again. The report tables remain available.';
+        });
+        return chartLoad;
+    }
+    function activate(key) {
+        if (key.startsWith('month-')) key = 'records';
+        if (!panels.some(p => p.dataset.panel === key)) key = 'overview';
+        panels.forEach(p => { p.hidden = p.dataset.panel !== key; });
+        document.querySelectorAll('.report-links [data-open-panel]').forEach(link => {
+            if (link.dataset.openPanel === key) link.setAttribute('aria-current','page');
+            else link.removeAttribute('aria-current');
+        });
+        if (selector) selector.action = '/history#' + key;
+        if (trends && !trends.hidden) loadCharts();
+    }
+    document.querySelectorAll('[data-open-panel]').forEach(link => link.onclick = e => {
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        const key = link.dataset.openPanel;
+        if (location.hash !== '#' + key) history.pushState(null, '', '#' + key);
+        activate(key);
+    });
+    window.addEventListener('popstate', () => activate(location.hash.slice(1)));
+    activate(location.hash.slice(1));
+    if (location.hash.startsWith('#month-')) {
+        requestAnimationFrame(() => document.getElementById(location.hash.slice(1))?.scrollIntoView({block:'center'}));
+    }
+    if (trends) {
+        trends.querySelectorAll('.card').forEach(card => {
+            if (!card.querySelector('canvas')) return;
+            const expand = document.createElement('button');
+            expand.className = 'btn btn-sm btn-light expand-chart';
+            expand.type = 'button';
+            expand.textContent = 'Expand chart';
+            expand.onclick = () => {
+                if (document.fullscreenElement) document.exitFullscreen();
+                else card.requestFullscreen();
+            };
+            document.addEventListener('fullscreenchange', () => {
+                expand.textContent = document.fullscreenElement === card ? 'Exit full screen' : 'Expand chart';
+            });
+            if (document.fullscreenEnabled) card.append(expand);
+        });
+        const print = document.querySelector('[data-print-history]');
+        if (print) print.onclick = async () => {
+            document.body.classList.add('print-ready');
+            await loadCharts();
+            requestAnimationFrame(() => window.print());
+        };
+        window.addEventListener('afterprint', () => document.body.classList.remove('print-ready'));
     }
 })();

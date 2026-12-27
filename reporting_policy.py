@@ -100,9 +100,9 @@ def filter_period_rows(conn, frame, engineers, user_column, year_column, month_c
         return frame
     by_user = {str(e["username"] or "").strip().lower(): e["id"] for e in engineers}
     states, mask = {}, []
-    for _, row in frame.iterrows():
-        entity_id = by_user.get(str(row[user_column]).strip().lower())
-        key = (entity_id, int(row[year_column]), int(row[month_column]))
+    for username, year, month in zip(frame[user_column], frame[year_column], frame[month_column]):
+        entity_id = by_user.get(str(username).strip().lower())
+        key = (entity_id, int(year), int(month))
         if key not in states:
             states[key] = entity_id is not None and report_eligible(conn, *key)
         mask.append(states[key])
@@ -114,12 +114,12 @@ def model_exclusions(calibrations, rejections, groups):
     for kind, frame in (("calibration", calibrations), ("rejection", rejections)):
         if frame.empty:
             continue
-        for _, row in frame.iterrows():
-            if row["seg_group"] not in groups:
-                model = str(row.get("clean_model", "") or "").strip().upper()
-                if model in ("", "NAN", "NONE"):
-                    model = "(blank Model ID)"
-                counts[(model, kind)] += 1
+        missing = frame.loc[~frame["seg_group"].isin(groups)]
+        for value in missing.get("clean_model", [""] * len(missing)):
+            model = str(value or "").strip().upper()
+            if model in ("", "NAN", "NONE"):
+                model = "(blank Model ID)"
+            counts[(model, kind)] += 1
     models = sorted({key[0] for key in counts})
     rows = [{"model_id": model, "calibrations": counts[(model, "calibration")],
              "rejections": counts[(model, "rejection")]} for model in models]

@@ -1,6 +1,8 @@
 """Owner activity history. Use the authoritative correction, staff and target records."""
 import json
 from contextlib import closing
+from datetime import date
+from access_control import malaysia_time
 
 from flask import abort, g, render_template, request, url_for
 
@@ -49,9 +51,16 @@ def activity(conn):
         eid, kind = r['entity_id'], r['entity_type']
         entities = stations if kind == 'station' else people
         period = str(r['effective_period'])
+        prior = conn.execute("""SELECT value FROM pi_target_events WHERE entity_type=? AND entity_id=?
+            AND effective_period<=? AND id<? ORDER BY effective_period DESC,id DESC LIMIT 1""",
+            (kind,eid,r['effective_period'],r['id'])).fetchone()
+        if prior is None:
+            prior = conn.execute('SELECT value FROM pi_target_baselines WHERE entity_type=? AND entity_id=?',
+                                 (kind,eid)).fetchone()
+        before = ('Station default' if prior[0] is None else prior[0]) if prior else 'Not recorded'
         value = r['value'] if r['value'] is not None else 'Station default'
         add(r['created_at'], 'P.I. targets', r['actor'], entities.get(eid,'Former profile'),
-            period[:4]+'-'+period[4:], f"{kind.title()} P.I. · {value} · {r['note']}",
+            period[:4]+'-'+period[4:], f"{kind.title()} P.I. · {before} → {value} · {r['note']}",
             url_for('target_profile',kind=kind,eid=eid) if eid in entities else None)
 
     recorded = set()
@@ -65,7 +74,11 @@ def activity(conn):
         if not r['voided_at'] and r['action']!='assignment_corrected':
             recorded.add((eid,sid,period))
         action = {'rejoin':'Rejoined', 'transfer':'Transferred', 'assignment_corrected':'Assignment removed'}[r['action']]
-        detail = f"{action} · {stations.get(sid,'Former station')}"
+        prior = conn.execute("""SELECT station_id FROM engineer_station_history WHERE engineer_id=?
+            AND effective_year*100+effective_month < ? ORDER BY effective_year DESC,effective_month DESC LIMIT 1""",
+            (eid,int(period.replace('-','')))).fetchone()
+        origin = (stations.get(prior[0],'Former station')+' → ') if prior and action=='Transferred' else ''
+        detail = f"{action} · {origin}{stations.get(sid,'Former station')}"
         subject = people.get(eid,'Former AE')
         link = url_for('team',selected=eid)
         add(r['created_at'], 'Transfers', info.get('actor'), subject, period,
@@ -93,6 +106,16 @@ def register(app, get_db):
         query = request.args.get('q','').strip()[:100]
         with closing(get_db()) as conn:
             events = activity(conn)
+        since, until = (request.args.get(k,'') for k in ('since','until'))
+        try:
+            first = date.fromisoformat(since) if since else date.min
+            last = date.fromisoformat(until) if until else date.max
+        except ValueError:
+            abort(400, 'Choose valid activity dates.')
+        if first > last:
+            abort(400, 'Choose a start date on or before the end date.')
+        if since or until:
+            events = [r for r in events if r['at'] and first <= malaysia_time(r['at']).date() <= last]
         if category in categories:
             events = [r for r in events if r['kind'] == category]
         if query:
@@ -101,4 +124,4 @@ def register(app, get_db):
         page = max(1, request.args.get('page',1,type=int))
         start = (page-1)*50
         return render_template('activity.html', rows=events[start:start+50], page=page,
-                               category=category, categories=categories, query=query, total=len(events))
+                               since=since, until=until, category=category, categories=categories, query=query, total=len(events))

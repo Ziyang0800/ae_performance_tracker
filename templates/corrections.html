@@ -4,7 +4,11 @@
     <h1>Correction history</h1>
     <p>Review changes to daily output and assessed mistakes. Later imports and corrections can supersede these counts.</p>
 </div>
-<form class="desktop-toolbar" method="get">
+<nav class="report-links" aria-label="Activity views">
+    <a href="{{ url_for('activity_history') }}" {{ 'aria-current=page' if request.endpoint=='activity_history' }}>All activity</a>
+    <a href="{{ url_for('correction_history') }}" {{ 'aria-current=page' if request.endpoint=='correction_history' }}>Correction history</a>
+</nav>
+<form class="desktop-toolbar"  method="get">
     <div class="d-flex gap-3 align-items-center">
         <label for="auditMonth" class="eyebrow">Month</label>
         <input id="auditMonth" class="form-control w-auto" type="month" name="period" value="{{ period }}">
@@ -21,11 +25,11 @@
 <div class="card">
     <div class="table-responsive report-table-scroll">
         <table class="table table-hover align-middle mb-0 audit-table">
-            <thead><tr><th>Recorded (UTC)</th><th>AE / reporting date</th><th>Correction</th><th>Before → after</th><th>Reason and evidence</th></tr></thead>
+            <thead><tr><th>Recorded (MYT)</th><th>AE / reporting date</th><th>Correction</th><th>Before → after</th><th>Reason and evidence</th></tr></thead>
             <tbody>
             {% for row in rows %}
             <tr>
-                <td><time>{{ row.created_at }}</time><div class="small text-muted">{{ row.actor }}</div></td>
+                <td><time>{{ row.created_at|my_time }}</time><div class="small text-muted">{{ row.actor }}</div></td>
                 <td><strong>{{ row.formal_name or 'Former AE' }}</strong><div class="small text-muted">{{ row.period }}{% if row.day %}-{{ '%02d'|format(row.day) }}{% endif %}</div></td>
                 <td>{{ row.kind }}</td>
                 <td>{{ row.previous_count if row.previous_count is not none else 'Pending' }} → <strong>{{ row.new_count }}</strong></td>

@@ -18,6 +18,18 @@
             <strong>Replacement notice:</strong> Saving will replace existing records for every month present in the selected files. Check the months below. Replacing a month can retire previous corrections. This preview expires after one hour or when you inspect another batch.
         </div>
 
+        <section class="card p-3 mb-4">
+            <h2 class="h5">What will change</h2>
+            <p class="small text-muted">Source rows before assessment. Counts include daily attendance entries. Duplicate checks cover successful imports recorded since this feature was introduced.</p>
+            <table class="table align-middle mb-0"><thead><tr><th>Source</th><th>Month</th><th>Existing</th><th>Incoming</th><th>Change</th><th>Review before replacing</th></tr></thead>
+            <tbody>{% for row in impacts %}<tr><td>{{ row.label }}</td><td>{{ row.period }}</td>
+              <td>{{ row.existing }}</td><td>{{ row.incoming }}</td><td>{{ '%+d'|format(row.incoming-row.existing) }}</td>
+              <td>{% if row.prior %}<div class="text-warning-emphasis fw-semibold">Identical file imported {{ row.prior|my_time }} MYT</div>{% endif %}
+              {% if row.warnings %}<details><summary class="text-danger">{{ row.warnings|length }} affected item(s)</summary>
+                {% for warning in row.warnings %}<div>{{ warning }}</div>{% endfor %}</details>{% endif %}
+              {% if not row.warnings and not row.prior %}{{ 'Replace month' if row.existing else 'New records' }}{% endif %}</td>
+            </tr>{% endfor %}</tbody></table>
+        </section>
         <form method="POST" action="/upload/confirm" id="confirmUploadForm">
             <input type="hidden" name="preview_token" value="{{ preview_token }}">
             <div class="import-review-heading"><h2>Review & resolve</h2><p>Check each detected period and resolve the matching issues shown below. Then confirm the import.</p></div>
@@ -65,7 +77,7 @@
                     {% if cal_summary.unmapped_techs %}
                     <div class="alert alert-danger py-2 mb-3">
                         <div class="d-flex justify-content-between align-items-center mb-1">
-                            <strong>⚠️ Unmapped Technicians Detected:</strong>
+                            <strong>{{ icon('alert') }} Unmapped Technicians Detected:</strong>
                             <a href="/team" target="_blank" class="btn btn-outline-danger btn-xs fw-bold">
                                 + Open Team Roster (New Tab)
                             </a>
@@ -76,7 +88,7 @@
                             <span class="badge bg-white text-dark border p-2">
                                 <code>{{ u.username }}</code> ({{ u.units }} units)
                                 <button type="button" data-post-action="/mute_technician?username={{ u.username | urlencode }}&redirect=preflight" class="btn btn-outline-secondary btn-xs py-0 ms-2" title="Permanently mute (FTE/untracked)">
-                                    🔕 Mute
+                                    {{ icon('settings') }} Mute
                                 </button>
                             </span>
                             {% endfor %}
@@ -90,7 +102,7 @@
 
                     {% if unmapped_models %}
                     <div class="alert alert-warning py-2 mb-0">
-                        <strong>🏷️ {{ unmapped_models|length }} Unmapped Model ID(s) Detected (Option B Segment Groups):</strong>
+                        <strong>{{ icon('edit') }} {{ unmapped_models|length }} Unmapped Model ID(s) Detected (Option B Segment Groups):</strong>
                         <p class="small mb-2">Assign segment groups below so these models are included in Quarterly P.I. reports immediately after commit.</p>
                         <div class="table-responsive bg-white rounded border" style="max-height: 240px; overflow-y: auto;">
                             <table class="table table-sm table-bordered align-middle mb-0" style="font-size: 0.82rem;">
@@ -160,7 +172,7 @@
 
                     {% if att_summary.missing_roster_names %}
                     <div class="alert alert-warning py-2 mb-0 small">
-                        <strong>⚠️ Active Roster Members Missing from Attendance Sheet:</strong>
+                        <strong>{{ icon('alert') }} Active Roster Members Missing from Attendance Sheet:</strong>
                         <ul class="mb-0">
                             {% for name in att_summary.missing_roster_names %}
                             <li>{{ name }}</li>
@@ -169,7 +181,7 @@
                     </div>
                     {% else %}
                     <div class="alert alert-success py-2 mb-0 small">
-                        ✅ <strong>Complete Attendance Coverage:</strong> All active team members were matched.
+                        {{ icon('check') }} <strong>Complete Attendance Coverage:</strong> All active team members were matched.
                     </div>
                     {% endif %}
                 </div>

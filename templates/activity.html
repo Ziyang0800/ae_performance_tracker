@@ -4,13 +4,19 @@
     <h1>Activity history</h1>
     <p>Review imports, corrections, transfers and P.I. targets. Import history starts with this update. Earlier assignments may have only an effective month.</p>
 </div>
-<form method="get" class="desktop-toolbar">
-    <div class="d-flex align-items-center gap-3">
+<nav class="report-links" aria-label="Activity views">
+    <a href="{{ url_for('activity_history') }}" {{ 'aria-current=page' if request.endpoint=='activity_history' }}>All activity</a>
+    <a href="{{ url_for('correction_history') }}" {{ 'aria-current=page' if request.endpoint=='correction_history' }}>Correction history</a>
+</nav>
+<form class="desktop-toolbar"  method="get">
+    <div class="d-flex align-items-center gap-3 flex-wrap">
         <select name="category" class="form-select w-auto" aria-label="Activity type">
             <option value="">All activity</option>
             {% for name in categories %}<option {{ 'selected' if category==name }}>{{ name }}</option>{% endfor %}
         </select>
-        <input name="q" value="{{ query }}" class="form-control" type="search" aria-label="Search activity" placeholder="Name, month or reason" maxlength="100">
+        <input name="q" value="{{ query }}" class="form-control w-auto" type="search" aria-label="Search activity" placeholder="Name, month or reason" maxlength="100">
+        <label class="small">From<input class="form-control form-control-sm" type="date" name="since" value="{{ since }}"></label>
+        <label class="small">Through<input class="form-control form-control-sm" type="date" name="until" value="{{ until }}"></label>
         <button class="btn btn-primary" type="submit">Search</button>
         <a class="small" href="{{ url_for('activity_history') }}">Clear</a>
     </div>
@@ -19,23 +25,23 @@
 <div class="card">
     <div class="table-responsive report-table-scroll">
         <table class="table table-hover align-middle mb-0 activity-table">
-            <thead><tr><th>Recorded (UTC)</th><th>Activity</th><th>AE, station or import</th><th>Effective date</th><th>Details</th></tr></thead>
+            <thead><tr><th>Recorded (MYT)</th><th>Activity</th><th>AE, station or import</th><th>Effective date</th><th>Details</th></tr></thead>
             <tbody>
             {% for r in rows %}
             <tr>
-                <td><time>{{ r.at or 'Not recorded' }}</time><div class="small text-muted">{{ r.actor }}</div></td>
+                <td><time>{{ r.at|my_time if r.at else 'Not recorded' }}</time><div class="small text-muted">{{ r.actor }}</div></td>
                 <td><span class="badge bg-light text-dark border">{{ r.kind }}</span></td>
                 <td>{% if r.link %}<a href="{{ r.link }}" class="ae-history-link">{{ r.subject }}</a>{% else %}{{ r.subject }}{% endif %}</td>
-                <td>{{ r.period }}</td><td>{{ r.detail }}</td>
+                <td>{{ r.period }}</td><td>{% if r.detail|length>70 %}<details><summary>{{ r.detail|truncate(60) }}</summary>{{ r.detail }}</details>{% else %}{{ r.detail }}{% endif %}</td>
             </tr>
             {% else %}<tr><td colspan="5" class="text-center p-5 text-muted">No activity matches these filters.</td></tr>{% endfor %}
             </tbody>
         </table>
     </div>
     {% if total>50 or page>1 %}<nav class="d-flex gap-3 p-3 small" aria-label="Activity pages">
-        {% if page>1 %}<a href="{{ url_for('activity_history',page=page-1,category=category,q=query) }}">Newer</a>{% endif %}
+        {% if page>1 %}<a href="{{ url_for('activity_history',page=page-1,category=category,q=query,since=since,until=until) }}">Newer</a>{% endif %}
         <span>Page {{ page }}</span>
-        {% if total>page*50 %}<a href="{{ url_for('activity_history',page=page+1,category=category,q=query) }}">Older</a>{% endif %}
+        {% if total>page*50 %}<a href="{{ url_for('activity_history',page=page+1,category=category,q=query,since=since,until=until) }}">Older</a>{% endif %}
     </nav>{% endif %}
 </div>
 {% endblock %}

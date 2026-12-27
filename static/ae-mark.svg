@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="AE Performance Tracker">
+  <defs>
+    <linearGradient id="tile" x1="0" x2="0.86" y1="0" y2="1">
+      <stop stop-color="#215de3"/><stop offset=".56" stop-color="#143fa1"/><stop offset="1" stop-color="#074a73"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#tile)"/>
+  <path fill="#6dffdf" d="M26 16H56L53 23H28ZM30 28H52L49 35H32ZM34 41H59L56 48H36Z"/>
+  <path fill="white" fill-rule="evenodd" d="M5 48L21 16H30L40 48H31L29.3 42H17L14 48ZM20.2 35H27.5L25 25Z"/>
+</svg>

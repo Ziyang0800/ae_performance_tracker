@@ -117,4 +117,15 @@ def register(app, get_db):
             today=date.today()
             current=value_at(conn,kind,eid,today.year,today.month,person['value'])
             baseline=conn.execute('SELECT * FROM pi_target_baselines WHERE entity_type=? AND entity_id=?',(kind,eid)).fetchone()
-            return render_template('target_profile.html',person=person,kind=kind,current=current,baseline=dict(baseline) if baseline else None,events=events(conn,kind,eid),version=version(conn,kind,eid),preview=preview,error=error,current_period=today.strftime('%Y-%m'),today_period=today.year*100+today.month)
+            assigned=[]
+            if kind=='station':
+                from staff_lifecycle import state_at
+                for r in conn.execute("""SELECT e.id,e.formal_name,e.custom_target_pi FROM engineers e
+                    WHERE COALESCE((SELECT station_id FROM engineer_station_history h WHERE h.engineer_id=e.id
+                    AND h.effective_year*100+h.effective_month<=? ORDER BY effective_year DESC,effective_month DESC LIMIT 1),
+                    e.station_id)=? ORDER BY e.formal_name""",(today.year*100+today.month,eid)):
+                    status=state_at(conn,r['id'],today.isoformat())
+                    if status in ('active','training'):
+                        assigned.append(dict(id=r['id'],name=r['formal_name'],status=status,
+                            override=value_at(conn,'engineer',r['id'],today.year,today.month,r['custom_target_pi'])))
+            return render_template('target_profile.html',assigned=assigned,person=person,kind=kind,current=current,baseline=dict(baseline) if baseline else None,events=events(conn,kind,eid),version=version(conn,kind,eid),preview=preview,error=error,current_period=today.strftime('%Y-%m'),today_period=today.year*100+today.month)
