@@ -13,35 +13,84 @@
     <input aria-label="Single-use link" id="resetLink" class="form-control" readonly value="{{ reset_link }}" onclick="this.select()">
 </div>
 {% endif %}
-<div class="card p-4 mb-4">
-    <table class="table align-middle">
-        <thead><tr><th>Username</th><th>Access role</th><th>Account status</th></tr></thead>
+<section class="card p-3 mb-4" aria-label="Account overview">
+    <table class="table align-middle mb-1">
+        <thead><tr><th>Account</th><th>Role</th><th>Status</th><th>Last sign-in (UTC)</th><th>Active sessions</th></tr></thead>
         <tbody>
         {% for user in users %}
-            <tr><td>{{ user.username }}</td><td>{{ user.role|title }}</td>
-                <td>{{ 'Disabled' if not user.enabled else 'Active' if user.ready else 'Password setup pending' }}</td></tr>
+            <tr><td class="fw-semibold">{{ user.username }}</td><td>{{ user.role|title }}</td>
+                <td><span class="badge {{ 'text-bg-secondary' if not user.enabled else 'bg-success-subtle text-success' if user.ready else 'bg-warning-subtle text-dark' }}">{{ 'Disabled' if not user.enabled else 'Active' if user.ready else 'Password setup pending' }}</span></td>
+                <td>{{ user.last_login|utc_time }}</td>
+                <td>{% if user.sessions %}<details>
+                    <summary class="text-primary">{{ user.sessions|length }} active</summary>
+                    {% for item in user.sessions %}
+                    <div class="small mt-2"><strong>{{ 'Remember me' if item.expires_at-item.created_at>86400 else '24-hour sign-in' }}{{ ' · This session' if item.is_current }}</strong>
+                        <div>Started {{ item.created_at|utc_time }} UTC</div><div>Expires {{ item.expires_at|utc_time }} UTC</div>
+                    </div>
+                    {% endfor %}
+                </details>{% else %}0{% endif %}</td>
+            </tr>
         {% endfor %}
         </tbody>
     </table>
-    <small>Sign-ins last 24 hours, or 30 days with Remember me. Owner recovery is available from the server console.</small>
-</div>
-<div class="card p-4" style="max-width:800px">
-    <h2 class="h5">Manage Manager access</h2>
-    <form method="post">
+    <small class="text-muted">Active sessions are unexpired sign-ins. They can last 24 hours, or 30 days with Remember me.</small>
+</section>
+<div class="row g-4 align-items-start">
+<section class="col-5">
+  <div class="card p-4">
+    <h2 class="h5">Manager access</h2>
+    <form method="post" action="{{ url_for('access_manage') }}">
         <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
-        <label class="form-label" for="managerId">Manager account</label>
+        <label class="form-label mt-2" for="managerId">Manager account</label>
         <select required class="form-select mb-3" id="managerId" name="manager_id">
             <option value="">Choose a Manager</option>
-            {% for user in users if user.role == 'manager' %}<option value="{{ user.id }}">{{ user.username }}</option>{% endfor %}
+            {% for user in users if user.role == 'manager' %}<option value="{{ user.id }}" data-enabled="{{ user.enabled }}">{{ user.username }}{{ ' · Disabled' if not user.enabled }}</option>{% endfor %}
         </select>
         <label class="form-label" for="ownerPassword">Your current Owner password</label>
         <input type="password" class="form-control mb-3" id="ownerPassword" name="password" autocomplete="current-password" required maxlength="128">
-        <div class="d-flex gap-2 flex-wrap">
-            <button class="btn btn-primary" name="action" value="reset">Create setup / reset link</button>
-            <button class="btn btn-outline-secondary" name="action" value="revoke">Sign out on all devices</button>
+        <div id="enabledActions" hidden>
+            <div class="d-flex gap-2 flex-wrap">
+                <button class="btn btn-primary" name="action" value="reset">Create setup / reset link</button>
+                <button class="btn btn-outline-secondary" name="action" value="revoke">Sign out on all devices</button>
+            </div>
+            <p class="small text-muted mt-2">A new link replaces the previous unused link for this Manager.</p>
+            <hr>
             <button class="btn btn-outline-danger" name="action" value="disable">Disable access</button>
+            <p class="small text-muted mt-2 mb-0">Ends all sessions and cancels outstanding links.</p>
         </div>
-        <p class="small text-muted mt-3 mb-0">Creating a link re-enables the selected account and replaces any previous unused link for that person.</p>
+        <div id="disabledActions" hidden>
+            <p class="small">Reactivation allows sign-in with the existing password. You can create a separate setup or reset link afterwards.</p>
+            <button class="btn btn-primary" name="action" value="enable">Reactivate account</button>
+        </div>
     </form>
+  </div>
+</section>
+<section class="col-7">
+  <div class="card p-4">
+    <h2 class="h5">Access history</h2>
+    <div class="table-responsive report-table-scroll">
+        <table class="table align-middle">
+            <thead><tr><th>Time (UTC)</th><th>Account</th><th>Event</th></tr></thead>
+            <tbody>{% for event in events %}
+            <tr><td class="text-nowrap">{{ event.at|utc_time }}</td><td>{{ event.user }}</td>
+                <td>{{ event.action }}{% if event.subject %} · {{ event.subject }}{% endif %}</td></tr>
+            {% else %}<tr><td colspan="3">No access events recorded.</td></tr>{% endfor %}</tbody>
+        </table>
+    </div>
+    <div class="d-flex gap-3 small mt-2">{% if page>1 %}<a href="{{ url_for('access_manage', page=page-1) }}">Newer events</a>{% endif %}
+    {% if older %}<a href="{{ url_for('access_manage', page=page+1) }}">Older events</a>{% endif %}</div>
+  </div>
+</section>
 </div>
+<script>
+    const account = document.getElementById('managerId');
+    function showActions() {
+        const enabled = account.selectedOptions[0]?.dataset.enabled;
+        document.getElementById('enabledActions').hidden = enabled !== '1';
+        document.getElementById('disabledActions').hidden = enabled !== '0';
+    }
+    account.addEventListener('change', showActions);
+    window.addEventListener('pageshow', showActions);
+    showActions();
+</script>
 {% endblock %}

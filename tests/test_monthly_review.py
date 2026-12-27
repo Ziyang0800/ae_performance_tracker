@@ -30,6 +30,47 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
         data.update(values)
         return self.client.post('/api/update_cell', json=data)
 
+    def test_dashboard_checks_comparisons_and_drilldown(self):
+        with self.connection() as conn:
+            conn.execute("UPDATE calibrations SET model_id='MODEL-A'")
+            conn.execute("DELETE FROM calibrations WHERE cal_month=10 AND mos=0")
+        html = self.client.get('/?period=2026-11').text
+        self.assertIn('Data readiness',html)
+        self.assertIn('MODEL-A',html)
+        self.assertIn('+1 unit',html)
+        self.assertIn('+0.8',html)
+        self.assertIn('vs Oct 2026',html)
+        self.assertEqual(html.count('focus=2026-11#month-2026-11'),3)
+        self.assertIn('id="tableDensity"',html)
+        history = self.client.get('/history?mode=engineer&target=1&focus=2026-11').text
+        self.assertIn('id="month-2026-11" class="focused-month"',history)
+        # This AE was at another station in October.
+        self.assertIn('No comparison for Oct 2026',self.client.get('/?station=PNA').text)
+        with self.connection() as conn:
+            conn.execute("INSERT INTO model_groups (model_id,group_name) VALUES ('MODEL-A','CSG')")
+            conn.execute("DELETE FROM attendance WHERE month=11")
+        html = self.client.get('/?period=2026-11').text
+        self.assertIn('Missing Attendance Record: Test Engineer',html)
+        self.assertNotIn('MODEL-A',html)
+
+    def test_activity_includes_committed_changes_and_preserves_their_origins(self):
+        from pi_targets import record_change,version
+        self.save(self.preview(kind='quality'),value=1)
+        with self.connection() as conn:
+            conn.row_factory = self.web.sqlite3.Row
+            record_change(conn,'station',self.station_b,'2026-11',4,'Revised goal','test.owner',
+                          version(conn,'station',self.station_b))
+        token = self.inspect_uploads()
+        self.assertNotIn('cal.xlsx',self.client.get('/activity').text)
+        self.client.post('/upload/confirm', data={'preview_token':token})
+        html = self.client.get('/activity').text
+        for label in ('Revised goal','test.owner','cal.xlsx','att.xlsx','rej.xlsx','November 2026','Checked original evidence'):
+            self.assertIn(label,html)
+        filtered = self.client.get('/activity?category=Imports&q=att.xlsx').text
+        self.assertIn('att.xlsx',filtered)
+        self.assertNotIn('cal.xlsx',filtered)
+        self.assertNotIn('Revised goal',filtered)
+
     def test_shifted_output_exclusion_restore_and_stale_review(self):
         with self.connection() as conn:
             conn.execute("UPDATE calibrations SET cal_day=2,cal_date='2026-11-02' WHERE cal_month=11")

@@ -117,6 +117,18 @@
             || (heading ? heading.textContent.trim().replace(/\s+/g, ' ') : 'Scrollable data table'));
     });
 
+    const density = document.getElementById('tableDensity');
+    if (density) {
+        try {
+            if (localStorage.getItem('tracker.tableDensity') === 'compact') density.value = 'compact';
+        } catch (_) { /* Browser storage may be disabled. */ }
+        document.documentElement.dataset.density = density.value;
+        density.addEventListener('change', () => {
+            document.documentElement.dataset.density = density.value;
+            try { localStorage.setItem('tracker.tableDensity', density.value); } catch (_) {}
+        });
+    }
+
     const period = document.getElementById('periodSelect');
     if (period) {
         const options = [...period.querySelectorAll('option')];

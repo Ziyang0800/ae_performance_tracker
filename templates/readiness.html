@@ -1,0 +1,45 @@
+{% set reviews = checks.pending|length + checks.stale|length %}
+{% set has_issues = warnings or checks.models or reviews or unmapped_techs %}
+<details class="readiness mb-3 {{ 'attention' if has_issues }}">
+    <summary>
+        <strong>Data readiness</strong>
+        <span class="check-status">{{ 'Review needed' if has_issues else 'No assessed data' if empty else 'Checks passed' }}</span>
+        <span>Missing attendance <b>{{ warnings|length }}</b></span>
+        <span>Unmapped models <b>{{ checks.models|length }}</b></span>
+        <span>Pending reviews <b>{{ reviews }}</b></span>
+        {% if not selected_station %}<span>Unknown technicians <b>{{ unmapped_techs|length }}</b></span>{% endif %}
+    </summary>
+    <div class="readiness-body">
+        {% if not has_issues %}<p class="mb-0">{{ 'No assessed rows are available for these filters.' if empty else 'No missing attendance records, model mapping issues or pending reviews in this view.' }}</p>{% endif %}
+        {% if warnings %}
+            <section><h3>Missing attendance</h3>
+                {% for warning in warnings %}<div>{{ warning }}</div>{% endfor %}
+                {% if can_edit %}<a href="{{ url_for('upload') }}">Import attendance</a>{% endif %}
+            </section>
+        {% endif %}
+        {% if checks.models %}
+            <section><h3>Model mapping</h3>
+                <p>These models have no matching report group. Counts include calibrations and rejections.</p>
+                <div class="readiness-list">{% for model, count in checks.models %}<span>{{ model }} <b>× {{ count }}</b></span>{% endfor %}</div>
+                <a href="{{ url_for('analytics') }}">Review group coverage</a>
+            </section>
+        {% endif %}
+        {% if reviews %}
+            <section><h3>Pending reviews</h3>
+                {% for row in checks.stale %}<div><a href="{{ url_for('tat_adjustment_history',eid=row.engineer_id,period=selected_period) }}">{{ row.formal_name }}</a> · TAT source changed or removed</div>{% endfor %}
+                {% for row in checks.pending %}<div>{{ row.formal_name }} · {{ row.reason }}</div>{% endfor %}
+                {% if checks.pending %}<a href="{{ url_for('incentive_report',period=selected_period,station=selected_station) }}">Review incentives</a>{% endif %}
+            </section>
+        {% endif %}
+        {% if unmapped_techs %}
+            <section><h3>Unknown technicians</h3>
+                <p>These usernames are excluded from station totals.</p>
+                {% for u in unmapped_techs %}
+                    <div>{{ u.username }} · {{ u.units }} units
+                    {% if can_edit %}<button type="button" class="btn btn-sm btn-link py-0" data-post-action="{{ url_for('mute_technician', username=u.username, period=selected_period) }}">Mute</button>{% endif %}</div>
+                {% endfor %}
+                <a href="{{ url_for('team') }}">Open staff roster</a>
+            </section>
+        {% endif %}
+    </div>
+</details>

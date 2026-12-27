@@ -37,13 +37,14 @@ def main():
                 print(reset_url(args.base_url, token))
                 print('After signing in, use Users & access to generate each Manager setup link.')
             elif args.command == 'recover':
-                user = conn.execute('SELECT id FROM access_users WHERE username=? COLLATE NOCASE',(args.username,)).fetchone()
+                user = conn.execute('SELECT id,enabled FROM access_users WHERE username=? COLLATE NOCASE',(args.username,)).fetchone()
                 if not user:
                     parser.error('Account not found. Run status to check the usernames.')
+                if not user['enabled']:
+                    parser.error('Account disabled. Reactivate the Manager in Users & access before recovery.')
                 with conn:
-                    conn.execute('UPDATE access_users SET enabled=1 WHERE id=?', (user[0],))
                     conn.execute('DELETE FROM access_sessions WHERE user_id=?',(user[0],))
-                    conn.execute('DELETE FROM access_attempts')
+                    conn.execute('DELETE FROM access_attempts WHERE account_key=?', (digest(args.username.casefold()),))
                     token = issue_reset(conn,user[0],'reset')
                     audit(conn,user[0],'console_recovery')
                 print('Recovery link (single use, valid for 30 minutes):')

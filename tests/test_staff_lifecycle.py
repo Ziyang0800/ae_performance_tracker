@@ -39,6 +39,14 @@ class StaffLifecycleTests(test_regressions.RegressionTests):
                 conn.execute("INSERT INTO attendance(formal_name,day,month,year,raw_status,actual_hours,capped_hours) VALUES (' Test   Engineer ',?,11,2026,'10',10,10)",(day,))
             conn.execute("INSERT INTO model_groups(model_id,group_name) VALUES ('MODEL','CSG')")
 
+    def test_activity_lists_committed_transfers_and_their_actor(self):
+        response = self.change('transfer','2026-12',station_id=self.station_a,note='December move')
+        self.assertEqual(response.status_code,200,response.text)
+        activity = self.client.get('/activity?category=Transfers&q=December').text
+        self.assertIn('December move',activity)
+        self.assertIn('test.owner',activity)
+        self.assertIn('2026-12',activity)
+
     def test_preview_is_read_only_and_commit_requires_csrf_and_version(self):
         before=self.snapshot()
         response=self.change('train','2026-11-10',commit=False)

@@ -9,6 +9,8 @@ from flask import Flask, render_template, request, redirect, url_for, flash, sen
 import secrets
 import import_previews
 import report_corrections
+import monthly_insights
+import activity_log
 import sqlite3
 from tat_exceptions import init_rules, with_tat_status, visible_rule, save_rule, annotate_export
 from reporting_policy import (init_history, engineer_tracked, report_eligible, station_active, keep_engineers,
@@ -313,6 +315,7 @@ def migrate_and_clean_database():
         cur.execute("CREATE INDEX IF NOT EXISTS idx_cal_period_user ON calibrations(cal_year, cal_month, cal_by);")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_att_period_name ON attendance(year, month, formal_name);")
 
+        activity_log.init_activity(conn)
         import_previews.init_previews(conn)
         init_adjustments(conn)
         init_targets(conn)
@@ -385,7 +388,19 @@ def dashboard():
                        training_staff=[p for p in context["training_staff"] if p["station"] == station],
                        warnings=[w for w in context["warnings"] if w.endswith(f"({station})")],
                        unmapped_techs=[])
-    return render_template("dashboard.html", **context, station_options=stations, selected_station=station)
+    changes = monthly_insights.comparison(context, station, monthly_dashboard_context)
+    conn = get_reporting_db()
+    try:
+        groups = list(CORE_GROUPS)
+        if any(station_active(conn, r[0], context["rep_year"], context["rep_month"])
+               for r in conn.execute("SELECT id FROM stations WHERE UPPER(name) LIKE '%MEC%'")):
+            groups.append("MEC Lab")
+        checks = monthly_insights.readiness(conn, context, station, resolve_engineer_station,
+                                            is_working_day_status, canonicalize_group_name, groups)
+    finally:
+        conn.close()
+    return render_template("dashboard.html", **context, station_options=stations, selected_station=station,
+                           changes=changes, checks=checks)
 
 
 def quality_percent(units, mistakes):
@@ -717,6 +732,8 @@ def update_cell():
                 "INSERT INTO attendance (formal_name, day, month, year, raw_status, actual_hours, capped_hours) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (formal_name, day, month, year, raw_st, act_h, cap_h))
 
+        activity_log.log_event(conn, 'Corrections', formal_name, date(year, month, day).isoformat(),
+                               'Attendance edited')
         conn.execute("UPDATE import_previews SET expires=0")
         conn.commit()
         return jsonify({"success": True})
@@ -2411,7 +2428,9 @@ def upload_inspect():
             "preflight.html", preview_token=token, cal_summary=cal_summary, att_summary=att_summary,
             rej_summary=rej_summary, unmapped_models=unmapped_models, existing_groups=existing_groups
         )
-        import_previews.remember(conn, TEMP_UPLOAD_DIR, token, kinds, unmapped_models)
+        summaries = {'cal':cal_summary, 'att':att_summary, 'rej':rej_summary}
+        metadata = {kind: {k:summaries[kind][k] for k in ('filename','period_label')} for kind in kinds}
+        import_previews.remember(conn, TEMP_UPLOAD_DIR, token, kinds, unmapped_models, metadata)
         return page
     except Exception as e:
         import_previews.cleanup(TEMP_UPLOAD_DIR, token)
@@ -2450,7 +2469,10 @@ def upload_confirm():
         ]
         for kind, importer, label in imports:
             if kind in streams:
-                importer(streams[kind], conn=conn)
+                count = importer(streams[kind], conn=conn)
+                file = manifest.get('metadata', {}).get(kind, {})
+                activity_log.log_event(conn, 'Imports', label, file.get('period_label', 'Earlier preview'),
+                                       f"{count} records · {file.get('filename', label)}")
                 committed_items.append(label)
         # Other sessions must inspect again after a replacement.
         conn.execute("UPDATE import_previews SET expires=0")
@@ -2732,6 +2754,7 @@ def github_deploy():
     return "Code pulled and web app reloaded successfully!", 200
 
 
+activity_log.register(app, get_db)
 report_corrections.register(app, get_db, get_reporting_db, is_working_day_status)
 register_team_workspace(app, get_db)
 register_targets(app, get_db)

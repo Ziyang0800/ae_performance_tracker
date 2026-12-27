@@ -3,7 +3,7 @@ import json
 import math
 import secrets
 from datetime import date
-from flask import request, session, jsonify
+from flask import request, session, jsonify, g
 import staff_lifecycle as life
 from report_corrections import record
 from pi_targets import value_at, station_target
@@ -93,7 +93,7 @@ def transfer(conn, eid, data):
     if base[0] and (start.year,start.month)!=(when.year,when.month):
         conn.execute('INSERT OR IGNORE INTO engineer_station_history(engineer_id,station_id,effective_year,effective_month) VALUES (?,?,?,?)', (eid,base[0],start.year,start.month))
     conn.execute('INSERT INTO engineer_station_history(engineer_id,station_id,effective_year,effective_month) VALUES (?,?,?,?)', (eid,sid,when.year,when.month))
-    life.add_event(conn,eid,'transfer',str(when),{'station_id':sid,'period':period},data.get('note',''))
+    life.add_event(conn,eid,'transfer',str(when),{'station_id':sid,'period':period,'actor':g.access_user['username']},data.get('note',''))
 
 
 def apply_change(conn, data):
@@ -145,7 +145,7 @@ def apply_change(conn, data):
                 for prior in conn.execute("SELECT details FROM staff_lifecycle_events WHERE engineer_id=? AND action IN ('transfer','rejoin') AND voided_at IS NULL AND substr(effective_date,1,7)=?",(eid,dt[:7])):
                     if json.loads(prior[0]).get('station_id')==assignment['station_id']:
                         raise ValueError('This assignment now has a recorded timeline entry. Refresh before correcting it.')
-                life.add_event(conn,eid,'assignment_corrected',dt,dict(station_id=assignment['station_id'],original_assignment=dict(assignment)),note)
+                life.add_event(conn,eid,'assignment_corrected',dt,dict(station_id=assignment['station_id'],original_assignment=dict(assignment),actor=g.access_user['username']),note)
                 conn.execute('DELETE FROM engineer_station_history WHERE id=?',(-event_id,))
                 event=None
             else:
@@ -156,7 +156,10 @@ def apply_change(conn, data):
                 details=json.loads(event['details']);dt=life.iso(event['effective_date'])
                 conn.execute('DELETE FROM engineer_station_history WHERE engineer_id=? AND effective_year=? AND effective_month=? AND station_id=?',(eid,dt.year,dt.month,details['station_id']))
             if event:
-                conn.execute('UPDATE staff_lifecycle_events SET void_reason=?,voided_at=CURRENT_TIMESTAMP WHERE id=?',(note,event['id']))
+                info = json.loads(event['details'])
+                info['void_actor'] = g.access_user['username']
+                conn.execute('UPDATE staff_lifecycle_events SET void_reason=?,voided_at=CURRENT_TIMESTAMP,details=? WHERE id=?',
+                             (note,json.dumps(info),event['id']))
         elif action == 'transfer':
             life.rebuild(conn,eid)
             transfer(conn,eid,data)
@@ -169,6 +172,8 @@ def apply_change(conn, data):
                 details={'status':data.get('initial_status','training'),'station_id':sid,'created_assignment':existing is None}
             else:
                 details={}
+            if action == 'rejoin':
+                details['actor'] = g.access_user['username']
             life.add_event(conn,eid,action,when,details,data.get('note',''))
             if action=='rejoin':
                 # Station applicability remains monthly. Require an explicit transfer if this

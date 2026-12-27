@@ -42,6 +42,18 @@
     .tat-fail { color: #b02a37 !important; font-weight: bold; }
 </style>
 
+{% macro person_link(s) -%}
+<a class="ae-history-link" href="{{ url_for('history',mode='engineer',target=s.engineer_id,show_resigned=1,focus=selected_period,_anchor='month-' ~ selected_period) }}" title="Open performance history for {{ s.formal_name }}">{{ s.formal_name }}</a>
+{%- endmacro %}
+{% macro delta(metric) -%}
+<div class="monthly-change">
+    {% if changes.available %}
+    {% set diff = changes[metric] %}
+    <span class="{{ 'up' if diff > 0 else 'down' if diff < 0 }}">{{ '%+d'|format(diff) if metric=='output' and diff else '%+.1f'|format(diff) if diff else 'No change' }}{{ (' unit' if diff|abs==1 else ' units') if metric=='output' and diff else '' }}</span>
+    <a href="{{ url_for('dashboard',period=changes.period,station=selected_station) }}">vs {{ changes.label }}</a>
+    {% else %}No comparison for {{ changes.label }}{% endif %}
+</div>
+{%- endmacro %}
 <div class="report-page-heading d-flex align-items-center justify-content-between">
     <h1>Performance dashboard</h1>
     {% if can_edit %}<a class="quiet-link" href="{{ url_for('correction_history', period=selected_period) }}">Correction history →</a>{% endif %}
@@ -83,38 +95,7 @@
     {% endif %}
 </form>
 
-<!-- DATA HEALTH ALERTS: UNMAPPED TECHS & MISSING ATTENDANCE -->
-{% if unmapped_techs %}
-<div class="alert alert-danger shadow-sm py-2 mb-3">
-    <div class="d-flex justify-content-between align-items-center mb-1">
-        <strong>⚠️ {{ unmapped_techs|length }} Unmapped Technician(s) in {{ report_period }} Calibrations:</strong>
-        <a href="/team" target="_blank" class="btn btn-outline-danger btn-xs fw-bold">Open Team Roster</a>
-    </div>
-    <small class="d-block mb-2">These `CalBy` usernames are not matched to any tracked AE or muted FTE, so their units are excluded from station metrics.</small>
-    <div class="d-flex flex-wrap gap-2">
-        {% for u in unmapped_techs %}
-        <span class="badge bg-white text-dark border p-2">
-            <code>{{ u.username }}</code> ({{ u.units }} units)
-{% if can_edit %}            <button type="button" data-post-action="/mute_technician?username={{ u.username | urlencode }}&period={{ selected_period }}" class="btn btn-outline-secondary btn-xs py-0 ms-2" title="Mute untracked technician / FTE">
-                🔕 Mute
-            </button>{% endif %}
-        </span>
-        {% endfor %}
-    </div>
-</div>
-{% endif %}
-
-{% if warnings %}
-<div class="alert alert-warning alert-dismissible fade show shadow-sm py-2 mb-3">
-    <strong>⚠️ Attendance Warnings ({{ warnings|length }}):</strong>
-    <ul class="mb-0 small mt-1">
-        {% for w in warnings %}
-        <li>{{ w }}</li>
-        {% endfor %}
-    </ul>
-    <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-</div>
-{% endif %}
+{% include 'readiness.html' %}
 
 {% include 'dashboard_training.html' %}
 
@@ -133,6 +114,7 @@
                 <div>
                     <small class="kpi-label">{{ 'Station output' if selected_station else 'Department output' }} · {{ report_period }}</small>
                     <h2 class="fw-bold mb-0 text-primary">{{ dept_total_units }} <small class="fs-6 kpi-unit">units calibrated</small></h2>
+                    {{ delta('output') }}
                 </div>
                 <span class="kpi-scope">{{ selected_station or "All stations" }}</span>
             </div>
@@ -144,6 +126,7 @@
                 <div>
                     <small class="kpi-label">{{ 'Station P.I.' if selected_station else 'Average station P.I.' }}</small>
                     <h2 class="fw-bold mb-0 text-success">{{ "%.1f"|format(dept_avg_pi) }} <small class="fs-6 kpi-unit">units / equiv. day</small></h2>
+                    {{ delta('pi') }}
                 </div>
                 <span class="kpi-scope">{{ selected_station or "Station average" }}</span>
             </div>
@@ -224,7 +207,7 @@
                 <tr data-station="{{ s.station }}">
                     <td><span class="badge bg-secondary">{{ s.station }}</span></td>
                     <td class="fw-bold">
-                        {{ s.formal_name }}
+                        {{ person_link(s) }}
                         {% if s.lifecycle_badge %}
                             <span class="badge bg-{{ s.lifecycle_badge.class }} ms-1">{{ s.lifecycle_badge.text }}</span>
                         {% endif %}
@@ -293,7 +276,7 @@
                 <tr data-station="{{ s.station }}">
                     <td class="text-start"><span class="badge bg-secondary">{{ s.station }}</span></td>
                     <td class="text-start fw-bold">
-                        {{ s.formal_name }}
+                        {{ person_link(s) }}
                         {% if s.lifecycle_badge %}
                             <span class="badge bg-{{ s.lifecycle_badge.class }} ms-1">{{ s.lifecycle_badge.text }}</span>
                         {% endif %}
@@ -384,7 +367,7 @@
                 
                 <tr data-station="{{ s.station }}">
                     <td rowspan="2" class="text-start align-middle fw-bold {{ row_bg }}">
-                        {{ s.formal_name }}<br>
+                        {{ person_link(s) }}<br>
                         <small class="text-muted">{{ s.station }}</small>
                         {% if s.lifecycle_badge %}
                             <br><span class="badge bg-{{ s.lifecycle_badge.class }}" style="font-size: 0.68rem;">{{ s.lifecycle_badge.text }}</span>

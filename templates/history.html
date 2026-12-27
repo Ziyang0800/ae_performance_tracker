@@ -298,7 +298,8 @@
             </thead>
             <tbody>
                 {% for r in ledger %}
-                <tr data-year="{{ r.year }}">
+                {% set period_key = '%04d-%02d'|format(r.year,r.month_num) %}
+                <tr data-year="{{ r.year }}" id="month-{{ period_key }}" class="{{ 'focused-month' if request.args.get('focus') == period_key }}">
                     <td class="text-start fw-bold text-nowrap">{{ r.period_label }}</td>
                     <td>
                         <span class="badge bg-secondary">{{ r.station }}</span>

@@ -202,7 +202,34 @@ def configure_secret(app):
     return secret
 
 
+def access_overview(conn):
+    users = [dict(row) for row in conn.execute("""
+        SELECT id, username, role, enabled, password_hash IS NOT NULL AS ready, last_login
+        FROM access_users ORDER BY role DESC,username""")]
+    names = {u['id']: u['username'] for u in users}
+    sessions = conn.execute("""
+        SELECT s.user_id,s.created_at,s.expires_at,s.token_hash=? AS is_current
+        FROM access_sessions s JOIN access_users u ON u.id=s.user_id
+        WHERE s.expires_at>? AND u.enabled=1 AND u.password_hash IS NOT NULL
+        ORDER BY s.created_at DESC""", (digest(session['access_sid']), int(time.time()))).fetchall()
+    for user in users:
+        user['sessions'] = [row for row in sessions if row['user_id']==user['id']]
+    page = max(1, min(1000000, request.args.get('page', 1, type=int)))
+    events = []
+    for row in conn.execute("""SELECT occurred_at,user_id,action FROM access_audit
+            ORDER BY id DESC LIMIT 26 OFFSET ?""", ((page-1)*25,)):
+        label, _, target = row['action'].partition('_for_')
+        subject = names.get(int(target), 'Former account') if target.isdigit() else None
+        events.append(dict(at=row['occurred_at'], user=names.get(row['user_id'], 'Console'),
+                           action=label.replace('_',' ').capitalize(), subject=subject))
+    return dict(users=users, events=events[:25], page=page, older=len(events)>25)
+
+
 def register_access(app, get_db):
+    @app.template_filter('utc_time')
+    def utc_time(stamp):
+        return datetime.fromtimestamp(stamp, timezone.utc).strftime('%d %b %Y, %H:%M') if stamp else 'Never'
+
     app.secret_key = configure_secret(app)
     app.session_interface = AccessCookieSessionInterface()
     app.config.update(SESSION_COOKIE_NAME='ae_access', SESSION_COOKIE_HTTPONLY=True,
@@ -303,6 +330,8 @@ def register_access(app, get_db):
                             session['access_expires'] = expires
                             csrf_token()
                             return redirect(url_for('dashboard'))
+                        if user:
+                            audit(conn, user['id'], 'sign_in_failed')
                         error = 'Unable to sign in. Check your username and password.'
         return render_template('access_login.html', error=error), status
 
@@ -370,9 +399,14 @@ def register_access(app, get_db):
                             (request.form.get('manager_id', type=int),)
                         ).fetchone()
                         action = request.form.get('action')
-                        if action == 'reset' and target:
-                            purpose = 'reset' if target['password_hash'] else 'setup'
+                        if action == 'enable' and target and not target['enabled']:
                             conn.execute('UPDATE access_users SET enabled=1 WHERE id=?', (target['id'],))
+                            audit(conn, user['id'], f"manager_reactivated_for_{target['id']}")
+                            flash(f"Reactivated {target['username']}. No password link was created.", 'success')
+                        elif target and not target['enabled']:
+                            error = 'This account is disabled. Reactivate it separately before creating a link.'
+                        elif action == 'reset' and target:
+                            purpose = 'reset' if target['password_hash'] else 'setup'
                             link = reset_url(app.config['AUTH_PUBLIC_ORIGIN'], issue_reset(conn,target['id'],purpose,user['id']))
                         elif action == 'revoke' and target:
                             conn.execute('DELETE FROM access_sessions WHERE user_id=?', (target['id'],))
@@ -386,5 +420,5 @@ def register_access(app, get_db):
                             flash(f"Disabled access for {target['username']}.", 'success')
                         else:
                             error = 'Choose an available manager action.'
-            users = [dict(row) for row in conn.execute('SELECT id,username,role,enabled,password_hash IS NOT NULL AS ready,last_login FROM access_users ORDER BY role DESC')]
-        return render_template('access_manage.html', users=users, reset_link=link, target=target, error=error)
+            overview = access_overview(conn)
+        return render_template('access_manage.html', **overview, reset_link=link, target=target, error=error)

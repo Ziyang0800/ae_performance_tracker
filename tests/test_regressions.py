@@ -169,6 +169,8 @@ class RegressionTests(unittest.TestCase):
             response = self.client.post('/upload/confirm', data={'preview_token':token, 'new_model_id': 'MODEL-X', 'group_for_MODEL-X': 'CSG'})
         self.assertEqual(response.location, '/upload')
         self.assertEqual(self.snapshot(), before)
+        with self.connection() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM workspace_events WHERE kind='Imports'").fetchone()[0],0)
         with self.client.session_transaction() as session:
             self.assertIn('no changes were saved', session['_flashes'][-1][1])
 

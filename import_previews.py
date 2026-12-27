@@ -34,7 +34,7 @@ def cleanup(folder, token):
             logging.exception('Could not remove a temporary import file')
 
 
-def remember(conn, folder, token, kinds, models):
+def remember(conn, folder, token, kinds, models, metadata):
     files = {kind: hashlib.sha256(path(folder, token, kind).read_bytes()).hexdigest() for kind in kinds}
     now = int(time.time())
     owner = owner_key()
@@ -43,7 +43,7 @@ def remember(conn, folder, token, kinds, models):
         old = conn.execute('SELECT token FROM import_previews WHERE expires<=? OR owner=?', (now, owner)).fetchall()
         conn.executemany('DELETE FROM import_previews WHERE token=?', old)
         conn.execute('INSERT INTO import_previews VALUES (?,?,?,?)',
-                     (token, owner, now + 3600, json.dumps(dict(files=files, models=models))))
+                     (token, owner, now + 3600, json.dumps(dict(files=files, models=models, metadata=metadata))))
     for row in old:
         cleanup(folder, row[0])
 

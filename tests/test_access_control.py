@@ -99,6 +99,7 @@ class AccessTests(unittest.TestCase):
         self.assertNotIn('apply scenario', history)
         self.assertNotIn('Add staff member', self.client.get('/team').get_data(as_text=True))
         self.assertEqual(self.client.get('/export_engineer_calibrations/1').status_code, 200)
+        self.assertEqual(self.client.get('/activity').status_code, 403)
         self.assertEqual(self.client.get('/corrections').status_code, 403)
         dashboard = self.client.get('/').text
         self.assertNotIn('href="/corrections', dashboard)
@@ -124,9 +125,45 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(self.login('markmich').status_code, 302)
         self.assertEqual(self.client.post('/team', data={'_csrf':self.csrf()}).status_code, 403)
         response = owner.post('/access', data=dict(form, manager_id=nadia, action='reset'))
+        self.assertNotIn('/auth/reset#', response.text)
+        self.assertIn('Reactivate it separately', response.text)
+        with self.connection() as conn:
+            self.assertEqual(conn.execute('SELECT enabled FROM access_users WHERE id=?',(nadia,)).fetchone()[0],0)
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM access_reset_tokens').fetchone()[0],0)
+        response = owner.post('/access', data=dict(form, manager_id=nadia, action='enable'))
+        self.assertNotIn('/auth/reset#', response.text)
+        self.assertIn('Reactivated nadia', response.text)
+        response = owner.post('/access', data=dict(form, manager_id=nadia, action='reset'))
         self.assertIn('link for nadia', response.get_data(as_text=True))
         with self.connection() as conn:
             self.assertEqual(conn.execute('SELECT user_id FROM access_reset_tokens').fetchone()[0], nadia)
+
+    def test_account_activity_excludes_secrets_and_expired_sessions(self):
+        self.login()
+        self.login('markmich', client=self.web.app.test_client(), remember=True)
+        with self.connection() as conn:
+            conn.execute("INSERT INTO access_sessions VALUES ('expired',?,0,1)", (self.owner,))
+            tokens = conn.execute('SELECT token_hash FROM access_sessions WHERE expires_at>1').fetchall()
+        html = self.client.get('/access').text
+        self.assertEqual(html.count('1 active'), 2)
+        self.assertIn('This session', html)
+        self.assertIn('Sign in', html)
+        self.assertIn('Last sign-in (UTC)',html)
+        for token, in tokens:
+            self.assertNotIn(token,html)
+        self.assertNotIn(self.password, html)
+
+    def test_console_recovery_cannot_reenable_manager(self):
+        from manage_access import main
+        from contextlib import redirect_stderr
+        with self.connection() as conn:
+            conn.execute('UPDATE access_users SET enabled=0 WHERE id=?',(self.manager,))
+        with patch('sys.argv',['manage_access.py','--db',self.db_path,'recover','markmich']), redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                main()
+        with self.connection() as conn:
+            self.assertEqual(conn.execute('SELECT enabled FROM access_users WHERE id=?',(self.manager,)).fetchone()[0],0)
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM access_reset_tokens').fetchone()[0],0)
 
     def test_legacy_account_upgrade(self):
         from access_control import init_access, USER_SCHEMA

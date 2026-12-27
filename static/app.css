@@ -156,3 +156,35 @@ body:not([data-page="team"]) .card.shadow-sm { box-shadow: 0 2px 8px #17355906 !
 .source-units small { display: block; color: #586d84; }
 .audit-table :is(td,th):not(:last-child) { white-space: nowrap; }
 .audit-table td:last-child { width: 40%; overflow-wrap: anywhere; }
+
+.readiness { background: #fff; border: 1px solid #d8e3ee; border-radius: 10px; font-size: .84rem; color: #405771; }
+.readiness summary { display: flex; align-items: center; gap: 12px 24px; padding: 14px 18px; flex-wrap: wrap; }
+.readiness summary::after { content: '⌄'; margin-left: auto; font-size: 1.2rem; line-height: 1; }
+.readiness[open] summary::after { transform: rotate(180deg); }
+.readiness summary strong, .readiness h3 { font-size: .92rem; font-weight: 650; color: var(--workspace-ink); }
+.readiness .check-status { background: #e6f6f1; border-radius: 5px; padding: 3px 8px; color: #176550; font-weight: 600; }
+.readiness.attention .check-status { background: #fff2d6; color: #86500d; }
+.readiness summary b { margin-left: 4px; color: var(--workspace-ink); }
+.readiness-body { border-top: 1px solid #e2eaf1; display: grid; gap: 20px; grid-template-columns: repeat(auto-fit,minmax(260px,1fr)); padding: 18px; }
+.readiness-body section { overflow-wrap: anywhere; line-height: 1.65; }
+.readiness-body p { margin-bottom: 6px; }
+.readiness-body section > a { display: inline-block; margin-top: 8px; }
+.readiness-list { display: flex; flex-wrap: wrap; gap: 4px 12px; max-height: 145px; overflow: auto; }
+.monthly-change { font-size: .81rem; color: #5e7185; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.monthly-change a { text-decoration: none; color: #486480; }
+.monthly-change a:hover, .ae-history-link:hover { color: #0759b8; text-decoration: underline; }
+.monthly-change span { font-weight: 650; margin-right: 3px; }
+.monthly-change .up { color: #0d7155; }
+.monthly-change .down { color: #ad3831; }
+.ae-history-link { color: #164e86; text-underline-offset: 3px; text-decoration-color: #bad0e7; }
+#careerLedgerTable tr[id] { scroll-margin-top: 62px; }
+#careerLedgerTable .focused-month > td { background: #e7f3ff; box-shadow: inset 0 1px #9bbfec,inset 0 -1px #9bbfec; }
+@media screen {
+    html[data-density="compact"] .table:not(.table-matrix) > :not(caption) > * > * { padding: .32rem .55rem; font-size: .81rem; }
+    html[data-density="compact"] .table-matrix :is(th,td) { padding: 2px; min-width: 22px; font-size: .73rem; }
+}
+
+.activity-table td { overflow-wrap: anywhere; }
+.activity-table td:first-child { white-space: nowrap; }
+.activity-table td:nth-child(4) { max-width: 220px; }
+.activity-table td:last-child { width: 36%; }
