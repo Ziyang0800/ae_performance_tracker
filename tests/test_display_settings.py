@@ -183,7 +183,7 @@ class DisplaySettingsTests(test_regressions.RegressionTests):
                 for name in charts:
                     self.assertEqual(a.read(name),b.read(name),name)
 
-    def test_setting_does_not_modify_calculation_functions(self):
+    def test_baseline_fiscal_calendar_and_working_day_calculations(self):
         baseline=Path(__file__).parents[1]/"baseline.json"
         if not baseline.exists():
             self.skipTest("Baseline source available only in the packaged verification workspace")
@@ -192,7 +192,6 @@ class DisplaySettingsTests(test_regressions.RegressionTests):
         def nodes(text):
             return {n.name:ast.dump(n,include_attributes=False) for n in ast.parse(text).body if isinstance(n,ast.FunctionDef)}
         a,b=nodes(original),nodes(current)
-        # Eligibility history can change reporting populations, but the deferred
-        # correction logic and approved fiscal calendar remain byte-for-byte AST matches.
-        for name in ("get_keysight_fiscal_info", "update_cell"):
+        # The output editor now reviews source units. The fiscal calendar stays fixed.
+        for name in ("get_keysight_fiscal_info", "is_working_day_status"):
             self.assertEqual(a[name],b[name],name)

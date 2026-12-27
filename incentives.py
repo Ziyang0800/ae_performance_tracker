@@ -4,7 +4,7 @@ from contextlib import closing
 from datetime import date
 from io import BytesIO
 import re
-from flask import abort, render_template, request, send_file
+from flask import abort, render_template, request, send_file, session
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 import staff_lifecycle as life
@@ -82,7 +82,7 @@ def register(app, get_db, monthly_context, resolve_station, working_day):
         with closing(get_db()) as conn:
             periods=sorted({f'{int(y):04d}-{int(m):02d}' for y,m in conn.execute('SELECT year,month FROM attendance UNION SELECT cal_year,cal_month FROM calibrations') if y and m and 1<=int(m)<=12},reverse=True)
             default=periods[0] if periods else date.today().strftime('%Y-%m')
-            period=request.args.get('period',default)
+            period=request.args.get('period',session.get('report_period',default))
             try:
                 if not re.fullmatch(r'\d{4}-\d{2}',period): raise ValueError()
                 when=date.fromisoformat(period+'-01')
@@ -92,7 +92,11 @@ def register(app, get_db, monthly_context, resolve_station, working_day):
             summary=calculated['summary'] if (calculated['rep_year'],calculated['rep_month'])==(when.year,when.month) else []
             rows=report(conn,when.year,when.month,summary,resolve_station,working_day)
         stations=list(dict.fromkeys(r['station'] for r in rows))
-        station=request.args.get('station','')
+        station=request.args.get('station',session.get('report_station',''))
+        if station and station not in stations:
+            stations.append(station)
+        if request.endpoint == 'incentive_report':
+            session.update(report_period=period,report_station=station)
         if station: rows=[r for r in rows if r['station']==station]
         return dict(rows=rows,period=period,periods=periods,stations=stations,station=station,total=sum(r['total'] for r in rows),pending=sum(r['pending'] for r in rows),label=when.strftime('%B %Y'))
 

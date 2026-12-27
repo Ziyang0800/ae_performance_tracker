@@ -1,5 +1,6 @@
 from pi_targets import station_target, individual_target
 from staff_lifecycle import employment_in_month
+from report_corrections import output_days
 import io
 import os
 import calendar
@@ -428,66 +429,7 @@ def add_kpi_scorecard_slide(prs, conn, year, month):
 # =============================================================================
 # GENERATE MONTHLY PRESENTATION DECK (DASHBOARD EXPORT)
 # =============================================================================
-def generate_monthly_deck(conn, year, month):
-    prs = Presentation()
-    prs.slide_width = Inches(13.333)
-    prs.slide_height = Inches(7.5)
-    blank_layout = prs.slide_layouts[6]
-
-    _, num_days = calendar.monthrange(year, month)
-    month_start, month_end = date(year, month, 1), date(year, month, num_days)
-    month_name, month_title = calendar.month_name[month].upper(), calendar.month_name[month].capitalize()
-
-    prev_m = 12 if month == 1 else month - 1
-    prev_y = year - 1 if month == 1 else year
-
-    stations = conn.execute("SELECT id, name, sort_order, target_pi FROM stations WHERE name NOT LIKE '%MECH%' ORDER BY sort_order ASC, name ASC").fetchall()
-
-    df_cal_cur = pd.read_sql("SELECT LOWER(TRIM(cal_by)) as cal_by_clean, cal_day FROM calibrations WHERE cal_year = ? AND cal_month = ?", conn, params=[year, month])
-    df_cal_prev = pd.read_sql("SELECT LOWER(TRIM(cal_by)) as cal_by_clean, COUNT(*) as units FROM calibrations WHERE cal_year = ? AND cal_month = ? GROUP BY LOWER(TRIM(cal_by))", conn, params=[prev_y, prev_m])
-    prev_user_cal_map = dict(zip(df_cal_prev["cal_by_clean"], df_cal_prev["units"])) if not df_cal_prev.empty else {}
-
-    df_att_cur = pd.read_sql("SELECT formal_name, day, raw_status, capped_hours FROM attendance WHERE year = ? AND month = ?", conn, params=[year, month])
-    if not df_att_cur.empty:
-        df_att_cur["clean_name"] = df_att_cur["formal_name"].apply(normalize_str)
-
-    df_att_prev = pd.read_sql("SELECT formal_name, SUM(capped_hours) as tot_hrs FROM attendance WHERE year = ? AND month = ? GROUP BY formal_name", conn, params=[prev_y, prev_m])
-    prev_user_hrs_map = {}
-    if not df_att_prev.empty:
-        for _, row in df_att_prev.iterrows():
-            k = normalize_str(row["formal_name"])
-            prev_user_hrs_map[k] = prev_user_hrs_map.get(k, 0.0) + float(row["tot_hrs"] or 0.0)
-
-    all_engineers = conn.execute("SELECT id, formal_name, username, display_name, station_id, shift_hours, activation_date, resigned_date, is_active, track_performance FROM engineers ORDER BY formal_name").fetchall()
-    user_cur_units_map = df_cal_cur["cal_by_clean"].value_counts().to_dict() if not df_cal_cur.empty else {}
-    username_to_name = {
-        clean_username(e["username"]): (e["display_name"] or e["formal_name"].split()[0])
-        for e in all_engineers if clean_username(e["username"])
-    }
-
-    roster_users = {
-        clean_username(e["username"])
-        for e in all_engineers
-        if report_eligible(conn, e["id"], year, month) and clean_username(e["username"])
-    }
-    muted_users = {clean_username(r[0]) for r in conn.execute("SELECT username FROM ignored_technicians").fetchall()}
-
-    # SLIDE 1: COVER
-    slide1 = prs.slides.add_slide(blank_layout)
-    set_slide_background(slide1, prs, "title with watermark.png", BG_COLOR)
-
-    t_box1 = slide1.shapes.add_textbox(Inches(1.0), Inches(2.6), Inches(11.33), Inches(2.5))
-    tf1 = t_box1.text_frame
-    p_main = tf1.paragraphs[0]
-    p_main.text = f"Cal Lab {month_title} {year} Review"
-    p_main.font.name, p_main.font.bold, p_main.font.size, p_main.font.color.rgb = "Aptos", True, Pt(56), WHITE_TEXT
-    p_main.alignment = PP_ALIGN.CENTER
-
-    p_sub1 = tf1.add_paragraph()
-    p_sub1.text = "Brought to you by Pentrac Itron"
-    p_sub1.font.name, p_sub1.font.size, p_sub1.font.italic, p_sub1.font.color.rgb = "Arial", Pt(11), True, CORAL_TITLE
-    p_sub1.alignment = PP_ALIGN.CENTER
-
+def _monthly_department_intro(prs, blank_layout, conn, year, month):
     # SLIDE 2: AGENDA
     slide2 = prs.slides.add_slide(blank_layout)
     set_slide_background(slide2, prs, "Black wave.png", PURE_BLACK)
@@ -596,12 +538,77 @@ def generate_monthly_deck(conn, year, month):
     p5_sub.font.name, p5_sub.font.size, p5_sub.font.bold, p5_sub.font.color.rgb = "Arial", Pt(19), True, CORAL_TITLE
     p5_sub.alignment = PP_ALIGN.CENTER
 
+def generate_monthly_deck(conn, year, month, station=''):
+    prs = Presentation()
+    prs.slide_width = Inches(13.333)
+    prs.slide_height = Inches(7.5)
+    blank_layout = prs.slide_layouts[6]
+
+    _, num_days = calendar.monthrange(year, month)
+    month_start, month_end = date(year, month, 1), date(year, month, num_days)
+    month_name, month_title = calendar.month_name[month].upper(), calendar.month_name[month].capitalize()
+
+    prev_m = 12 if month == 1 else month - 1
+    prev_y = year - 1 if month == 1 else year
+
+    stations = conn.execute("SELECT id, name, sort_order, target_pi FROM stations WHERE name NOT LIKE '%MECH%' ORDER BY sort_order ASC, name ASC").fetchall()
+
+    df_cal_cur = pd.read_sql("SELECT LOWER(TRIM(cal_by)) as cal_by_clean, cal_day FROM calibrations WHERE cal_year = ? AND cal_month = ?", conn, params=[year, month])
+    df_cal_prev = pd.read_sql("SELECT LOWER(TRIM(cal_by)) as cal_by_clean, COUNT(*) as units FROM calibrations WHERE cal_year = ? AND cal_month = ? GROUP BY LOWER(TRIM(cal_by))", conn, params=[prev_y, prev_m])
+    prev_user_cal_map = dict(zip(df_cal_prev["cal_by_clean"], df_cal_prev["units"])) if not df_cal_prev.empty else {}
+
+    df_att_cur = pd.read_sql("SELECT formal_name, day, raw_status, capped_hours FROM attendance WHERE year = ? AND month = ?", conn, params=[year, month])
+    if not df_att_cur.empty:
+        df_att_cur["clean_name"] = df_att_cur["formal_name"].apply(normalize_str)
+
+    df_att_prev = pd.read_sql("SELECT formal_name, SUM(capped_hours) as tot_hrs FROM attendance WHERE year = ? AND month = ? GROUP BY formal_name", conn, params=[prev_y, prev_m])
+    prev_user_hrs_map = {}
+    if not df_att_prev.empty:
+        for _, row in df_att_prev.iterrows():
+            k = normalize_str(row["formal_name"])
+            prev_user_hrs_map[k] = prev_user_hrs_map.get(k, 0.0) + float(row["tot_hrs"] or 0.0)
+
+    all_engineers = conn.execute("SELECT id, formal_name, username, display_name, station_id, shift_hours, activation_date, resigned_date, is_active, track_performance FROM engineers ORDER BY formal_name").fetchall()
+    user_cur_units_map = df_cal_cur["cal_by_clean"].value_counts().to_dict() if not df_cal_cur.empty else {}
+    username_to_name = {
+        clean_username(e["username"]): (e["display_name"] or e["formal_name"].split()[0])
+        for e in all_engineers if clean_username(e["username"])
+    }
+
+    roster_users = {
+        clean_username(e["username"])
+        for e in all_engineers
+        if report_eligible(conn, e["id"], year, month) and clean_username(e["username"])
+    }
+    muted_users = {clean_username(r[0]) for r in conn.execute("SELECT username FROM ignored_technicians").fetchall()}
+
+    # SLIDE 1: COVER
+    slide1 = prs.slides.add_slide(blank_layout)
+    set_slide_background(slide1, prs, "title with watermark.png", BG_COLOR)
+
+    t_box1 = slide1.shapes.add_textbox(Inches(1.0), Inches(2.6), Inches(11.33), Inches(2.5))
+    tf1 = t_box1.text_frame
+    p_main = tf1.paragraphs[0]
+    p_main.text = f"{station or 'Cal Lab'} {month_title} {year} Review"
+    p_main.font.name, p_main.font.bold, p_main.font.size, p_main.font.color.rgb = "Aptos", True, Pt(56), WHITE_TEXT
+    p_main.alignment = PP_ALIGN.CENTER
+
+    p_sub1 = tf1.add_paragraph()
+    p_sub1.text = "Brought to you by Pentrac Itron"
+    p_sub1.font.name, p_sub1.font.size, p_sub1.font.italic, p_sub1.font.color.rgb = "Arial", Pt(11), True, CORAL_TITLE
+    p_sub1.alignment = PP_ALIGN.CENTER
+
+    if not station:
+        _monthly_department_intro(prs, blank_layout, conn, year, month)
+
     summary_slide_data = []
 
     # SLIDES 6+: STATIONS
     stations = keep_stations(conn, stations, year, month)
     for st in stations:
         st_name = st["name"]
+        if station and st_name != station:
+            continue
         st_engineers = []
         for e in all_engineers:
             if not report_eligible(conn, e["id"], year, month):
@@ -659,21 +666,9 @@ def generate_monthly_deck(conn, year, month):
             raw_output_list = [day_counts.get(d, 0) for d in range(1, num_days + 1)]
             working_flags = [is_working_day_status(raw_hours_list[i]) for i in range(num_days)]
 
-            adj_out_list, carry = list(raw_output_list), 0
-            for i in range(num_days):
-                if not working_flags[i]:
-                    if adj_out_list[i] > 0:
-                        carry += adj_out_list[i]
-                        adj_out_list[i] = 0
-                else:
-                    if carry > 0:
-                        adj_out_list[i] += carry
-                        carry = 0
-            if carry > 0:
-                for i in range(num_days - 1, -1, -1):
-                    if working_flags[i]:
-                        adj_out_list[i] += carry
-                        break
+            adj_out_list = [0] * num_days
+            for source, target in output_days(working_flags).items():
+                adj_out_list[target - 1] += raw_output_list[source - 1]
 
             ae_daily_matrix[disp_name] = {"hours": raw_hours_list, "output": adj_out_list, "is_working": working_flags}
             prev_u, prev_h = prev_user_cal_map.get(u_clean, 0), prev_user_hrs_map.get(fn_clean, 0.0)
@@ -830,6 +825,14 @@ def generate_monthly_deck(conn, year, month):
         r5 = p_pi.add_run(); r5.text = f"{st_cur_units} "; r5.font.size, r5.font.color.rgb = Pt(12), TEXT_BLACK
         r6 = p_pi.add_run(); r6.text = format_delta(st_cur_units, st_prev_units, False); r6.font.size = Pt(10.5); r6.font.color.rgb = GREEN_DELTA if "+" in format_delta(st_cur_units, st_prev_units, False) else (RED_DELTA if "-" in format_delta(st_cur_units, st_prev_units, False) else TEXT_BLACK)
 
+    if station:
+        if not summary_slide_data:
+            return None
+        output_stream = io.BytesIO()
+        prs.save(output_stream)
+        output_stream.seek(0)
+        return output_stream
+
     # DEPARTMENT SUMMARY SLIDE
     sum_slide = prs.slides.add_slide(blank_layout)
     set_slide_background(sum_slide, prs, "Grey Wave.png", BG_COLOR)
@@ -985,7 +988,7 @@ def generate_monthly_deck(conn, year, month):
         mr_cnt = m_rejs[m_rejs["failure_reason"].astype(str).str.lower().str.contains("measurement|report")]["cnt"].sum() if not m_rejs.empty else 0
         oth_cnt = tot_err - (coc_cnt + mr_cnt)
         coc_counts.append(int(coc_cnt)); mr_counts.append(int(mr_cnt)); others_counts.append(int(oth_cnt))
-        acc_rates.append(round(((tot_c - tot_err) / tot_c) * 100.0, 1) if tot_c > 0 else (100.0 if tot_err == 0 else 98.0))
+        acc_rates.append(round(((tot_c - tot_err) / tot_c) * 100.0, 1) if tot_c > 0 else None)
         month_labels.append(f"{calendar.month_abbr[m_num]} '{str(y_num)[-2:]}")
 
     q_tbl = slide_q.shapes.add_table(5, 14, Inches(0.4), Inches(0.95), Inches(12.5), Inches(2.2)).table
@@ -1003,7 +1006,7 @@ def generate_monthly_deck(conn, year, month):
     c_ar0 = q_tbl.cell(1, 0); c_ar0.merge(q_tbl.cell(1, 1))
     format_cell_native(c_ar0, RGBColor(230, 240, 250), "Acceptance Rate (%)", font_size=10, bold=True, text_color=TEXT_BLACK)
     for i, r_val in enumerate(acc_rates):
-        format_cell_native(q_tbl.cell(1, i + 2), RGBColor(230, 240, 250), f"{r_val:.1f}", font_size=9, bold=False, text_color=TEXT_BLACK)
+        format_cell_native(q_tbl.cell(1, i + 2), RGBColor(230, 240, 250), f"{r_val:.1f}" if r_val is not None else "N/A", font_size=9, bold=False, text_color=TEXT_BLACK)
 
     c_mis = q_tbl.cell(2, 0); c_mis.merge(q_tbl.cell(4, 0))
     format_cell_native(c_mis, BLUE_HEADER, "MISTAKES", font_size=9, bold=True, text_color=WHITE_TEXT)
@@ -1310,7 +1313,7 @@ def _add_quarterly_comparison_slides(prs, conn, q_key, quarter_months, quarterly
             value_available = not rate or current['volume'] > 0
             prior_available = prior is not None and (not rate or previous.get('volume', 0) > 0)
             decimals = key in ('pi', 'quality')
-            result = f'{value:.1f}' if decimals else f'{int(value):,}'
+            result = 'N/A' if value is None else f'{value:.1f}' if decimals else f'{int(value):,}'
             if rate:
                 result = result + '% ' + ('Met' if value >= target else 'Below') if value_available else 'N/A'
             change = round(value - prior, 1 if decimals else 0) if value_available and prior_available else None

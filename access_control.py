@@ -246,7 +246,7 @@ def register_access(app, get_db):
                 return jsonify(error='Sign in to continue.', login=url_for('access_login')), 401
             return redirect(url_for('access_login'))
         if not public and g.access_user['role'] != 'owner':
-            if request.endpoint in ('upload', 'tat_adjustment_review', 'access_manage'):
+            if request.endpoint in ('upload', 'tat_adjustment_review', 'access_manage', 'correction_history'):
                 abort(403)
             if request.method not in ('GET', 'HEAD', 'OPTIONS') and request.endpoint != 'access_logout':
                 abort(403, 'Only the Owner can change tracker data.')

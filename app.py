@@ -7,6 +7,8 @@ from team_workspace import workspace_data, register as register_team_workspace
 from staff_lifecycle import init_lifecycle, reporting_views, QualityReviewRequired
 from flask import Flask, render_template, request, redirect, url_for, flash, send_file, jsonify, session, abort
 import secrets
+import import_previews
+import report_corrections
 import sqlite3
 from tat_exceptions import init_rules, with_tat_status, visible_rule, save_rule, annotate_export
 from reporting_policy import (init_history, engineer_tracked, report_eligible, station_active, keep_engineers,
@@ -311,6 +313,7 @@ def migrate_and_clean_database():
         cur.execute("CREATE INDEX IF NOT EXISTS idx_cal_period_user ON calibrations(cal_year, cal_month, cal_by);")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_att_period_name ON attendance(year, month, formal_name);")
 
+        import_previews.init_previews(conn)
         init_adjustments(conn)
         init_targets(conn)
         init_access(conn)
@@ -358,7 +361,40 @@ def resolve_engineer_station(conn, engineer_id, fallback_station_id, rep_year, r
 
 @app.route("/", strict_slashes=False)
 def dashboard():
-    return render_template("dashboard.html", **monthly_dashboard_context(request.args.get("period")))
+    period = request.args.get("period", session.get("report_period"))
+    context = monthly_dashboard_context(period)
+    stations = list(context["station_metrics"])
+    stations.extend(sorted({p["station"] for p in context["training_staff"]} - set(stations)))
+    station = request.args.get("station", session.get("report_station", ""))
+    if station and station not in stations:
+        # Preserve a known station even in a month without assessed staff.
+        conn = get_db()
+        try:
+            if conn.execute("SELECT 1 FROM stations WHERE name=?", (station,)).fetchone():
+                stations.append(station)
+            else:
+                station = ""
+        finally:
+            conn.close()
+    session.update(report_period=context["selected_period"], report_station=station)
+    if station:
+        metric = context["station_metrics"].get(station, {})
+        summary = [row for row in context["summary"] if row["station"] == station]
+        context.update(summary=summary, empty=not summary, dept_total_units=metric.get("units", 0),
+                       dept_avg_pi=metric.get("pi", 0),
+                       training_staff=[p for p in context["training_staff"] if p["station"] == station],
+                       warnings=[w for w in context["warnings"] if w.endswith(f"({station})")],
+                       unmapped_techs=[])
+    return render_template("dashboard.html", **context, station_options=stations, selected_station=station)
+
+
+def quality_percent(units, mistakes):
+    return max(0.0, round(((units - mistakes) / units) * 100.0, 1)) if units > 0 else None
+
+
+@app.template_filter("quality_label")
+def quality_label(value):
+    return f"{value}%" if value is not None else "N/A"
 
 
 def monthly_dashboard_context(period=None):
@@ -419,6 +455,13 @@ def monthly_dashboard_context(period=None):
     df_mistakes = pd.read_sql("SELECT engineer_id, mistakes FROM quality_logs WHERE year = ? AND month = ?", conn,
                               params=[rep_year, rep_month])
     mistakes_map = dict(zip(df_mistakes["engineer_id"], df_mistakes["mistakes"])) if not df_mistakes.empty else {}
+
+    corrected_ids = {row[0] for row in conn.execute("""
+        SELECT engineer_id FROM quality_overrides WHERE year=? AND month=?
+        UNION SELECT e.id FROM output_exclusions x JOIN eligible_calibrations c ON c.id=x.calibration_id
+        JOIN engineers e ON LOWER(TRIM(e.username))=LOWER(TRIM(c.cal_by))
+        WHERE c.cal_year=? AND c.cal_month=?
+    """, (rep_year, rep_month, rep_year, rep_month))}
 
     all_engineers = conn.execute("SELECT * FROM engineers ORDER BY formal_name").fetchall()
     all_engineers = keep_engineers(conn, all_engineers, rep_year, rep_month)
@@ -511,7 +554,7 @@ def monthly_dashboard_context(period=None):
 
         units = int(pivot_cal.loc[u_clean].sum()) if u_clean in pivot_cal.index else 0
         mistakes = mistakes_map.get(eng_id, 0)
-        quality_pct = max(0.0, round(((units - mistakes) / units) * 100.0, 1)) if units > 0 else 100.0
+        quality_pct = quality_percent(units, mistakes)
 
         person_att = df_att_all[df_att_all["norm_name"] == fn_norm] if not df_att_all.empty else pd.DataFrame()
         has_attendance = not person_att.empty
@@ -542,30 +585,9 @@ def monthly_dashboard_context(period=None):
         raw_att_list = [str(att_map.get(d, "-")) for d in days_list]
         working_flags = [is_working_day_status(raw_att_list[i]) for i in range(num_days)]
 
-        # BACKWARD MOVEMENT: Non-working day outputs move BACKWARD to nearest preceding working day
-        adj_out_list = list(raw_out_list)
-        first_work_idx = next((i for i, w in enumerate(working_flags) if w), None)
-
-        for i in range(num_days):
-            if not working_flags[i] and adj_out_list[i] > 0:
-                val_to_move = adj_out_list[i]
-                adj_out_list[i] = 0
-
-                # Look backwards for the nearest working day
-                target_idx = None
-                for prev_i in range(i - 1, -1, -1):
-                    if working_flags[prev_i]:
-                        target_idx = prev_i
-                        break
-
-                # If no preceding working day in this month, attach to first working day
-                if target_idx is None:
-                    target_idx = first_work_idx
-
-                if target_idx is not None:
-                    adj_out_list[target_idx] += val_to_move
-                else:
-                    adj_out_list[i] = val_to_move
+        adj_out_list = [0] * num_days
+        for source, target in report_corrections.output_days(working_flags).items():
+            adj_out_list[target - 1] += raw_out_list[source - 1]
 
         formatted_att_list = [
             "" if (raw_att_list[i] in ["NW", "-", "0", "0.0", "", "None"]) and not working_flags[i] else raw_att_list[i]
@@ -608,7 +630,7 @@ def monthly_dashboard_context(period=None):
             "pi": pi, "pi_met": pi >= ind_target, "has_attendance": has_attendance,
             "daily_output": formatted_out_list, "daily_attendance": formatted_att_list,
             "tat_scores": tat_scores, "overall_tat_val": overall_tat_val, "overall_tat_str": overall_tat_str,
-            "lifecycle_badge": lifecycle_badge
+            "corrected": eng_id in corrected_ids, "lifecycle_badge": lifecycle_badge
         })
 
     sorted_station_metrics = dict(sorted(station_metrics.items(), key=lambda item: (item[1]["sort_order"], item[0])))
@@ -636,67 +658,71 @@ def monthly_dashboard_context(period=None):
 @app.route("/api/update_cell", methods=["POST"])
 def update_cell():
     data = request.get_json()
-    if not data:
+    if not isinstance(data, dict) or not data:
         return jsonify({"success": False, "error": "No data"}), 400
+    if data.get("type") in ("output", "quality"):
+        conn = get_reporting_db()
+        try:
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                report_corrections.save(conn, data, is_working_day_status)
+            return jsonify(success=True)
+        except report_corrections.ChangedReport as exc:
+            return jsonify(success=False, error=str(exc)), 409
+        except (TypeError, ValueError, KeyError, OverflowError) as exc:
+            return jsonify(success=False, error=str(exc)), 400
+        finally:
+            conn.close()
+    if data.get("type") != "hours":
+        return jsonify(success=False, error="Unsupported correction type."), 400
 
-    c_type, username, formal_name = data.get("type"), data.get("username"), data.get("formal_name")
+    username, formal_name = data.get("username"), data.get("formal_name")
     try:
         day, year, month = int(data.get("day")), int(data.get("year")), int(data.get("month"))
-    except (TypeError, ValueError):
+        date(year, month, day)
+    except (TypeError, ValueError, OverflowError):
         return jsonify({"success": False, "error": "Invalid date fields"}), 400
     val = str(data.get("value", "")).strip()
 
     conn = get_db()
     cur = conn.cursor()
     try:
-        if c_type == "hours":
-            eng = cur.execute("SELECT shift_hours FROM engineers WHERE LOWER(TRIM(username)) = LOWER(TRIM(?))",
-                              (username,)).fetchone()
-            shift = eng[0] if eng else 8.0
-            if val.upper() in ["NW", "AL", "MC", "PH", "PL", "CP", "UPL", "ABS", "RES"]:
-                raw_st, act_h, cap_h = val.upper(), 0.0, 0.0
-            else:
-                try:
-                    h = max(0.0, float(val)) if val else 0.0
-                except ValueError:
-                    return jsonify(
-                        {"success": False, "error": "Enter numeric hours or leave code (AL, MC, PH, NW)."}), 400
-                act_h = h
-                cap_h = min(h, 10.0) if abs(shift - 8.0) < 0.01 else h
-                raw_st = f"{cap_h:.1f}".rstrip('0').rstrip('.') if cap_h > 0 else ""
+        if not show_working_hours(conn):
+            return jsonify(success=False, error="Hours are hidden in display preferences."), 403
+        eng = cur.execute("SELECT shift_hours, formal_name FROM engineers WHERE LOWER(TRIM(username)) = LOWER(TRIM(?))",
+                          (username,)).fetchone()
+        if not eng or eng["formal_name"] != formal_name:
+            return jsonify(success=False, error="Refresh the staff profile and try again."), 400
+        shift = eng["shift_hours"]
+        if val.upper() in ["NW", "AL", "MC", "PH", "PL", "CP", "UPL", "ABS", "RES"]:
+            raw_st, act_h, cap_h = val.upper(), 0.0, 0.0
+        else:
+            try:
+                h = max(0.0, float(val)) if val else 0.0
+            except ValueError:
+                return jsonify(
+                    {"success": False, "error": "Enter numeric hours or leave code (AL, MC, PH, NW)."}), 400
+            act_h = h
+            cap_h = min(h, 10.0) if abs(shift - 8.0) < 0.01 else h
+            raw_st = f"{cap_h:.1f}".rstrip('0').rstrip('.') if cap_h > 0 else ""
 
-            row = cur.execute(
-                "SELECT id FROM attendance WHERE LOWER(TRIM(formal_name)) = LOWER(TRIM(?)) AND day = ? AND month = ? AND year = ?",
-                (formal_name, day, month, year)).fetchone()
-            if row:
-                cur.execute("UPDATE attendance SET raw_status = ?, actual_hours = ?, capped_hours = ? WHERE id = ?",
-                            (raw_st, act_h, cap_h, row[0]))
-            else:
-                cur.execute(
-                    "INSERT INTO attendance (formal_name, day, month, year, raw_status, actual_hours, capped_hours) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (formal_name, day, month, year, raw_st, act_h, cap_h))
+        row = cur.execute(
+            "SELECT id FROM attendance WHERE LOWER(TRIM(formal_name)) = LOWER(TRIM(?)) AND day = ? AND month = ? AND year = ?",
+            (formal_name, day, month, year)).fetchone()
+        if row:
+            cur.execute("UPDATE attendance SET raw_status = ?, actual_hours = ?, capped_hours = ? WHERE id = ?",
+                        (raw_st, act_h, cap_h, row[0]))
+        else:
+            cur.execute(
+                "INSERT INTO attendance (formal_name, day, month, year, raw_status, actual_hours, capped_hours) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (formal_name, day, month, year, raw_st, act_h, cap_h))
 
-        elif c_type == "output":
-            if not val.isdigit():
-                return jsonify({"success": False, "error": "Output must be a non-negative integer."}), 400
-            target_count = max(0, int(val))
-            cur_rows = cur.execute(
-                "SELECT id FROM calibrations WHERE LOWER(TRIM(cal_by)) = LOWER(TRIM(?)) AND cal_day = ? AND cal_month = ? AND cal_year = ?",
-                (username, day, month, year)).fetchall()
-            current_count = len(cur_rows)
-            if target_count > current_count:
-                for _ in range(target_count - current_count):
-                    cur.execute(
-                        "INSERT INTO calibrations (cal_by, cal_day, cal_month, cal_year, cal_date, category, mos) VALUES (?, ?, ?, ?, ?, 'CRD_ETE', 1)",
-                        (username, day, month, year, f"{year}-{month:02d}-{day:02d}"))
-            elif target_count < current_count:
-                ids_to_del = [r[0] for r in cur_rows[:(current_count - target_count)]]
-                cur.execute(f"DELETE FROM calibrations WHERE id IN ({','.join(['?'] * len(ids_to_del))})", ids_to_del)
-
+        conn.execute("UPDATE import_previews SET expires=0")
         conn.commit()
         return jsonify({"success": True})
-    except Exception as e:
-        return jsonify({"success": False, "error": str(e)}), 500
+    except sqlite3.Error:
+        app.logger.exception("Attendance correction failed")
+        return jsonify(success=False, error="Attendance was not saved. Refresh and try again."), 500
     finally:
         conn.close()
 
@@ -726,14 +752,25 @@ def unmute_technician(m_id):
     return redirect(url_for("team"))
 
 
+def station_suffix(station):
+    return "_" + re.sub(r"[^\w-]+", "_", station) if station else ""
+
+
 @app.route("/export_excel", strict_slashes=False)
 def export_excel():
-    conn = get_reporting_db()
-    req_period = request.args.get("period", "2026-08")
+    context = monthly_dashboard_context(request.args.get("period"))
+    if request.args.get("period") and request.args["period"] != context["selected_period"]:
+        abort(404, "No data for this reporting month.")
+    y, m = context["rep_year"], context["rep_month"]
+    station = request.args.get("station", "")
+    rows = [r for r in context["summary"] if not station or r["station"] == station]
+    if station and not rows:
+        abort(404, "No assessed rows for this station and month.")
+    conn = get_db()
     try:
-        y, m = [int(x) for x in req_period.split("-")]
-    except ValueError:
-        y, m = 2026, 8
+        show_hours = show_working_hours(conn)
+    finally:
+        conn.close()
 
     wb = openpyxl.Workbook()
     navy_fill = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
@@ -754,54 +791,19 @@ def export_excel():
         c = ws_pi.cell(row=1, column=col_idx)
         c.fill, c.font, c.alignment = navy_fill, white_font, center
 
-    all_engineers = conn.execute(
-        "SELECT e.*, s.name as station_name, s.target_pi as st_target, s.sort_order FROM engineers e LEFT JOIN stations s ON e.station_id = s.id ORDER BY s.sort_order ASC, s.name ASC, e.formal_name ASC").fetchall()
-    all_engineers = [e for e in keep_engineers(conn, all_engineers, y, m)
-                     if report_eligible(conn, e["id"], y, m)]
-    df_cals = pd.read_sql(
-        "SELECT id, LOWER(TRIM(cal_by)) as cal_by_clean, category, mos, cal_day, model_id FROM calibrations WHERE cal_year = ? AND cal_month = ?",
-        conn, params=[y, m])
-    df_cals = with_tat_status(conn, df_cals, y, m)
-    u_map = df_cals["cal_by_clean"].value_counts().to_dict() if not df_cals.empty else {}
-
-    df_att = pd.read_sql(
-        "SELECT formal_name, SUM(capped_hours) as hrs FROM attendance WHERE year = ? AND month = ? GROUP BY formal_name",
-        conn, params=[y, m])
-    h_map = {}
-    if not df_att.empty:
-        for _, row in df_att.iterrows():
-            k = normalize_str(row["formal_name"])
-            h_map[k] = h_map.get(k, 0.0) + float(row["hrs"] or 0.0)
-
-    df_mis = pd.read_sql("SELECT engineer_id, mistakes FROM quality_logs WHERE year = ? AND month = ?", conn,
-                         params=[y, m])
-    m_map = dict(zip(df_mis["engineer_id"], df_mis["mistakes"])) if not df_mis.empty else {}
-
-    r_idx = 2
-    for e in all_engineers:
-        u_clean = clean_username(e["username"])
-        fn, st = e["formal_name"], e["station_name"] or "Unassigned"
-        _, _, _, month_target, _ = resolve_engineer_station(conn, e["id"], e["station_id"], y, m)
-        target_pi = individual_target(conn, e["id"], y, m, month_target, e["custom_target_pi"])
-        units = u_map.get(u_clean, 0)
-        hrs = h_map.get(normalize_str(fn), 0.0)
-        mistakes = m_map.get(e["id"], 0)
-        q_pct = max(0.0, round(((units - mistakes) / units) * 100.0, 1)) if units > 0 else 100.0
-        eff_days = int(round(hrs / e["shift_hours"])) if e["shift_hours"] > 0 else 0
-        actual_pi = round(units / (hrs / e["shift_hours"]), 1) if (hrs > 0 and e["shift_hours"] > 0) else 0.0
-
-        if units > 0 or hrs > 0:
-            ws_pi.append(
-                [st, fn, units, mistakes, f"{q_pct}%", f"{round(hrs, 1)} hrs", f"{e['shift_hours']}h", eff_days,
-                 target_pi, actual_pi])
-            for c_idx in range(1, 11):
-                c = ws_pi.cell(row=r_idx, column=c_idx)
-                c.font, c.alignment, c.border = reg_font, center, thin_border
-                if c_idx == 5:
-                    c.font = green_font if q_pct >= 98.0 else red_font
-                elif c_idx == 10:
-                    c.font = green_font if actual_pi >= target_pi else red_font
-            r_idx += 1
+    for row in rows:
+        if not row["total_units"] and not row["total_hours"]:
+            continue
+        quality = row["quality_pct"]
+        ws_pi.append([row["station"], row["formal_name"], row["total_units"], row["mistakes"],
+                      quality_label(quality), f"{row['total_hours']} hrs", f"{row['shift_hours']}h",
+                      row["effective_days"], row["target_pi"], row["pi"]])
+        for c in ws_pi[ws_pi.max_row]:
+            c.font, c.alignment, c.border = reg_font, center, thin_border
+            if c.column == 5 and quality is not None:
+                c.font = green_font if quality >= 98.0 else red_font
+            elif c.column == 10:
+                c.font = green_font if row["pi_met"] else red_font
 
     ws_tat = wb.create_sheet(title="TAT Compliance")
     ws_tat.append(
@@ -811,39 +813,17 @@ def export_excel():
         c = ws_tat.cell(row=1, column=col_idx)
         c.fill, c.font, c.alignment = emerald_fill, white_font, center
 
-    r_tat_idx = 2
-    for e in all_engineers:
-        u_clean = clean_username(e["username"])
-        fn, st = e["formal_name"], e["station_name"] or "Unassigned"
-        u_cals = df_cals[df_cals["cal_by_clean"] == u_clean] if not df_cals.empty else pd.DataFrame()
-        tot_units = len(u_cals)
-        cat_scores = {}
-        w_num, act_w = 0.0, 0.0
-        for cat in TAT_CATEGORIES:
-            k, w, lbl = cat["key"], cat["weight"], cat["label"].lower()
-            c_rows = u_cals[u_cals["category"].str.strip().str.upper() == k] if not u_cals.empty else pd.DataFrame()
-            if len(c_rows) > 0:
-                pct = int(round(((c_rows["tat_mos"] == 1).sum() / len(c_rows)) * 100.0))
-                cat_scores[lbl] = f"{pct}%"
-                w_num += pct * (w / 100.0)
-                act_w += (w / 100.0)
-            else:
-                cat_scores[lbl] = "N/A"
+    for row in rows:
+        if not row["total_units"]:
+            continue
+        scores = [row["tat_scores"][category["label"]]["val"] for category in TAT_CATEGORIES]
+        ws_tat.append([row["station"], row["formal_name"], row["total_units"], *scores, row["overall_tat_str"]])
+        for c in ws_tat[ws_tat.max_row]:
+            c.font, c.alignment, c.border = reg_font, center, thin_border
+            if c.column == 8 and row["overall_tat_val"] is not None:
+                c.font = green_font if row["overall_tat_val"] >= 90 else red_font
 
-        tat_val = int(round(w_num / act_w)) if act_w > 0 else None
-        tat_str = f"{tat_val}%" if tat_val is not None else "N/A"
-
-        if tot_units > 0:
-            ws_tat.append([st, fn, tot_units, cat_scores.get("ete", "N/A"), cat_scores.get("new", "N/A"),
-                           cat_scores.get("psc_ext", "N/A"), cat_scores.get("psc_int", "N/A"), tat_str])
-            for c_idx in range(1, 9):
-                c = ws_tat.cell(row=r_tat_idx, column=c_idx)
-                c.font, c.alignment, c.border = reg_font, center, thin_border
-                if c_idx == 8 and tat_val is not None:
-                    c.font = green_font if tat_val >= 90 else red_font
-            r_tat_idx += 1
-
-    if not show_working_hours(conn):
+    if not show_hours:
         # Remove the values, rather than merely hiding Excel columns.
         ws_pi.delete_cols(8)  # Equivalent days
         ws_pi.delete_cols(6)  # Working hours
@@ -853,12 +833,11 @@ def export_excel():
             max_len = max(len(str(cell.value or '')) for cell in col)
             sheet.column_dimensions[openpyxl.utils.get_column_letter(col[0].column)].width = max(max_len + 3, 12)
 
-    conn.close()
     excel_stream = io.BytesIO()
     wb.save(excel_stream)
     excel_stream.seek(0)
     return send_file(excel_stream, as_attachment=True,
-                     download_name=f"Performance_Report_{calendar.month_abbr[m]}_{y}.xlsx",
+                     download_name=f"Performance_Report_{calendar.month_abbr[m]}_{y}{station_suffix(station)}.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
@@ -1007,14 +986,14 @@ def export_station_calibrations(station_name):
             c.sender_dept as [Sender Dept], c.id as [Calibration ID]
         FROM calibrations c
         LEFT JOIN engineers e ON LOWER(TRIM(c.cal_by)) = LOWER(TRIM(e.username))
-        WHERE e.id IN (
-            SELECT engineer_id FROM engineer_station_history WHERE station_id = ?
-            UNION
-            SELECT id FROM engineers WHERE station_id = ?
-        )
+        WHERE COALESCE((
+            SELECT h.station_id FROM engineer_station_history h WHERE h.engineer_id=e.id
+            AND h.effective_year*100+h.effective_month <= c.cal_year*100+c.cal_month
+            ORDER BY h.effective_year DESC,h.effective_month DESC,h.id DESC LIMIT 1
+        ), e.station_id) = ?
         ORDER BY c.cal_date DESC, c.id DESC
     """
-    df_cals = pd.read_sql(query, conn, params=[st_id, st_id])
+    df_cals = pd.read_sql(query, conn, params=[st_id])
     df_cals = annotate_export(conn, df_cals)
     conn.close()
 
@@ -1338,7 +1317,7 @@ def calculate_quarterly_engine(conn, selected_quarter):
         vol = grp_m["units"]
         avg_mo = int(round(vol / float(num_months_in_period)))
         errs = grp_m["errors"]
-        qual = max(0.0, round(((vol - errs) / vol) * 100.0, 1)) if vol > 0 else 100.0
+        qual = quality_percent(vol, errs)
 
         quarterly_group_data.append({
             "group_name": grp,
@@ -1356,7 +1335,7 @@ def calculate_quarterly_engine(conn, selected_quarter):
             "qoq_err_str": qoq_err_str,
             "qoq_err_val": err_diff or 0,
             "quality": qual,
-            "quality_met": qual >= 98.0
+            "quality_met": qual is not None and qual >= 98.0
         })
 
     tot_pi_diff = round(cur_tot_pi - prev_tot_pi, 1) if (prev_tot_pi and prev_tot_pi > 0) else None
@@ -1381,8 +1360,8 @@ def calculate_quarterly_engine(conn, selected_quarter):
         "qoq_err_str": f"+{tot_err_diff}" if (tot_err_diff and tot_err_diff > 0) else (
             f"{tot_err_diff}" if (tot_err_diff and tot_err_diff < 0) else "(-)"),
         "qoq_err_val": tot_err_diff or 0,
-        "quality": max(0.0, round(((cur_tot_u - cur_tot_err) / cur_tot_u) * 100.0, 1)) if cur_tot_u > 0 else 100.0,
-        "quality_met": (cur_tot_u - cur_tot_err) / cur_tot_u >= 0.98 if cur_tot_u > 0 else True
+        "quality": quality_percent(cur_tot_u, cur_tot_err),
+        "quality_met": (cur_tot_u - cur_tot_err) / cur_tot_u >= 0.98 if cur_tot_u > 0 else False
     }
 
     return quarterly_group_data, overall_row, raw_calibrations_rows, raw_labor_rows, excluded_models, unmapped_models_in_quarter
@@ -1426,6 +1405,9 @@ def analytics():
 
     valid_keys = {q["key"] for q in available_quarters}
     req_quarter = request.args.get("quarter")
+    if not req_quarter and session.get("report_period"):
+        q, fy, _ = get_keysight_fiscal_info(*map(int, session["report_period"].split("-")))
+        req_quarter = f"{q} FY'{str(fy)[-2:]}"
     selected_quarter = req_quarter if (req_quarter and req_quarter in valid_keys) else available_quarters[0]["key"]
 
     active_engineers = conn.execute(
@@ -1514,7 +1496,7 @@ def analytics():
         r_cnt = len(df_rejs_all[(df_rejs_all["reject_year"] == cy) & (
                     df_rejs_all["reject_month"] == cm)]) if not df_rejs_all.empty else 0
         monthly_errors.append(r_cnt)
-        q_pct = max(0.0, round(((u_cnt - r_cnt) / u_cnt) * 100.0, 1)) if u_cnt > 0 else 100.0
+        q_pct = quality_percent(u_cnt, r_cnt)
         monthly_qualities.append(q_pct)
 
     quarterly_group_data, overall_row, _, _, excluded_models, unmapped_models_in_quarter = calculate_quarterly_engine(conn,
@@ -1675,7 +1657,7 @@ def export_quarterly_data():
             g["group_name"], g["supporting_stations"], g["volume"],
             g["avg_monthly_output"], g["pi"], g["qoq_pi_str"],
             f"{g['tat']}%", g["qoq_tat_str"], g["errors"],
-            g["qoq_err_str"], f"{g['quality']}%"
+            g["qoq_err_str"], quality_label(g['quality'])
         ])
         for c_i in range(1, 12):
             cell = ws_sum.cell(row=r_idx, column=c_i)
@@ -1686,7 +1668,7 @@ def export_quarterly_data():
         overall_row["group_name"], overall_row["supporting_stations"], overall_row["volume"],
         overall_row["avg_monthly_output"], overall_row["pi"], overall_row["qoq_pi_str"],
         f"{overall_row['tat']}%", overall_row["qoq_tat_str"], overall_row["errors"],
-        overall_row["qoq_err_str"], f"{overall_row['quality']}%"
+        overall_row["qoq_err_str"], quality_label(overall_row['quality'])
     ])
     for c_i in range(1, 12):
         cell = ws_sum.cell(row=r_idx, column=c_i)
@@ -1775,15 +1757,22 @@ def export_quarterly_pptx():
 @app.route("/export_pptx", strict_slashes=False)
 def export_pptx():
     conn = get_reporting_db()
-    req_period = request.args.get("period", "2026-08")
+    req_period = request.args.get("period", session.get("report_period", "2026-08"))
     try:
-        y, m = [int(x) for x in req_period.split("-")]
+        when = date.fromisoformat(req_period + "-01")
+        y, m = when.year, when.month
     except ValueError:
-        y, m = 2026, 8
-    ppt_stream = generate_monthly_deck(conn, y, m)
-    conn.close()
+        conn.close()
+        abort(400, "Choose a valid reporting month.")
+    station = request.args.get("station", "")
+    try:
+        ppt_stream = generate_monthly_deck(conn, y, m, station=station)
+        if ppt_stream is None:
+            abort(404, "No assessed slides for this station and month.")
+    finally:
+        conn.close()
     return send_file(ppt_stream, as_attachment=True,
-                     download_name=f"Cal_Lab_Output_Tracking_{calendar.month_abbr[m]}_{y}.pptx",
+                     download_name=f"Cal_Lab_Output_Tracking_{calendar.month_abbr[m]}_{y}{station_suffix(station)}.pptx",
                      mimetype="application/vnd.openxmlformats-officedocument.presentationml.presentation")
 
 
@@ -1791,7 +1780,7 @@ def export_pptx():
 def history():
     session.setdefault('tat_rule_token', secrets.token_urlsafe(32))
     conn = get_reporting_db()
-    mode = request.args.get("mode", "engineer")
+    mode = request.args.get("mode", "station" if session.get("report_station") else "engineer")
     show_resigned = request.args.get("show_resigned") == "1"
     today = date.today()
 
@@ -1909,7 +1898,7 @@ def history():
                     (df_mistakes_all["engineer_id"] == selected_eng["id"]) & (df_mistakes_all["year"] == yr) & (
                                 df_mistakes_all["month"] == mo)]
                 mistakes = int(m_rows["mistakes"].values[0]) if not m_rows.empty else 0
-                quality = max(0.0, round(((units - mistakes) / units) * 100.0, 1)) if units > 0 else 100.0
+                quality = quality_percent(units, mistakes)
 
                 cat_scores, cat_numeric = {}, {}
                 w_num, act_w = 0.0, 0.0
@@ -1997,7 +1986,7 @@ def history():
 
         distinct_years = sorted(list({r["year"] for r in ledger}), reverse=True)
         avg_pi = round(pi_sum / valid_cnt, 1) if valid_cnt > 0 else 0.0
-        avg_quality = max(0.0, round(((tot_u - tot_m) / tot_u) * 100.0, 1)) if tot_u > 0 else 100.0
+        avg_quality = quality_percent(tot_u, tot_m)
         avg_tat = round(tat_sum / tat_cnt, 1) if tat_cnt > 0 else 0.0
         active_ledger = [r for r in ledger if r["units"] > 0 or r["hours"] > 0]
         pi_met_cnt = sum(1 for r in active_ledger if r["pi_met"])
@@ -2038,7 +2027,7 @@ def history():
         sim_history_json = json.dumps(sim_history)
 
     else:
-        target_name = request.args.get("target")
+        target_name = request.args.get("target", session.get("report_station"))
         selected_st = target_name if (target_name and target_name in valid_station_names) else (
             valid_station_names[0] if valid_station_names else "Signal Analyzer")
         st_obj = next((s for s in stations if s["name"] == selected_st), None)
@@ -2148,7 +2137,7 @@ def history():
                     (df_mistakes_all["engineer_id"] == e["id"]) & (df_mistakes_all["year"] == yr) & (
                                 df_mistakes_all["month"] == mo)]
                 mistakes = int(m_rows["mistakes"].values[0]) if not m_rows.empty else 0
-                quality = max(0.0, round(((units - mistakes) / units) * 100.0, 1)) if units > 0 else 100.0
+                quality = quality_percent(units, mistakes)
 
                 w_num, act_w = 0.0, 0.0
                 p_met_units, p_tat_units = 0, 0
@@ -2198,7 +2187,7 @@ def history():
                     "peers": month_peers
                 })
 
-        st_avg_quality = max(0.0, round(((tot_u - tot_m) / tot_u) * 100.0, 1)) if tot_u > 0 else 100.0
+        st_avg_quality = quality_percent(tot_u, tot_m)
         st_avg_tat = round(sum(tat_vals_all) / len(tat_vals_all), 1) if tat_vals_all else 0.0
         lifetime = {
             "total_units": tot_u,
@@ -2260,11 +2249,9 @@ def update_tat_exception():
                             show_resigned=request.form.get('show_resigned', '0')))
 
 
-def _clear_pending_uploads():
-    for fname in ["pending_cal.xlsx", "pending_att.xlsx", "pending_rej.xlsx"]:
-        fpath = os.path.join(TEMP_UPLOAD_DIR, fname)
-        if os.path.exists(fpath):
-            os.remove(fpath)
+def import_periods(dates):
+    months = sorted({(d.year, d.month) for d in dates})
+    return ", ".join(f"{calendar.month_name[m]} {y}" for y, m in months)
 
 
 @app.route("/upload", strict_slashes=False)
@@ -2282,7 +2269,8 @@ def upload_inspect():
         flash("Please select at least one file to inspect.", "warning")
         return redirect(url_for("upload"))
 
-    _clear_pending_uploads()
+    token = secrets.token_hex(16)
+    kinds = []
 
     conn = get_db()
     try:
@@ -2297,7 +2285,8 @@ def upload_inspect():
                            conn.execute("SELECT username FROM ignored_technicians").fetchall()}
 
         if has_cal:
-            cal_path = os.path.join(TEMP_UPLOAD_DIR, "pending_cal.xlsx")
+            kinds.append("cal")
+            cal_path = import_previews.path(TEMP_UPLOAD_DIR, token, "cal")
             cal_file.save(cal_path)
             df_cal = pd.read_excel(cal_path)
             cols = {str(c).strip().lower(): c for c in df_cal.columns}
@@ -2325,8 +2314,7 @@ def upload_inspect():
                 raise ValueError(
                     f"Calibration file '{cal_file.filename}' has no valid rows with Failed Date or CalDate.")
 
-            latest_date = df_cal["_effective_date"].max()
-            period_label = f"{calendar.month_name[latest_date.month]} {latest_date.year}"
+            period_label = import_periods(df_cal["_effective_date"])
 
             matched_units, muted_units, muted_count, unmapped_units = 0, 0, 0, 0
             matched_users, unmapped_techs = set(), []
@@ -2358,7 +2346,8 @@ def upload_inspect():
             }
 
         if has_att:
-            att_path = os.path.join(TEMP_UPLOAD_DIR, "pending_att.xlsx")
+            kinds.append("att")
+            att_path = import_previews.path(TEMP_UPLOAD_DIR, token, "att")
             att_file.save(att_path)
             with open(att_path, "rb") as f:
                 header_idx, year, month = find_attendance_header_and_period(f)
@@ -2383,7 +2372,8 @@ def upload_inspect():
                            "missing_roster_names": missing_roster_names}
 
         if has_rej:
-            rej_path = os.path.join(TEMP_UPLOAD_DIR, "pending_rej.xlsx")
+            kinds.append("rej")
+            rej_path = import_previews.path(TEMP_UPLOAD_DIR, token, "rej")
             rej_file.save(rej_path)
             df_rej = pd.read_excel(rej_path)
             cols = {str(c).strip().lower(): c for c in df_rej.columns}
@@ -2401,26 +2391,30 @@ def upload_inspect():
             df_rej[date_col] = pd.to_datetime(df_rej[date_col], errors="coerce")
             df_rej = df_rej.dropna(subset=[date_col])
 
+            # An approved-only month also replaces prior errors for that month.
+            rejection_periods = import_periods(df_rej[date_col])
+            if not rejection_periods:
+                raise ValueError("No valid rejection report dates found.")
             if status_col and status_col in df_rej.columns:
                 df_rej = df_rej[df_rej[status_col].astype(str).str.strip().str.lower() == "rejected"]
             if action_col and action_col in df_rej.columns:
                 df_rej = df_rej[~df_rej[action_col].astype(str).str.lower().str.contains("wrong reject")]
 
-            latest_date = df_rej[date_col].max() if not df_rej.empty else None
             rej_summary = {
-                "filename": rej_file.filename,
-                "period_label": f"{calendar.month_name[latest_date.month]} {latest_date.year}" if latest_date is not None else "N/A",
+                "filename": rej_file.filename, "period_label": rejection_periods,
                 "total_errors": len(df_rej),
                 "affected_users": df_rej[cal_by_col].astype(
                     str).str.strip().str.lower().nunique() if not df_rej.empty else 0
             }
 
-        return render_template(
-            "preflight.html", cal_summary=cal_summary, att_summary=att_summary,
+        page = render_template(
+            "preflight.html", preview_token=token, cal_summary=cal_summary, att_summary=att_summary,
             rej_summary=rej_summary, unmapped_models=unmapped_models, existing_groups=existing_groups
         )
+        import_previews.remember(conn, TEMP_UPLOAD_DIR, token, kinds, unmapped_models)
+        return page
     except Exception as e:
-        _clear_pending_uploads()
+        import_previews.cleanup(TEMP_UPLOAD_DIR, token)
         flash(f"❌ Upload inspection failed: {e}", "danger")
         return redirect(url_for("upload"))
     finally:
@@ -2430,11 +2424,16 @@ def upload_inspect():
 @app.route("/upload/confirm", methods=["POST"])
 def upload_confirm():
     conn = get_db()
+    token = request.form.get("preview_token", "")
+    manifest = None
     committed_items = []
     try:
         # Model mappings and every selected file must succeed together.
-        conn.execute("BEGIN")
+        manifest = import_previews.claim(conn, token)
+        streams = import_previews.verified_files(TEMP_UPLOAD_DIR, token, manifest)
         assigned_models = request.form.getlist("new_model_id")
+        if not set(assigned_models).issubset(manifest["models"]):
+            raise ValueError("Model selection does not match this preview.")
         for m in assigned_models:
             group_val = request.form.get(f"group_for_{m}", "").strip()
             custom_group = request.form.get(f"custom_group_for_{m}", "").strip()
@@ -2445,31 +2444,28 @@ def upload_confirm():
                     (m.strip().upper(), final_group.strip()))
 
         imports = [
-            ("pending_cal.xlsx", ingest_calibrations, "Calibrations"),
-            ("pending_att.xlsx", ingest_attendance, "Attendance"),
-            ("pending_rej.xlsx", ingest_rejections, "Outgoing Inspection Errors"),
+            ("cal", ingest_calibrations, "Calibrations"),
+            ("att", ingest_attendance, "Attendance"),
+            ("rej", ingest_rejections, "Outgoing Inspection Errors"),
         ]
-        for filename, importer, label in imports:
-            path = os.path.join(TEMP_UPLOAD_DIR, filename)
-            if os.path.exists(path):
-                with open(path, "rb") as f:
-                    importer(f, conn=conn)
+        for kind, importer, label in imports:
+            if kind in streams:
+                importer(streams[kind], conn=conn)
                 committed_items.append(label)
-        if not committed_items:
-            conn.rollback()
-            flash("No pending files to import. Please upload your files again.", "warning")
-            return redirect(url_for("upload"))
+        # Other sessions must inspect again after a replacement.
+        conn.execute("UPDATE import_previews SET expires=0")
         conn.commit()
     except Exception as e:
         conn.rollback()
+        if manifest is not None:
+            with conn:
+                conn.execute("DELETE FROM import_previews WHERE token=?", (token,))
         flash(f"Import failed; no changes were saved: {e}. Please upload your files again.", "danger")
         return redirect(url_for("upload"))
     finally:
         conn.close()
-        try:
-            _clear_pending_uploads()
-        except OSError:
-            app.logger.exception("Could not remove pending upload files")
+        if manifest is not None:
+            import_previews.cleanup(TEMP_UPLOAD_DIR, token)
 
     flash(f"Success! {' and '.join(committed_items)} committed to database.", "success")
     return redirect(url_for("dashboard"))
@@ -2477,8 +2473,17 @@ def upload_confirm():
 
 @app.route("/upload/cancel", methods=["POST"], strict_slashes=False)
 def upload_cancel():
-    _clear_pending_uploads()
-    flash("Upload inspection cancelled.", "info")
+    token = request.args.get("preview_token", "")
+    conn = get_db()
+    try:
+        with conn:
+            import_previews.claim(conn, token)
+        import_previews.cleanup(TEMP_UPLOAD_DIR, token)
+        flash("Upload inspection cancelled.", "info")
+    except ValueError as exc:
+        flash(str(exc), "warning")
+    finally:
+        conn.close()
     return redirect(url_for("upload"))
 
 
@@ -2727,6 +2732,7 @@ def github_deploy():
     return "Code pulled and web app reloaded successfully!", 200
 
 
+report_corrections.register(app, get_db, get_reporting_db, is_working_day_status)
 register_team_workspace(app, get_db)
 register_targets(app, get_db)
 register_incentives(app, get_db, monthly_dashboard_context, resolve_engineer_station, is_working_day_status)

@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="report-page-heading">
+    <h1>Correction history</h1>
+    <p>Review changes to daily output and assessed mistakes. Later imports and corrections can supersede these counts.</p>
+</div>
+<form class="desktop-toolbar" method="get">
+    <div class="d-flex gap-3 align-items-center">
+        <label for="auditMonth" class="eyebrow">Month</label>
+        <input id="auditMonth" class="form-control w-auto" type="month" name="period" value="{{ period }}">
+        <label for="auditAE" class="eyebrow">AE</label>
+        <select id="auditAE" name="eid" class="form-select w-auto">
+            <option value="">All AEs</option>
+            {% for person in people %}<option value="{{ person.id }}" {{ 'selected' if eid==person.id }}>{{ person.formal_name }}</option>{% endfor %}
+        </select>
+        <button class="btn btn-primary" type="submit">Apply</button>
+        <a href="{{ url_for('correction_history') }}">Clear</a>
+    </div>
+    <a href="{{ url_for('dashboard') }}" class="btn btn-outline-secondary">Dashboard</a>
+</form>
+<div class="card">
+    <div class="table-responsive report-table-scroll">
+        <table class="table table-hover align-middle mb-0 audit-table">
+            <thead><tr><th>Recorded (UTC)</th><th>AE / reporting date</th><th>Correction</th><th>Before → after</th><th>Reason and evidence</th></tr></thead>
+            <tbody>
+            {% for row in rows %}
+            <tr>
+                <td><time>{{ row.created_at }}</time><div class="small text-muted">{{ row.actor }}</div></td>
+                <td><strong>{{ row.formal_name or 'Former AE' }}</strong><div class="small text-muted">{{ row.period }}{% if row.day %}-{{ '%02d'|format(row.day) }}{% endif %}</div></td>
+                <td>{{ row.kind }}</td>
+                <td>{{ row.previous_count if row.previous_count is not none else 'Pending' }} → <strong>{{ row.new_count }}</strong></td>
+                <td>{{ row.reason }}
+                {% if row.kind == 'Output' %}
+                    <details class="small mt-1"><summary class="text-primary">Source units ({{ row.changes|length }})</summary>
+                    {% for u in row.changes %}<div class="mt-1">{{ 'Excluded' if u.included else 'Restored' }} · Day {{ u.cal_day }} · #{{ u.id }} · {{ u.model_id or '—' }} {{ u.serial_no or '' }} · Service {{ u.service_id or '—' }} · Imported MOS {{ u.mos }}</div>{% endfor %}
+                    </details>
+                {% elif row.kind == 'Quality' %}
+                    <div class="small text-muted">Source count {{ row.changes.assessed_source }} · {{ row.changes.output }} assessed units</div>
+                {% else %}
+                    <div class="small text-muted">Monthly total {{ row.changes.source_total }} · {{ row.changes.dated_count }} dated rejections</div>
+                {% endif %}</td>
+            </tr>
+            {% else %}
+                <tr><td colspan="5" class="text-center text-muted p-5">No corrections recorded for these filters.</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,202 @@
+import io
+import re
+from pathlib import Path
+from unittest.mock import patch
+
+import openpyxl
+import pandas as pd
+from pptx import Presentation
+
+import test_regressions
+
+
+class MonthlyReviewTests(test_regressions.RegressionTests):
+    def setUp(self):
+        super().setUp()
+        with self.connection() as conn:
+            conn.execute("INSERT OR IGNORE INTO staff_roles VALUES (1,'AE')")
+
+    def cell(self, kind='output', day=1, month=11, **extra):
+        return dict(type=kind, engineer_id=1, year=2026, month=month, day=day, **extra)
+
+    def preview(self, **kwargs):
+        response = self.client.post('/api/corrections/preview', json=self.cell(**kwargs))
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json
+
+    def save(self, state, **values):
+        data = {k: state[k] for k in ('type','engineer_id','year','month','day','version')}
+        data.update(reason='Checked original evidence')
+        data.update(values)
+        return self.client.post('/api/update_cell', json=data)
+
+    def test_shifted_output_exclusion_restore_and_stale_review(self):
+        with self.connection() as conn:
+            conn.execute("UPDATE calibrations SET cal_day=2,cal_date='2026-11-02' WHERE cal_month=11")
+        original = self.snapshot()
+        raw = self.cell(value=3, username='test.ae')
+        self.assertIn(self.client.post('/api/update_cell', json=raw).status_code, (400,409))
+        state = self.preview()
+        self.assertEqual([u['cal_day'] for u in state['units']], [2]*4)
+        self.assertEqual(self.preview(day=2)['units'], [])
+        ids = [u['id'] for u in state['units']]
+        self.assertEqual(self.save(state, included=ids[:3], reason=' ').status_code, 400)
+        self.assertEqual(self.save(state, included=[99999]).status_code, 400)
+        self.assertEqual(self.save(state, included=ids[:3]).status_code, 200)
+        self.assertEqual(self.save(state, included=ids[:2]).status_code, 409)
+        ae = self.web.monthly_dashboard_context('2026-11')['summary'][0]
+        self.assertEqual((ae['total_units'],ae['daily_output'][0]['val'],ae['pi'],ae['overall_tat_val']), (3,'3',2.4,100))
+        self.assertEqual(self.history_context(mode='engineer',target=1)['ledger'][0]['units'], 3)
+        self.assertEqual(self.sheet('/export_incentives?period=2026-11').cell(2,5).value, 3)
+        self.assertEqual(self.sheet('/export_excel?period=2026-11').cell(2,3).value, 3)
+        detail = list(self.sheet('/export_station_calibrations/PNA').values)
+        self.assertEqual(len(detail),5)
+        self.assertEqual([row[detail[0].index('Output correction')] for row in detail[1:]].count('Excluded'),1)
+        self.assertIn('>Corrected</a>',self.client.get('/?period=2026-11').text)
+        self.assertEqual(self.save(self.preview(), included=ids).status_code, 200)
+        self.assertNotIn('>Corrected</a>',self.client.get('/?period=2026-11').text)
+        self.assertEqual(self.preview()['count'], 4)
+        self.assertEqual(self.snapshot(), original)
+        audit = self.client.get('/corrections?period=2026-11&eid=1').text
+        for label in ['test.owner','Excluded','Restored','Checked original evidence','Day 2']:
+            self.assertIn(label, audit)
+        self.assertNotIn('Checked original evidence', self.client.get('/corrections?period=2026-10').text)
+
+    def test_first_work_day_groups_earlier_output_and_rejects_changed_attendance(self):
+        with self.connection() as conn:
+            conn.execute("UPDATE attendance SET day=3 WHERE month=11")
+        state = self.preview(day=3)
+        self.assertEqual(state['count'],4)
+        self.assertEqual(self.preview(day=1)['destination'],3)
+        with self.connection() as conn:
+            conn.execute("UPDATE attendance SET day=1 WHERE month=11")
+        self.assertEqual(self.save(state,included=[]).status_code,409)
+
+    def test_manual_quality_is_audited_and_reversible(self):
+        before = self.snapshot()
+        state = self.preview(kind='quality')
+        for bad in [-1,5,1.9,None,0]:
+            self.assertEqual(self.save(state, value=bad).status_code,400)
+        self.assertEqual(self.save(state, value=1).status_code,200)
+        self.assertEqual(self.web.monthly_dashboard_context('2026-11')['summary'][0]['quality_pct'],75)
+        self.assertEqual(self.sheet('/export_incentives?period=2026-11').cell(2,6).value,1)
+        self.assertEqual(self.sheet('/export_excel?period=2026-11').cell(2,5).value,'75.0%')
+        self.assertIn('Source count 0', self.client.get('/corrections').text)
+        self.assertEqual(self.save(self.preview(kind='quality'),value=0).status_code,200)
+        self.assertEqual(self.snapshot(),before)
+        self.assertEqual(self.preview(kind='quality')['count'],0)
+
+    def test_replacing_sources_retires_overrides_but_retains_audit(self):
+        self.save(self.preview(kind='quality'),value=2)
+        self.save(self.preview(),included=[])
+        token = self.inspect_uploads()
+        self.client.post('/upload/confirm', data={'preview_token':token})
+        self.assertEqual(self.preview(kind='quality')['count'],1)
+        self.assertEqual(self.preview()['count'],1)
+        with self.connection() as conn:
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM output_exclusions').fetchone()[0],0)
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM report_corrections').fetchone()[0],2)
+
+    def sheet(self, url):
+        response = self.client.get(url)
+        self.assertEqual(response.status_code,200)
+        return openpyxl.load_workbook(io.BytesIO(response.data)).active
+
+    def test_quality_is_unassessed_for_zero_output(self):
+        with self.connection() as conn:
+            conn.execute('DELETE FROM calibrations WHERE cal_month=11')
+        self.assertIsNone(self.web.monthly_dashboard_context('2026-11')['summary'][0]['quality_pct'])
+        self.assertIsNone(self.history_context(mode='engineer',target=1)['ledger'][0]['quality'])
+        self.assertEqual(self.sheet('/export_excel?period=2026-11').cell(2,5).value,'N/A')
+        for page in ['/?period=2026-11','/history?mode=engineer&target=1','/history?mode=station&target=PNA','/analytics']:
+            response = self.client.get(page)
+            self.assertEqual(response.status_code,200)
+            self.assertNotIn('None%', response.text)
+
+    def test_scope_uses_historical_station_and_persists_to_other_reports(self):
+        with self.connection() as conn:
+            conn.execute("INSERT INTO engineers(id,formal_name,username,station_id,shift_hours,activation_date) VALUES(2,'Another AE','another',?,8,'2026-10-01')",(self.station_b,))
+            conn.execute("INSERT INTO attendance(formal_name,day,month,year,raw_status,capped_hours) VALUES('Another AE',1,10,2026,'8',8)")
+            conn.execute("INSERT INTO calibrations(cal_by,cal_day,cal_month,cal_year,category,mos) VALUES('another',1,10,2026,'CRD_NEW',1)")
+        query = '?period=2026-10&station=Signal+Analyzer'
+        html = self.client.get('/'+query).text
+        self.assertIn('Station output',html)
+        self.assertIn('1/1 AE (',html)
+        self.assertNotIn('Another AE',html)
+        self.assertIn('Station slides',html)
+        self.assertIn('Station output',self.client.get('/').text)
+        self.assertIn('Signal Analyzer',self.client.get('/incentives').text)
+        self.assertNotIn('Another AE',self.client.get('/incentives').text)
+        self.assertIn('Signal Analyzer Station',self.client.get('/history').text)
+        ws = self.sheet('/export_excel'+query)
+        self.assertEqual((ws.max_row,ws.cell(2,1).value,ws.cell(2,3).value),(2,'Signal Analyzer',4))
+        deck = Presentation(io.BytesIO(self.client.get('/export_pptx'+query).data))
+        self.assertEqual(len(deck.slides),2)
+        text = ' '.join(shape.text for slide in deck.slides for shape in slide.shapes if shape.has_text_frame)
+        self.assertIn('SIGNAL ANALYZER',text)
+        self.assertNotIn('PNA',text)
+        self.assertIn('Another AE', self.client.get('/?station=').text)
+        self.assertEqual(self.client.get('/export_excel?period=2026-11&station=NoSuchStation').status_code,404)
+
+    def test_training_scope_does_not_change_assessed_totals(self):
+        trainees = [dict(id=i, name=name, station=station, units=5, hours=20,
+                         intervals=[], active_from=[], new_hire=True) for i,name,station in
+                    [(2,'Learner A','Signal Analyzer'),(3,'Learner B','PNA')]]
+        with patch.object(self.web,'dashboard_training',return_value=trainees):
+            html = self.client.get('/?period=2026-11&station=PNA').text
+            self.assertIn('Learner B',html)
+            self.assertNotIn('Learner A',html)
+            self.assertIn('1/1 AE (',html)
+            html = self.client.get('/?station=Signal+Analyzer').text
+            self.assertIn('Learner A',html)
+            self.assertNotIn('Learner B',html)
+            self.assertNotIn('/export_pptx?',html)
+
+    def inspect_cal(self, day):
+        stream = io.BytesIO()
+        pd.DataFrame([dict(CalBy='test.ae',CalDate=f'2026-11-{day:02d}',Category='CRD_NEW',MOS=0)]).to_excel(stream,index=False)
+        stream.seek(0)
+        response = self.client.post('/upload/inspect',data={'calibration_file':(stream,'cal.xlsx')})
+        self.assertEqual(response.status_code,200)
+        return re.search(r'name="preview_token" value="(\w+)"',response.text)[1]
+
+    def test_stale_cancel_confirm_replay_and_tamper(self):
+        before = self.snapshot()
+        old = self.inspect_cal(5)
+        new = self.inspect_cal(7)
+        self.client.post('/upload/cancel?preview_token='+old)
+        self.client.post('/upload/confirm', data={'preview_token':old})
+        self.assertEqual(before,self.snapshot())
+        response = self.client.post('/upload/confirm',data={'preview_token':new})
+        self.assertEqual(response.location,'/')
+        with self.connection() as conn:
+            self.assertEqual(conn.execute('SELECT cal_day FROM calibrations WHERE cal_month=11').fetchall(),[(7,)])
+        self.assertEqual(self.client.post('/upload/confirm',data={'preview_token':new}).location,'/upload')
+        before = self.snapshot()
+        token = self.inspect_cal(9)
+        Path(self.tmp.name,f'preview-{token}-cal.xlsx').write_bytes(b'changed')
+        self.assertEqual(self.client.post('/upload/confirm',data={'preview_token':token}).location,'/upload')
+        self.assertEqual(before,self.snapshot())
+
+    def test_preview_discloses_all_months_even_with_no_rejections(self):
+        stream = io.BytesIO()
+        pd.DataFrame([{'Approved/Reject Date': f'2026-{month}-02', 'Status':'Approved', 'CalBy':'test.ae'}
+                      for month in (10,11)]).to_excel(stream,index=False)
+        stream.seek(0)
+        response = self.client.post('/upload/inspect',data={'rejection_file':(stream,'rej.xlsx')})
+        self.assertEqual(response.status_code,200)
+        self.assertIn('October 2026, November 2026',response.text)
+
+    def test_preview_is_bound_to_session_and_expires(self):
+        token = self.inspect_cal(6)
+        before = self.snapshot()
+        with self.connection() as conn:
+            conn.execute("UPDATE import_previews SET owner='other'")
+        self.assertEqual(self.client.post('/upload/confirm',data={'preview_token':token}).location,'/upload')
+        with self.connection() as conn:
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM import_previews').fetchone()[0],1)
+        token = self.inspect_cal(9)
+        with self.connection() as conn:
+            conn.execute('UPDATE import_previews SET expires=0')
+        self.assertEqual(self.client.post('/upload/confirm',data={'preview_token':token}).location,'/upload')
+        self.assertEqual(before,self.snapshot())

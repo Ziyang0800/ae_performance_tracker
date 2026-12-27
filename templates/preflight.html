@@ -15,10 +15,11 @@
             <li aria-current="step">2. Review periods</li><li>3. Resolve matches below</li><li>4. Confirm import</li>
         </ol>
         <div class="alert alert-warning py-2 small mb-4" role="note">
-            <strong>Replacement notice:</strong> Saving will replace existing records for every month present in the selected files. Check the full date range in your source files; a period badge may show only the latest month. Finish or cancel this review before starting another import.
+            <strong>Replacement notice:</strong> Saving will replace existing records for every month present in the selected files. Check the months below. Replacing a month can retire previous corrections. This preview expires after one hour or when you inspect another batch.
         </div>
 
         <form method="POST" action="/upload/confirm" id="confirmUploadForm">
+            <input type="hidden" name="preview_token" value="{{ preview_token }}">
             <div class="import-review-heading"><h2>Review & resolve</h2><p>Check each detected period and resolve the matching issues shown below. Then confirm the import.</p></div>
             <!-- 1. CALIBRATIONS INSPECTION CARD -->
             {% if cal_summary %}
@@ -205,7 +206,7 @@
 
             <!-- 4. ACTIONS BAR -->
             <div class="card shadow-sm p-3 bg-white border-0 d-flex flex-row justify-content-between align-items-center import-actions import-review-actions">
-                <button type="button" data-post-action="/upload/cancel" class="btn btn-outline-secondary px-4 fw-bold">
+                <button type="button" data-post-action="{{ url_for('upload_cancel', preview_token=preview_token) }}" class="btn btn-outline-secondary px-4 fw-bold">
                     Cancel Import
                 </button>
                 <button type="submit" id="confirmCommitBtn" class="btn btn-success px-5 fw-bold shadow-sm">

@@ -139,3 +139,20 @@ body:not([data-page="team"]) .card.shadow-sm { box-shadow: 0 2px 8px #17355906 !
 .incentive-table th,.incentive-table td{padding:16px 12px;text-align:center;white-space:nowrap}.incentive-table th:first-child,.incentive-table td:first-child,.incentive-table th:last-child,.incentive-table td:last-child{text-align:left;white-space:normal;min-width:180px}.incentive-table thead th{background:#edf3fa;color:#284b70;font-size:.82rem}.incentive-table td:last-child{min-width:240px}
 
 .tat-unit-review{max-height:520px}.tat-unit-review thead th{position:sticky;top:0;z-index:1;background:#edf3fa;color:#25486e}.tat-unit-review td,.tat-unit-review th{padding:14px 12px;font-size:.85rem}.tat-unit-review select{min-width:185px}
+
+.dashboard-toolbar { flex-wrap: wrap; }
+.station-card .station-name { color: #334c66; overflow-wrap: anywhere; line-height: 1.35; }
+.station-card .badge { white-space: nowrap; }
+.station-card:focus-visible { outline: 2px solid #0d6efd; outline-offset: 3px; }
+.dashboard-toolbar .page-actions { flex-shrink: 0; }
+.dashboard-toolbar .report-station { width: clamp(150px, 16vw, 265px); }
+.review-count { background: transparent; border: 0; border-bottom: 1px dashed currentColor; font: inherit; color: #175d9f; padding: 0 5px; }
+.review-count:hover, .review-count:focus-visible { background: #eaf3fd; border-radius: 4px; }
+.source-units:not(:empty) { border: 1px solid var(--workspace-border); border-radius: 8px; overflow-y: auto; max-height: 35vh; }
+.source-units label { display: flex; align-items: center; gap: 12px; padding: 10px 14px; cursor: pointer; font-size: .88rem; overflow-wrap: anywhere; }
+.source-units label + label { border-top: 1px solid #ebeff4; }
+.source-units label:hover, .source-units label:focus-within { background: #eef6ff; }
+.source-units label:has(:not(:checked).form-check-input) { background: #fff5e8; }
+.source-units small { display: block; color: #586d84; }
+.audit-table :is(td,th):not(:last-child) { white-space: nowrap; }
+.audit-table td:last-child { width: 40%; overflow-wrap: anywhere; }

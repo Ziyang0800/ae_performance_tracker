@@ -5,6 +5,7 @@ import secrets
 from datetime import date
 from flask import request, session, jsonify
 import staff_lifecycle as life
+from report_corrections import record
 from pi_targets import value_at, station_target
 from staff_visibility import employment_timeline
 
@@ -194,6 +195,11 @@ def apply_change(conn, data):
             raise ValueError('Enter a whole number of assessed mistakes.')
         if count<0 or count>r['source_total'] or not str(entry.get('note','')).strip():
             raise ValueError('Reviewed mistakes must be between zero and the source total; include a review reason.')
+        key = (r['engineer_id'], r['year'], r['month'])
+        previous = conn.execute('SELECT assessed_mistakes FROM staff_quality_reviews WHERE engineer_id=? AND year=? AND month=?', key).fetchone()
+        conn.execute('DELETE FROM quality_overrides WHERE engineer_id=? AND year=? AND month=?', key)
+        record(conn, *key, None, 'Quality review', previous[0] if previous else None, count,
+               entry['note'], dict(source_total=r['source_total'], dated_count=r['dated_count']))
         conn.execute('INSERT INTO staff_quality_reviews(engineer_id,year,month,assessed_mistakes,source_hash,note) VALUES (?,?,?,?,?,?) ON CONFLICT(engineer_id,year,month) DO UPDATE SET assessed_mistakes=excluded.assessed_mistakes,source_hash=excluded.source_hash,note=excluded.note,reviewed_at=CURRENT_TIMESTAMP',(r['engineer_id'],r['year'],r['month'],count,r['source_hash'],entry['note']))
         conn.execute('INSERT INTO staff_quality_review_audit(engineer_id,year,month,assessed_mistakes,source_hash,note) VALUES (?,?,?,?,?,?)', (r['engineer_id'],r['year'],r['month'],count,r['source_hash'],entry['note']))
     return eid, life.quality_reviews_needed(conn)

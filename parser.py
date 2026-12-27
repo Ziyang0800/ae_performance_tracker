@@ -300,6 +300,8 @@ def ingest_rejections(file_stream, conn=None):
         for y, m in unique_periods:
             cur.execute("DELETE FROM rejection_logs WHERE reject_year = ? AND reject_month = ?", (int(y), int(m)))
             cur.execute("DELETE FROM quality_logs WHERE year = ? AND month = ?", (int(y), int(m)))
+            cur.execute("DELETE FROM quality_overrides WHERE year = ? AND month = ?", (int(y), int(m)))
+            cur.execute("DELETE FROM staff_quality_reviews WHERE year = ? AND month = ?", (int(y), int(m)))
 
         muted_users = {r[0].strip().lower() for r in cur.execute("SELECT username FROM ignored_technicians").fetchall()}
 

@@ -1,6 +1,8 @@
 import importlib
 from contextlib import closing, contextmanager
 import json
+import io
+import re
 from pathlib import Path
 import random
 import shutil
@@ -97,11 +99,19 @@ class RegressionTests(unittest.TestCase):
                     for table in ('calibrations', 'attendance', 'quality_logs', 'rejection_logs', 'model_groups')}
 
     def write_uploads(self):
-        pd.DataFrame([{'CalBy': 'test.ae', 'CalDate': '2026-11-02', 'Failed Date': '2026-11-03', 'Category': 'CRD_ETE', 'MOS': 1}]).to_excel(Path(self.tmp.name) / 'pending_cal.xlsx', index=False)
+        pd.DataFrame([{'CalBy': 'test.ae', 'CalDate': '2026-11-02', 'Failed Date': '2026-11-03', 'Category': 'CRD_ETE', 'MOS': 1, 'ModelID': 'MODEL-X'}]).to_excel(Path(self.tmp.name) / 'pending_cal.xlsx', index=False)
         with pd.ExcelWriter(Path(self.tmp.name) / 'pending_att.xlsx') as writer:
             pd.DataFrame([['2026-11-01']]).to_excel(writer, header=False, index=False)
             pd.DataFrame([{'Emp Code': 1, 'Name': 'Test Engineer', '1': 8}]).to_excel(writer, startrow=2, index=False)
         pd.DataFrame([{'CalBy': 'test.ae', 'Approved/Reject Date': '2026-11-03', 'Status': 'Rejected', 'Failure Reason': 'Test'}]).to_excel(Path(self.tmp.name) / 'pending_rej.xlsx', index=False)
+
+    def inspect_uploads(self):
+        self.write_uploads()
+        data = {key + '_file': (io.BytesIO((Path(self.tmp.name) / f'pending_{kind}.xlsx').read_bytes()), f'{kind}.xlsx')
+                for key, kind in [('calibration','cal'), ('attendance','att'), ('rejection','rej')]}
+        response = self.client.post('/upload/inspect', data=data)
+        self.assertEqual(response.status_code, 200)
+        return re.search(r'name="preview_token" value="(\w+)"', response.text)[1]
 
     def test_engineer_months_and_simulation_are_unique(self):
         ctx = self.history_context(mode='engineer', target=1)
@@ -134,8 +144,8 @@ class RegressionTests(unittest.TestCase):
         self.assertEqual(month['station_pi'], 3.2)  # 4 / (10 / 8), not 4 / 1
 
     def test_combined_import_success_commits_all_files_and_mappings(self):
-        self.write_uploads()
-        response = self.client.post('/upload/confirm', data={'new_model_id': 'MODEL-X', 'group_for_MODEL-X': 'CSG'})
+        token = self.inspect_uploads()
+        response = self.client.post('/upload/confirm', data={'preview_token':token, 'new_model_id': 'MODEL-X', 'group_for_MODEL-X': 'CSG'})
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.location, '/')
         with self.connection() as conn:
@@ -144,10 +154,10 @@ class RegressionTests(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT capped_hours FROM attendance WHERE month=11").fetchone()[0], 8)
             self.assertEqual(conn.execute("SELECT mistakes FROM quality_logs WHERE month=11").fetchone()[0], 1)
             self.assertEqual(conn.execute("SELECT group_name FROM model_groups WHERE model_id='MODEL-X'").fetchone()[0], 'CSG')
-        self.assertFalse(list(Path(self.tmp.name).glob('pending_*.xlsx')))
+        self.assertFalse(list(Path(self.tmp.name).glob('preview-*.xlsx')))
 
     def test_combined_import_failure_rolls_back_every_file_and_mapping(self):
-        self.write_uploads()
+        token = self.inspect_uploads()
         before = self.snapshot()
         original = self.web.ingest_rejections
 
@@ -156,7 +166,7 @@ class RegressionTests(unittest.TestCase):
             raise ValueError('Injected failure after final importer writes')
 
         with patch.object(self.web, 'ingest_rejections', side_effect=fail_after_writes):
-            response = self.client.post('/upload/confirm', data={'new_model_id': 'MODEL-X', 'group_for_MODEL-X': 'CSG'})
+            response = self.client.post('/upload/confirm', data={'preview_token':token, 'new_model_id': 'MODEL-X', 'group_for_MODEL-X': 'CSG'})
         self.assertEqual(response.location, '/upload')
         self.assertEqual(self.snapshot(), before)
         with self.client.session_transaction() as session:

@@ -88,39 +88,6 @@
         }));
     }
 
-    // Filtering is a view preference only. It never changes KPI values or exports.
-    const stationKey = 'ae-tracker.dashboard.station';
-    const stationButtons = [...document.querySelectorAll('[data-station-btn]')];
-    if (stationButtons.length && typeof window.filterStation === 'function') {
-        const applyStation = window.filterStation;
-        window.filterStation = function (requestedStation) {
-            const station = stationButtons.some(button => button.dataset.stationBtn === requestedStation)
-                ? requestedStation : 'all';
-            applyStation(station);
-            stationButtons.forEach(button => {
-                button.setAttribute('aria-pressed', String(button.dataset.stationBtn === station));
-            });
-            document.querySelectorAll('[data-station-card]').forEach(card => {
-                card.setAttribute('aria-pressed', String(card.dataset.stationCard === station));
-            });
-            const scope = document.getElementById('stationFilterStatus');
-            if (scope) scope.textContent = station === 'all' ? 'Tables: All stations' : 'Tables: ' + station;
-            try { sessionStorage.setItem(stationKey, station); } catch (_) { /* Storage may be disabled. */ }
-        };
-        let savedStation = 'all';
-        try { savedStation = sessionStorage.getItem(stationKey) || 'all'; } catch (_) { /* Use default. */ }
-        window.filterStation(savedStation);
-    }
-
-    document.querySelectorAll('[data-station-card]').forEach(card => {
-        card.addEventListener('click', () => window.filterStation(card.dataset.stationCard));
-        card.addEventListener('keydown', event => {
-            if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault();
-                card.click();
-            }
-        });
-    });
 
     // Keep the existing sorting function and order; expose it to keyboard users.
     document.querySelectorAll('th.sort-header').forEach(header => {

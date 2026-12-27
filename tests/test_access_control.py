@@ -99,6 +99,11 @@ class AccessTests(unittest.TestCase):
         self.assertNotIn('apply scenario', history)
         self.assertNotIn('Add staff member', self.client.get('/team').get_data(as_text=True))
         self.assertEqual(self.client.get('/export_engineer_calibrations/1').status_code, 200)
+        self.assertEqual(self.client.get('/corrections').status_code, 403)
+        dashboard = self.client.get('/').text
+        self.assertNotIn('href="/corrections', dashboard)
+        self.assertNotIn('data-type="quality"', dashboard)
+        self.assertNotIn('id="editCellModal"', dashboard)
         self.assertEqual(self.client.get('/upload').status_code, 403)
         self.assertEqual(self.client.get('/history/tat-review/1').status_code, 403)
         for route in self.web.app.url_map.iter_rules():

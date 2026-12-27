@@ -30,7 +30,6 @@
 
     .station-card { border-left: 5px solid #0d6efd; border-radius: 8px; transition: transform 0.15s, box-shadow 0.15s; }
     .station-card:hover { transform: translateY(-2px); }
-    .station-card.station-active { outline: 2px solid #0d6efd; background-color: #f0f6ff !important; }
 
     .sort-header { cursor: pointer; user-select: none; }
     .sort-header:hover { background-color: #e9ecef !important; }
@@ -43,12 +42,16 @@
     .tat-fail { color: #b02a37 !important; font-weight: bold; }
 </style>
 
-<div class="report-page-heading"><div class="page-eyebrow">Workspace / Monthly performance</div><h1>Performance dashboard</h1><p>Monthly output, productivity, quality and turnaround across your stations.</p></div>
-<div class="desktop-toolbar" aria-label="Monthly report controls"><div class="toolbar-label"><span class="eyebrow">Reporting month</span></div>
-    <div class="d-flex align-items-center gap-2 page-actions">
+<div class="report-page-heading d-flex align-items-center justify-content-between">
+    <h1>Performance dashboard</h1>
+    {% if can_edit %}<a class="quiet-link" href="{{ url_for('correction_history', period=selected_period) }}">Correction history →</a>{% endif %}
+</div>
+<form class="desktop-toolbar dashboard-toolbar" action="{{ url_for('dashboard') }}" method="get" aria-label="Monthly report controls">
+    <div class="d-flex align-items-center gap-2 flex-wrap">
+        <label class="eyebrow" for="periodSelect">Month</label>
         <div class="btn-group btn-group-sm shadow-sm">
             <button type="button" class="btn btn-outline-secondary fw-bold" id="previousPeriod" onclick="stepPeriod(-1)" title="Previous Month" aria-label="Previous month">◀</button>
-            <select class="form-select form-select-sm fw-bold border-primary text-primary" id="periodSelect" aria-label="Reporting month" style="width: 175px;" onchange="location.href='/?period=' + this.value;">
+            <select class="form-select form-select-sm fw-bold border-primary text-primary" id="periodSelect" aria-label="Reporting month" style="width: 175px;" name="period" onchange="this.form.submit()">
                 {% set current_year = namespace(val=0) %}
                 {% for p in available_periods %}
                     {% if p.year != current_year.val %}
@@ -65,14 +68,20 @@
             <button type="button" class="btn btn-outline-secondary fw-bold" id="nextPeriod" onclick="stepPeriod(1)" title="Next Month" aria-label="Next month">▶</button>
         </div>
 
-        <a href="/export_excel?period={{ selected_period }}" class="btn btn-outline-success btn-sm fw-bold px-3 shadow-sm">
-            📊 Export Excel (.xlsx)
-        </a>
-        <a href="/export_pptx?period={{ selected_period }}" class="btn btn-outline-danger btn-sm fw-bold px-3 shadow-sm">
-            📥 Export Slides (.pptx){% if not show_working_hours %} · Includes hours{% endif %}
-        </a>
+        <label class="eyebrow ms-2" for="reportStation">Station</label>
+        <select id="reportStation" class="form-select form-select-sm report-station" name="station" onchange="this.form.submit()">
+            <option value="">All stations</option>
+            {% for station in station_options %}<option value="{{ station }}" {{ 'selected' if station == selected_station }}>{{ station }}</option>{% endfor %}
+        </select>
+        {% if selected_station %}<a class="small" href="{{ url_for('dashboard',period=selected_period,station='') }}">Clear</a>{% endif %}
     </div>
-</div>
+    {% if not empty %}
+    <div class="d-flex gap-2 page-actions">
+        <a href="{{ url_for('export_excel',period=selected_period,station=selected_station) }}" class="btn btn-outline-success btn-sm fw-bold px-3">Export Excel</a>
+        <a href="{{ url_for('export_pptx',period=selected_period,station=selected_station) }}" class="btn btn-outline-primary btn-sm fw-bold px-3">{{ 'Station slides' if selected_station else 'Export slides' }}{% if not show_working_hours %} · Includes hours{% endif %}</a>
+    </div>
+    {% endif %}
+</form>
 
 <!-- DATA HEALTH ALERTS: UNMAPPED TECHS & MISSING ATTENDANCE -->
 {% if unmapped_techs %}
@@ -112,7 +121,7 @@
 {% if empty %}
 <div class="alert alert-info shadow-sm p-4 text-center">
     <h5 class="fw-bold mb-1">No Active Performance Data for {{ report_period }}</h5>
-    <p class="mb-0 text-muted small">Upload calibration/attendance data or check engineer activation dates in <a href="/team">Team & Shifts</a>.</p>
+    <p class="mb-0 text-muted small">{% if selected_station %}No assessed AEs at {{ selected_station }}. <a href="{{ url_for('dashboard',period=selected_period,station='') }}">View all stations</a>{% else %}Check the reporting month and activation dates in <a href="/team">Team</a>.{% endif %}</p>
 </div>
 {% else %}
 
@@ -122,10 +131,10 @@
         <div class="card shadow-sm border-0 p-3 headline-kpi">
             <div class="d-flex justify-content-between align-items-center">
                 <div>
-                    <small class="kpi-label">Department output · {{ report_period }}</small>
+                    <small class="kpi-label">{{ 'Station output' if selected_station else 'Department output' }} · {{ report_period }}</small>
                     <h2 class="fw-bold mb-0 text-primary">{{ dept_total_units }} <small class="fs-6 kpi-unit">units calibrated</small></h2>
                 </div>
-                <span class="kpi-scope">All stations</span>
+                <span class="kpi-scope">{{ selected_station or "All stations" }}</span>
             </div>
         </div>
     </div>
@@ -133,26 +142,29 @@
         <div class="card shadow-sm border-0 p-3 headline-kpi">
             <div class="d-flex justify-content-between align-items-center">
                 <div>
-                    <small class="kpi-label">Average station P.I.</small>
+                    <small class="kpi-label">{{ 'Station P.I.' if selected_station else 'Average station P.I.' }}</small>
                     <h2 class="fw-bold mb-0 text-success">{{ "%.1f"|format(dept_avg_pi) }} <small class="fs-6 kpi-unit">units / equiv. day</small></h2>
                 </div>
-                <span class="kpi-scope">Station average</span>
+                <span class="kpi-scope">{{ selected_station or "Station average" }}</span>
             </div>
         </div>
     </div>
 </div>
 
-<!-- CLICKABLE BALANCED STATION CARDS -->
-<h6 class="fw-bold text-secondary text-uppercase mb-2">Station overview · Select a station to inspect its tables</h6>
-<div class="row row-cols-1 row-cols-sm-2 row-cols-md-3 row-cols-xl-6 g-3 mb-4">
+{% if not selected_station %}
+<div class="d-flex align-items-baseline gap-3 mb-2">
+    <h2 class="h6 fw-bold mb-0">Station overview</h2>
+    <span class="small text-muted">Select a station to filter this report and its exports.</span>
+</div>
+<div class="row row-cols-4 row-cols-xl-5 row-cols-xxl-6 g-3 mb-4">
     {% for station, data in station_metrics.items() %}
     <div class="col">
-        <div class="card shadow-sm station-card bg-white p-3 h-100" data-station-card="{{ station }}" role="button" tabindex="0" aria-pressed="false" aria-label="Filter tables to {{ station }}" style="cursor: pointer;" title="Click to filter tables to {{ station }}">
+        <a class="card shadow-sm station-card bg-white p-3 h-100 text-decoration-none" href="{{ url_for('dashboard', period=selected_period, station=station) }}" aria-label="View {{ station }}">
             <div class="d-flex justify-content-between align-items-start mb-2">
-                <span class="text-muted small fw-bold text-uppercase text-truncate" title="{{ station }}">{{ station }}</span>
-                <span class="badge bg-light text-dark border">{{ data.headcount }} AEs</span>
+                <span class="station-name small fw-bold me-1">{{ station }}</span>
+                <span class="badge bg-light text-dark border">{{ data.headcount }} AE{{ "s" if data.headcount != 1 }}</span>
             </div>
-            <div class="d-flex justify-content-between align-items-end">
+            <div class="d-flex justify-content-between align-items-end mt-auto">
                 <div>
                     <h3 class="fw-bold text-primary mb-0">{{ data.units }} <small class="fs-6 text-muted">units</small></h3>
                     <small class="text-muted d-block" style="font-size: 0.72rem;">Target: {{ data.target_pi }}</small>
@@ -164,25 +176,11 @@
                     <small class="d-block" style="font-size: 0.68rem; color: #495057;">units/day</small>
                 </div>
             </div>
-        </div>
+        </a>
     </div>
     {% endfor %}
 </div>
-
-<!-- QUICK STATION FILTER BUTTONS -->
-<div class="station-filter-panel mb-3">
-    <div class="d-flex align-items-center gap-2 flex-wrap" id="stationFilterButtons" role="group" aria-label="Filter tables by station">
-        <small class="fw-bold text-muted text-uppercase" style="font-size: 0.75rem;">Filter by Station:</small>
-        <button type="button" class="btn btn-outline-secondary btn-xs active fw-bold" data-station-btn="all" onclick="filterStation('all')">All Stations</button>
-        {% for station in station_metrics.keys() %}
-        <button type="button" class="btn btn-outline-secondary btn-xs fw-bold" data-station-btn="{{ station }}" onclick="filterStation('{{ station }}')">{{ station }}</button>
-        {% endfor %}
-    </div>
-</div>
-<div class="filter-context small mb-3">
-    <strong id="stationFilterStatus" role="status" aria-live="polite">Tables: All stations</strong>
-    <span class="d-block text-muted mt-1">Station filters apply to the tables below. Department cards, hit rates, and exports cover all stations for {{ report_period }}.</span>
-</div>
+{% endif %}
 
 <!-- CARD 1: P.I. SUMMARY -->
 {% set total_aes = summary|length %}
@@ -192,7 +190,7 @@
         <div class="d-flex align-items-center gap-2">
             <span>Productivity Index (P.I.) & Quality Summary</span>
             <span class="badge bg-primary-subtle text-primary border ms-2">
-                ⚡ P.I. Hit Rate: {{ pi_met_aes }}/{{ total_aes }} AEs ({{ "%.1f"|format(pi_met_aes / total_aes * 100) if total_aes > 0 else 0 }}%)
+                ⚡ P.I. Hit Rate: {{ pi_met_aes }}/{{ total_aes }} AE{{ "s" if total_aes != 1 }} ({{ "%.1f"|format(pi_met_aes / total_aes * 100) if total_aes > 0 else 0 }}%)
             </span>
         </div>
         <span class="badge bg-light text-dark border">Quality Target &ge; 98.0%</span>
@@ -230,15 +228,22 @@
                         {% if s.lifecycle_badge %}
                             <span class="badge bg-{{ s.lifecycle_badge.class }} ms-1">{{ s.lifecycle_badge.text }}</span>
                         {% endif %}
+                        {% if s.corrected %}
+                            {% if can_edit %}<a class="badge bg-primary-subtle text-primary ms-1" href="{{ url_for('correction_history',period=selected_period,eid=s.engineer_id) }}">Corrected</a>
+                            {% else %}<span class="badge bg-primary-subtle text-primary ms-1">Corrected</span>{% endif %}
+                        {% endif %}
                         {% if not s.has_attendance %}
                             <span class="badge bg-danger ms-1">No Attendance</span>
                         {% endif %}
                     </td>
                     <td class="text-center fw-bold">{{ s.total_units }}</td>
-                    <td class="text-center fw-bold text-secondary">{{ s.mistakes }}</td>
+                    <td class="text-center fw-bold text-secondary">
+                        {% if can_edit %}<button class="review-count" type="button" data-type="quality" data-eid="{{ s.engineer_id }}" data-formal="{{ s.formal_name }}" data-val="{{ s.mistakes }}" aria-label="Review {{ s.mistakes }} mistake{{ "s" if s.mistakes != 1 }} for {{ s.formal_name }}" title="Review assessed mistakes">{{ s.mistakes }}</button>
+                        {% else %}{{ s.mistakes }}{% endif %}
+                    </td>
                     <td class="text-center fw-bold">
-                        <span class="{{ 'text-success' if s.quality_pct >= 98.0 else 'text-danger' }}">
-                            {{ "%.1f"|format(s.quality_pct) }}%
+                        <span class="{{ 'text-muted' if s.quality_pct is none else 'text-success' if s.quality_pct >= 98.0 else 'text-danger' }}">
+                            {{ s.quality_pct|quality_label }}
                         </span>
                     </td>
                     <td class="text-center">{% if show_working_hours %}{{ s.total_hours }} hrs{% else %}<span class="small text-muted">Hidden</span>{% endif %}</td>
@@ -264,7 +269,7 @@
         <div class="d-flex align-items-center gap-2">
             <span>Turn-Around Time (TAT) Compliance</span>
             <span class="badge bg-success-subtle text-success border ms-2">
-                🎯 TAT Hit Rate: {{ tat_met_aes }}/{{ total_aes }} AEs ({{ "%.1f"|format(tat_met_aes / total_aes * 100) if total_aes > 0 else 0 }}%)
+                🎯 TAT Hit Rate: {{ tat_met_aes }}/{{ total_aes }} AE{{ "s" if total_aes != 1 }} ({{ "%.1f"|format(tat_met_aes / total_aes * 100) if total_aes > 0 else 0 }}%)
             </span>
         </div>
         <span class="badge bg-danger">TAT Target &ge; 90%</span>
@@ -341,7 +346,7 @@
     <div class="card-header card-header-slate fw-bold d-flex justify-content-between align-items-center py-3">
         <div>
             <span>Daily Output &amp; Attendance Logs</span>
-            {% if can_edit %}<small class="fw-normal ms-2" style="opacity: 0.85;">Double-click {{ 'hours or output' if show_working_hours else 'output' }} to edit</small>{% endif %}
+            {% if can_edit %}<small class="fw-normal ms-2" style="opacity: 0.85;">Double-click {{ 'hours or output' if show_working_hours else 'output' }} or press Enter to review</small>{% endif %}
         </div>
         <small style="opacity: 0.9;">
             <span class="badge" style="background-color: #FF6720; color: #fff;">Weekend</span>
@@ -397,7 +402,7 @@
                             data-formal="{{ s.formal_name }}"
                             data-day="{{ d_info.day_num }}"
                             data-val="{{ att }}"
-                            {% if can_edit %}title="Double-click to edit hours"{% endif %}>
+                            {% if can_edit %}title="Double-click to edit hours" tabindex="0"{% endif %}>
                             {{ att }}
                         </td>
                     {% endfor %}
@@ -413,12 +418,12 @@
                         {% set d_info = days_info[loop.index0] %}
                         {% set cell_color = ph_bg if d_info.is_ph else (wknd_bg if d_info.is_weekend else row_bg) %}
                         <td class="{{ cell_color }} {{ 'editable-cell' if can_edit }} {{ 'text-danger fw-bold' if out.is_zero_work else ('text-dark fw-bold' if out.has_val else '') }}"
-                            data-type="output"
+                            data-type="output" data-eid="{{ s.engineer_id }}"
                             data-user="{{ s.username }}"
                             data-formal="{{ s.formal_name }}"
                             data-day="{{ d_info.day_num }}"
                             data-val="{{ out.val or '0' }}"
-                            {% if can_edit %}title="Double-click to edit output units"{% endif %}>
+                            {% if can_edit %}title="Double-click to review source units" tabindex="0"{% endif %}>
                             {% if out.is_zero_work %}0{% elif out.has_val %}{{ out.val }}{% endif %}
                         </td>
                     {% endfor %}
@@ -430,21 +435,30 @@
 </div>
 
 <!-- INLINE EDIT CELL MODAL -->
-{% if can_edit %}<div class="modal fade" id="editCellModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-sm">
+{% if can_edit %}<div class="modal fade" id="editCellModal" data-year="{{ rep_year }}" data-month="{{ rep_month }}" aria-labelledby="editCellTitle" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content">
-            <form id="editCellForm">
+            <form id="editCellForm" class="d-flex flex-column overflow-hidden">
                 <div class="modal-header py-2">
                     <h6 class="modal-title fw-bold" id="editCellTitle">Edit Cell</h6>
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body">
                     <small class="text-muted d-block mb-2" id="editCellSubtitle"></small>
+                    <div id="editSummary" class="small mb-2"></div>
+                    <div id="unitList" class="source-units"></div>
+                    <label for="editCellInput" id="inputLabel" class="form-label small fw-semibold"></label>
                     <input type="text" id="editCellInput" class="form-control form-control-sm fw-bold" required>
                     <div id="editCellPresets" class="d-flex flex-wrap gap-1 mt-2"></div>
-                    <div id="editCellError" class="text-danger small mt-2 d-none"></div>
+                    <div id="reasonFields">
+                        <label class="form-label small fw-semibold mt-3" for="editReason">Reason for correction</label>
+                        <textarea id="editReason" class="form-control" maxlength="1000" rows="2" placeholder="What did you verify?"></textarea>
+                        <p class="small text-muted mt-2 mb-0">Saves your name, the reason and both counts. A new source import can replace this correction.</p>
+                    </div>
+                    <div id="editCellError" role="alert" class="text-danger small mt-2 d-none"></div>
                 </div>
                 <div class="modal-footer py-2">
+                    <strong id="correctionDelta" class="me-auto small" aria-live="polite"></strong>
                     <button type="button" class="btn btn-secondary btn-xs" data-bs-dismiss="modal">Cancel</button>
                     <button type="submit" class="btn btn-primary btn-xs fw-bold" id="editCellSaveBtn">Save</button>
                 </div>
@@ -462,23 +476,9 @@
         const currentIndex = options.findIndex(o => o.value === select.value);
         const newIndex = currentIndex - delta;
         if (newIndex >= 0 && newIndex < options.length) {
-            location.href = '/?period=' + options[newIndex].value;
+            select.value = options[newIndex].value;
+            select.form.submit();
         }
-    }
-
-    function filterStation(station) {
-        const rows = document.querySelectorAll('tbody tr[data-station]');
-        rows.forEach(r => {
-            r.style.display = (station === 'all' || r.getAttribute('data-station') === station) ? '' : 'none';
-        });
-
-        document.querySelectorAll('[data-station-btn]').forEach(btn => {
-            btn.classList.toggle('active', btn.getAttribute('data-station-btn') === station);
-        });
-
-        document.querySelectorAll('[data-station-card]').forEach(card => {
-            card.classList.toggle('station-active', card.getAttribute('data-station-card') === station);
-        });
     }
 
     function sortTable(tableId, colIndex, isNumeric = false) {
@@ -504,89 +504,6 @@
         rows.forEach(r => tbody.appendChild(r));
     }
 
-    // Inline Double-Click Editor for Card 3 (/api/update_cell)
-    let activeEditPayload = null;
-
-    document.querySelectorAll('.editable-cell').forEach(cell => {
-        cell.addEventListener('dblclick', function () {
-            const type = this.dataset.type;
-            const user = this.dataset.user;
-            const formal = this.dataset.formal;
-            const day = parseInt(this.dataset.day, 10);
-            const currentVal = (this.dataset.val || '').trim();
-
-            activeEditPayload = {
-                type: type,
-                username: user,
-                formal_name: formal,
-                day: day,
-                year: {{ rep_year }},
-                month: {{ rep_month }}
-            };
-
-            document.getElementById('editCellTitle').innerText = type === 'hours' ? 'Edit Working Hours / Status' : 'Edit Output Units';
-            document.getElementById('editCellSubtitle').innerText = `${formal} — Day ${String(day).padStart(2, '0')} ({{ report_period }})`;
-            const input = document.getElementById('editCellInput');
-            input.value = currentVal;
-            input.placeholder = type === 'hours' ? 'e.g. 8, 10, AL, MC, PH, NW' : 'e.g. 0, 5, 12';
-            document.getElementById('editCellError').classList.add('d-none');
-
-            const presetsDiv = document.getElementById('editCellPresets');
-            presetsDiv.innerHTML = '';
-            const presets = type === 'hours' ? ['8', '10', '12', 'AL', 'MC', 'PH', 'NW'] : ['0', '1', '2', '3', '5'];
-            presets.forEach(p => {
-                const btn = document.createElement('button');
-                btn.type = 'button';
-                btn.className = 'btn btn-outline-secondary btn-xs';
-                btn.innerText = p;
-                btn.onclick = () => { input.value = p; };
-                presetsDiv.appendChild(btn);
-            });
-
-            const modalEl = document.getElementById('editCellModal');
-            const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
-            modal.show();
-            modalEl.addEventListener('shown.bs.modal', () => input.select(), { once: true });
-        });
-    });
-
-    const editCellForm = document.getElementById('editCellForm');
-    if (editCellForm) {
-        editCellForm.addEventListener('submit', async function (e) {
-            e.preventDefault();
-            if (!activeEditPayload) return;
-
-            const saveBtn = document.getElementById('editCellSaveBtn');
-            const errEl = document.getElementById('editCellError');
-            saveBtn.disabled = true;
-            saveBtn.innerText = 'Saving...';
-            errEl.classList.add('d-none');
-
-            try {
-                const resp = await fetch('/api/update_cell', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        ...activeEditPayload,
-                        value: document.getElementById('editCellInput').value.trim()
-                    })
-                });
-                const data = await resp.json();
-                if (data.success) {
-                    location.reload();
-                } else {
-                    errEl.innerText = data.error || 'Update failed.';
-                    errEl.classList.remove('d-none');
-                    saveBtn.disabled = false;
-                    saveBtn.innerText = 'Save';
-                }
-            } catch (err) {
-                errEl.innerText = 'Network error while updating.';
-                errEl.classList.remove('d-none');
-                saveBtn.disabled = false;
-                saveBtn.innerText = 'Save';
-            }
-        });
-    }
 </script>
+{% if can_edit and not empty %}<script src="{{ url_for('static', filename='corrections.js') }}" defer></script>{% endif %}
 {% endblock %}

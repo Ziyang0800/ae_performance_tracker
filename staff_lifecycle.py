@@ -1,5 +1,6 @@
 """Dated service periods. Original staff fields and imported records are never rewritten."""
 import calendar
+from report_corrections import init_corrections
 import hashlib
 import json
 import re
@@ -7,6 +8,7 @@ from datetime import date, timedelta
 
 
 def init_lifecycle(conn):
+    init_corrections(conn)
     conn.executescript('''
     CREATE TABLE IF NOT EXISTS staff_roles(engineer_id INTEGER PRIMARY KEY,role TEXT NOT NULL CHECK(role IN ('AE','Admin')));
     INSERT OR IGNORE INTO staff_roles SELECT id,CASE WHEN track_performance=0 THEN 'Admin' ELSE 'AE' END FROM engineers;
@@ -115,6 +117,17 @@ def rebuild(conn, eid):
             end_month = when[:7]+f'-{calendar.monthrange(int(when[:4]),int(when[5:7]))[1]:02d}'
             if not any(a <= end_month and b >= start_month for _,a,b,_ in segments):
                 raise ValueError('Correct the station transfer first; its month no longer overlaps a service period.')
+    overrides = conn.execute('SELECT year,month FROM quality_overrides WHERE engineer_id=?', (eid,)).fetchall()
+    if overrides:
+        previous = conn.execute('SELECT * FROM staff_lifecycle_segments WHERE engineer_id=?', (eid,)).fetchall()
+        for year, month in overrides:
+            first = f'{year}-{month:02d}-01'
+            last = f'{year}-{month:02d}-{calendar.monthrange(year,month)[1]:02d}'
+            def ranges(entries):
+                return sorted((max(a, first), min(b, last)) for _,a,b,status in entries
+                              if status == 'active' and a <= last and b >= first)
+            if ranges(segments) != (ranges(previous) if previous else [(first, last)]):
+                conn.execute('DELETE FROM quality_overrides WHERE engineer_id=? AND year=? AND month=?', (eid,year,month))
     conn.execute('DELETE FROM staff_lifecycle_segments WHERE engineer_id=?', (eid,))
     conn.executemany('INSERT INTO staff_lifecycle_segments VALUES (?,?,?,?)', segments)
 
@@ -182,8 +195,6 @@ def reporting_views(conn):
     """Read-only TEMP projections for reporting; writers always use the raw connection."""
     if conn.execute("SELECT 1 FROM sqlite_temp_master WHERE type='view' AND name='calibrations'").fetchone():
         return conn
-    if not conn.execute('SELECT 1 FROM staff_lifecycle_profiles LIMIT 1').fetchone():
-        return conn
     pending = quality_reviews_needed(conn)
     if pending:
         raise QualityReviewRequired(pending)
@@ -195,21 +206,27 @@ def reporting_views(conn):
           COALESCE((SELECT MIN(start_date) FROM staff_lifecycle_segments s WHERE s.engineer_id=e.id AND s.status='active'),'9999-12-31') END AS activation_date,
         CASE WHEN p.engineer_id IS NULL THEN e.resigned_date ELSE NULL END AS resigned_date,e.custom_target_pi
         FROM main.engineers e LEFT JOIN staff_lifecycle_profiles p ON p.engineer_id=e.id;
-    CREATE TEMP VIEW calibrations AS SELECT c.* FROM main.calibrations c WHERE
+    CREATE TEMP VIEW eligible_calibrations AS SELECT c.* FROM main.calibrations c WHERE
         NOT EXISTS (SELECT 1 FROM staff_lifecycle_profiles p JOIN main.engineers e ON e.id=p.engineer_id WHERE LOWER(TRIM(e.username))=LOWER(TRIM(c.cal_by))) OR
         EXISTS (SELECT 1 FROM staff_lifecycle_segments s JOIN main.engineers e ON e.id=s.engineer_id WHERE LOWER(TRIM(e.username))=LOWER(TRIM(c.cal_by)) AND s.status='active' AND printf('%04d-%02d-%02d',c.cal_year,c.cal_month,c.cal_day) BETWEEN s.start_date AND s.end_date);
+    CREATE TEMP VIEW calibrations AS SELECT c.* FROM eligible_calibrations c
+        WHERE NOT EXISTS (SELECT 1 FROM output_exclusions x WHERE x.calibration_id=c.id);
     CREATE TEMP VIEW attendance AS SELECT a.* FROM main.attendance a WHERE
         NOT EXISTS (SELECT 1 FROM staff_lifecycle_profiles p JOIN main.engineers e ON e.id=p.engineer_id WHERE staff_name_key(e.formal_name)=staff_name_key(a.formal_name)) OR
         EXISTS (SELECT 1 FROM staff_lifecycle_segments s JOIN main.engineers e ON e.id=s.engineer_id WHERE staff_name_key(e.formal_name)=staff_name_key(a.formal_name) AND s.status='active' AND printf('%04d-%02d-%02d',a.year,a.month,a.day) BETWEEN s.start_date AND s.end_date);
     CREATE TEMP VIEW rejection_logs AS SELECT r.* FROM main.rejection_logs r WHERE
         NOT EXISTS (SELECT 1 FROM staff_lifecycle_profiles p JOIN main.engineers e ON e.id=p.engineer_id WHERE LOWER(TRIM(e.username))=LOWER(TRIM(r.cal_by))) OR
         EXISTS (SELECT 1 FROM staff_lifecycle_segments s JOIN main.engineers e ON e.id=s.engineer_id WHERE LOWER(TRIM(e.username))=LOWER(TRIM(r.cal_by)) AND s.status='active' AND substr(r.reject_date,1,10) BETWEEN s.start_date AND s.end_date);
-    CREATE TEMP VIEW quality_logs AS SELECT q.id,q.engineer_id,q.year,q.month,
+    CREATE TEMP VIEW assessed_quality AS SELECT q.id,q.engineer_id,q.year,q.month,
         CASE WHEN p.engineer_id IS NULL THEN q.mistakes
           WHEN EXISTS(SELECT 1 FROM staff_lifecycle_segments s WHERE s.engineer_id=q.engineer_id AND s.status='active' AND s.start_date<=printf('%04d-%02d-01',q.year,q.month) AND s.end_date>=date(printf('%04d-%02d-01',q.year,q.month),'+1 month','-1 day')) THEN q.mistakes
           WHEN NOT EXISTS(SELECT 1 FROM staff_lifecycle_segments s WHERE s.engineer_id=q.engineer_id AND s.status='active' AND s.start_date<=date(printf('%04d-%02d-01',q.year,q.month),'+1 month','-1 day') AND s.end_date>=printf('%04d-%02d-01',q.year,q.month)) THEN 0
           ELSE COALESCE(v.assessed_mistakes,(SELECT COUNT(*) FROM rejection_logs r JOIN main.engineers e ON e.id=q.engineer_id WHERE LOWER(TRIM(r.cal_by))=LOWER(TRIM(e.username)) AND r.reject_year=q.year AND r.reject_month=q.month)) END AS mistakes
         FROM main.quality_logs q LEFT JOIN staff_lifecycle_profiles p ON p.engineer_id=q.engineer_id LEFT JOIN staff_quality_reviews v ON v.engineer_id=q.engineer_id AND v.year=q.year AND v.month=q.month;
+    CREATE TEMP VIEW quality_logs AS SELECT q.* FROM assessed_quality q
+        WHERE NOT EXISTS (SELECT 1 FROM quality_overrides x WHERE x.engineer_id=q.engineer_id AND x.year=q.year AND x.month=q.month)
+        UNION ALL SELECT NULL,x.engineer_id,x.year,x.month,c.new_count FROM quality_overrides x
+        JOIN report_corrections c ON c.id=x.correction_id;
     ''')
     return conn
 
@@ -232,6 +249,9 @@ def annotate_activity(conn, frame, username=None):
         statuses.append('KPI active' if segment and segment[0]=='active' else 'Under training' if segment else 'Outside service')
     result=frame.copy()
     result['Lifecycle status']=statuses
+    if 'Calibration ID' in result:
+        excluded = {r[0] for r in conn.execute('SELECT calibration_id FROM output_exclusions')}
+        result['Output correction'] = result['Calibration ID'].map(lambda i: 'Excluded' if i in excluded else '')
     return result
 
 
