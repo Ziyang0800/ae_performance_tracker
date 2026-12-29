@@ -114,15 +114,34 @@
     {% if comparison.previous %}<span>Compared with {{ '%04d-%02d'|format(*comparison.previous[0]) }}{% if comparison.previous|length>1 %} to {{ '%04d-%02d'|format(*comparison.previous[-1]) }} · {{ comparison.previous|length }} months{% endif %}</span>{% else %}<span>No previous period</span>{% endif %}
 </div>
 <section data-panel="overview">
+{% set available=comparison.months|length %}
+{% set prior=comparison.previous|length %}
+{% set partial=available!=comparison.expected or (prior and prior!=comparison.expected) %}
+{% if partial and prior and available %}
+{% set recent=overall_row.volume / available %}
+{% set earlier=comparison['values'][0] / prior %}
+<div class="pace-comparison">
+    <div class="review-tabs" aria-label="Output comparison">
+        <button type="button" data-pace="monthly" aria-pressed="true">Per available month</button>
+        <button type="button" data-pace="total" aria-pressed="false">Period totals</button>
+    </div>
+    <div data-pace-line="monthly"><b>{{ '{:,.1f}'.format(recent) }}</b> vs {{ '{:,.1f}'.format(earlier) }} units per month
+        <strong>{{ '{:+,.1f}'.format(recent-earlier) }}{% if earlier %} ({{ '%+.1f'|format(100*(recent-earlier)/earlier) }}%){% endif %}</strong></div>
+    <div data-pace-line="total" hidden><b>{{ '{:,}'.format(overall_row.volume) }}</b> vs {{ '{:,}'.format(comparison['values'][0]) }} units · {{ available }} of {{ comparison.expected }} months against {{ prior }} of {{ comparison.expected }}
+        <strong>{{ '{:+,}'.format(overall_row.volume-comparison['values'][0]) }} units</strong></div>
+</div>
+{% endif %}
 <div class="row g-3 mb-4 period-overview" aria-label="Fiscal-period summary">
 {% for label,value,unit in [('Total output',overall_row.volume,'units'),('Productivity', '%.1f'|format(overall_row.pi),'P.I.'),('Weighted TAT',overall_row.tat,'%'),('Quality',overall_row.quality,'%')] %}
-<div class="col-3"><div class="card p-3 h-100"><span class="kpi-label">{{ label }}</span><strong class="overview-value">{{ value if value is not none else 'N/A' }}{% if value is not none %} <small>{{ unit }}</small>{% endif %}</strong>
+<div class="col-3"><div class="card p-3 h-100"><span class="kpi-label">{{ label }}{% if label=='Productivity' %} <abbr class="scope-help" tabindex="0" title="Total grouped output divided by allocated equivalent days. Dashboard P.I. averages stations equally.">grouped</abbr>{% endif %}</span><strong class="overview-value">{{ value if value is not none else 'N/A' }}{% if value is not none %} <small>{{ unit }}</small>{% endif %}</strong>
 {% if comparison.previous and value is not none and comparison['values'][loop.index0] is not none %}
+    {% if partial and loop.first %}<small class="text-muted" data-output-note>Partial coverage · {{ available }} vs {{ prior }} {{ 'month' if prior==1 else 'months' }}</small>{% else %}
     {% set delta = (value|float - comparison['values'][loop.index0])|round(1) %}
-    <small class="{{ 'text-success' if delta>0 else 'text-danger' if delta<0 else 'text-muted' }}">{{ '%+g'|format(delta) if delta else 'No change' }}{{ unit if delta and unit=='%' else '' }} vs previous</small>
+    <small class="{{ 'text-success' if delta>0 else 'text-danger' if delta<0 else 'text-muted' }}">{{ '%+g'|format(delta) if delta else 'No change' }}{{ unit if delta and unit=='%' else '' }} vs previous</small>{% endif %}
 {% else %}<small class="text-muted">No comparison</small>{% endif %}
 </div></div>
 {% endfor %}</div>
+{% if partial %}<p class="small text-muted">P.I., TAT and quality use the available records in each period. {% if comparison.expected==3 %}The original quarterly averages below and in exports divide output by three. {% if prior %}The monthly comparison above uses only available months.{% endif %}{% endif %}</p>{% endif %}
 <!-- 3. QUARTERLY SEGMENT GROUP PERFORMANCE (OPTION B) -->
 <div class="card shadow-sm p-4 bg-white border-0 mb-4">
     <div class="section-heading"><div><span class="page-eyebrow">Selected fiscal period</span><h2>Group comparison</h2></div><a class="quiet-link" href="#performance-trends" data-open-panel="performance-trends">Explore trends ↓</a></div>
@@ -142,7 +161,7 @@
                 </small>
 
                 <div class="d-flex justify-content-between align-items-center mb-1">
-                    <small class="text-secondary fw-semibold">Avg Monthly Output:</small>
+                    <small class="text-secondary fw-semibold">{{ 'Quarter total ÷ 3' if partial and comparison.expected==3 else 'Avg monthly output' }}</small>
                     <span class="badge bg-white text-primary border">
                         {{ g.avg_monthly_output }} /mo
                     </span>
@@ -194,7 +213,7 @@
                     <th class="text-start">Segment Group</th>
                     <th class="text-start">Assigned Stations</th>
                     <th>Period volume</th>
-                    <th>Avg Monthly Output</th>
+                    <th>{{ 'Quarter total ÷ 3' if partial and comparison.expected==3 else 'Avg monthly output' }}</th>
                     <th class="table-primary">Period P.I.</th>
                     <th>{{ 'YoY' if comparison.expected == 12 else 'QoQ' }} &Delta; P.I.</th>
                     <th>Weighted TAT %</th>

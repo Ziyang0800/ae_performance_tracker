@@ -5,7 +5,7 @@
 <div class="review-pending" role="status">Data readiness · {{ 'Review pending' if has_issues else 'No assessed data' }}</div>
 {% endif %}
 {% else %}
-<details class="readiness mb-3 {{ 'attention' if has_issues }}">
+<details {{ 'open' if health }} class="readiness mb-3 {{ 'attention' if has_issues }}">
     <summary>
         <strong>Data readiness</strong>
         <span class="check-status">{{ 'Review needed' if has_issues else 'No assessed data' if empty else 'Checks passed' }}</span>
@@ -15,6 +15,7 @@
         {% if not selected_station %}<span>Unknown technicians <b>{{ unmapped_techs|length }}</b></span>{% endif %}
     </summary>
     <div class="readiness-body">
+        {% if not health %}<a href="{{ url_for('data_health', period=selected_period) }}">Data health & monthly closing</a>{% endif %}
         {% if not has_issues %}<p class="mb-0">{{ 'No assessed rows are available for these filters.' if empty else 'No missing attendance records, model mapping issues or pending reviews in this view.' }}</p>{% endif %}
         {% if warnings %}
             <section><h3>Missing attendance</h3>
@@ -33,7 +34,7 @@
             <section><h3>Pending reviews</h3>
                 {% for row in checks.stale %}<div><a href="{{ url_for('tat_adjustment_history',eid=row.engineer_id,period=selected_period) }}">{{ row.formal_name }}</a> · TAT source changed or removed</div>{% endfor %}
                 {% for row in checks.pending %}<div>{{ row.formal_name }} · {{ row.reason }}</div>{% endfor %}
-                {% if checks.pending %}<a href="{{ url_for('incentive_report',period=selected_period,station=selected_station) }}">Review incentives</a>{% endif %}
+                {% if checks.pending %}<a href="{{ url_for('incentive_report',period=selected_period,station=selected_station,_anchor='review') }}">Review incentives</a>{% endif %}
             </section>
         {% endif %}
         {% if unmapped_techs %}

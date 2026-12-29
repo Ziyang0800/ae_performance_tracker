@@ -10,6 +10,9 @@ import secrets
 import import_previews
 import report_corrections
 import monthly_insights
+import report_cache
+import monthly_review
+from contextlib import closing
 import activity_log
 import sqlite3
 from tat_exceptions import init_rules, with_tat_status, visible_rule, save_rule, annotate_export
@@ -86,7 +89,10 @@ def parse_iso_date(date_val):
     if pd.isna(date_val) or not date_val:
         return None
     try:
-        ts = pd.to_datetime(str(date_val).strip(), errors="coerce")
+        value = str(date_val).strip()
+        if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value) and '1678' <= value[:4] <= '2261':
+            return date.fromisoformat(value)
+        ts = pd.to_datetime(value, errors="coerce")
         return None if pd.isna(ts) else ts.date()
     except Exception:
         return None
@@ -323,6 +329,8 @@ def migrate_and_clean_database():
         init_lifecycle(conn)
         init_history(conn)
         init_rules(conn)
+        report_cache.init_cache(conn)
+        monthly_review.init_review(conn)
         conn.commit()
     finally:
         conn.close()
@@ -389,18 +397,22 @@ def dashboard():
                        warnings=[w for w in context["warnings"] if w.endswith(f"({station})")],
                        unmapped_techs=[])
     changes = monthly_insights.comparison(context, station, monthly_dashboard_context)
+    checks = dashboard_checks(context, station)
+    return render_template("dashboard.html", **context, station_options=stations, selected_station=station,
+                           changes=changes, checks=checks, import_links=session.pop('import_links',[]))
+
+
+def dashboard_checks(context, station):
     conn = get_reporting_db()
     try:
         groups = list(CORE_GROUPS)
         if any(station_active(conn, r[0], context["rep_year"], context["rep_month"])
                for r in conn.execute("SELECT id FROM stations WHERE UPPER(name) LIKE '%MEC%'")):
             groups.append("MEC Lab")
-        checks = monthly_insights.readiness(conn, context, station, resolve_engineer_station,
+        return monthly_insights.readiness(conn, context, station, resolve_engineer_station,
                                             is_working_day_status, canonicalize_group_name, groups)
     finally:
         conn.close()
-    return render_template("dashboard.html", **context, station_options=stations, selected_station=station,
-                           changes=changes, checks=checks, import_links=session.pop('import_links',[]))
 
 
 def quality_percent(units, mistakes):
@@ -413,7 +425,14 @@ def quality_label(value):
 
 
 def monthly_dashboard_context(period=None, *, totals_only=False, daily=True):
+    with closing(get_db()) as reader:
+        return report_cache.calculate(reader, ('month', period, totals_only, daily),
+                                      lambda: _monthly_report(period, totals_only, daily))
+
+
+def _monthly_report(period, totals_only, daily):
     conn = get_reporting_db()
+    conn.execute("BEGIN")
     query_periods = """
         SELECT DISTINCT cal_year as yr, cal_month as mo FROM main.calibrations WHERE cal_year IS NOT NULL
         UNION
@@ -1440,6 +1459,27 @@ def analytics():
         req_quarter = f"{q} FY'{str(fy)[-2:]}"
     selected_quarter = req_quarter if (req_quarter and req_quarter in valid_keys) else available_quarters[0]["key"]
 
+    try:
+        trends = report_cache.calculate(conn, ('trends',), lambda: _trend_data(conn, timeline))
+        group_data, overall, excluded, unmapped, comparison = report_cache.calculate(
+            conn, ('analytics', selected_quarter), lambda: _period_data(conn, selected_quarter))
+    finally:
+        conn.close()
+
+    return render_template(
+        "analytics.html", has_data=True, comparison=comparison, timeline_json=json.dumps(timeline),
+        available_quarters=available_quarters, selected_quarter=selected_quarter,
+        quarterly_group_data=group_data, overall_row=overall, unmapped_models_in_quarter=unmapped,
+        excluded_models=excluded, target_groups=ALL_TARGET_GROUPS, **trends)
+
+
+def _period_data(conn, quarter):
+    comparison = {}
+    groups, overall, _, _, excluded, unmapped = calculate_quarterly_engine(conn, quarter, comparison=comparison)
+    return groups, overall, excluded, unmapped, comparison
+
+
+def _trend_data(conn, timeline):
     active_engineers = conn.execute(
         "SELECT e.id, e.formal_name, e.username, e.station_id, e.shift_hours, e.activation_date, e.resigned_date FROM engineers e ").fetchall()
     muted_users = {clean_username(m["username"]) for m in
@@ -1458,18 +1498,19 @@ def analytics():
     if not df_cals_all.empty:
         monthly_volumes = df_cals_all.groupby(['clean_by','cal_year','cal_month']).size().to_dict()
         df_cals_all['trend_category'] = df_cals_all["category"].astype(str).str.strip().str.upper()
+    trend_counts = {}
+    if not df_cals_all.empty:
+        for key, rows in df_cals_all.groupby(['trend_category','cal_year','cal_month'], sort=False):
+            trend_counts[key] = (len(rows), (rows['tat_mos'] == 1).sum())
     four_panel_data = {}
     for cat in TAT_CATEGORIES:
         k, lbl = cat["key"], cat["label"]
         vols, mos_pcts = [], []
         for item in timeline:
             cy, m = item["cal_year"], item["month_num"]
-            m_rows = df_cals_all[
-                (df_cals_all['trend_category'] == k) & (df_cals_all["cal_year"] == cy) & (
-                            df_cals_all["cal_month"] == m)] if not df_cals_all.empty else pd.DataFrame()
-            tot_cnt = len(m_rows)
+            tot_cnt, met = trend_counts.get((k, cy, m), (0, 0))
             vols.append(tot_cnt)
-            mos_pcts.append(round(((m_rows["tat_mos"] == 1).sum() / tot_cnt) * 100.0, 1) if tot_cnt > 0 else 0.0)
+            mos_pcts.append(round((met / tot_cnt) * 100.0, 1) if tot_cnt > 0 else 0.0)
 
         valid_vols = [v for v in vols if v > 0]
         avg_vol = int(round(sum(valid_vols) / len(valid_vols))) if valid_vols else 0
@@ -1533,20 +1574,9 @@ def analytics():
         q_pct = quality_percent(u_cnt, r_cnt)
         monthly_qualities.append(q_pct)
 
-    comparison = {}
-    quarterly_group_data, overall_row, _, _, excluded_models, unmapped_models_in_quarter = calculate_quarterly_engine(
-        conn, selected_quarter, comparison=comparison)
-    conn.close()
-
-    return render_template(
-        "analytics.html", has_data=True, comparison=comparison, timeline_json=json.dumps(timeline), four_panel_data=four_panel_data,
-        available_quarters=available_quarters, selected_quarter=selected_quarter,
-        quarterly_group_data=quarterly_group_data, overall_row=overall_row,
-        unmapped_models_in_quarter=unmapped_models_in_quarter, excluded_models=excluded_models, target_groups=ALL_TARGET_GROUPS,
-        monthly_labels=json.dumps(monthly_labels), monthly_pi_vols=json.dumps(monthly_pi_vols),
-        monthly_pis=json.dumps(monthly_pis), monthly_qualities=json.dumps(monthly_qualities),
-        monthly_errors=json.dumps(monthly_errors)
-    )
+    return dict(four_panel_data=four_panel_data, monthly_labels=json.dumps(monthly_labels),
+                monthly_pi_vols=json.dumps(monthly_pi_vols), monthly_pis=json.dumps(monthly_pis),
+                monthly_qualities=json.dumps(monthly_qualities), monthly_errors=json.dumps(monthly_errors))
 
 
 @app.route("/download_unmapped_models", strict_slashes=False)
@@ -2248,6 +2278,9 @@ def history():
     if mode == 'engineer' and selected_eng and profile:
         from staff_lifecycle import history_profile
         profile.update(history_profile(conn, selected_eng['id']))
+        profile['muted'] = bool(conn.execute(
+            'SELECT 1 FROM ignored_technicians WHERE LOWER(TRIM(username))=?',
+            (clean_username(selected_eng['username']),)).fetchone())
     tat_rule = visible_rule(conn, mode, selected_target)
     conn.close()
     return render_template(
@@ -2731,7 +2764,9 @@ def team():
         station['target_pi'] = station_target(conn,station['id'],target_today.year,target_today.month,station['target_pi'])
     all_engineers = conn.execute(
         "SELECT e.*, s.name as station_name, s.target_pi as default_station_target FROM engineers e LEFT JOIN stations s ON e.station_id = s.id ORDER BY s.sort_order ASC, s.name ASC, e.formal_name ASC").fetchall()
-    muted_techs = conn.execute("SELECT * FROM ignored_technicians ORDER BY username").fetchall()
+    muted_techs = conn.execute('''SELECT m.*, (SELECT e.id FROM engineers e
+        WHERE lower(trim(e.username))=lower(trim(m.username)) LIMIT 1) AS roster_id
+        FROM ignored_technicians m ORDER BY m.username''').fetchall()
     kpi_configs = conn.execute("SELECT * FROM kpi_configs ORDER BY rowid").fetchall()
     target_hc_row = conn.execute(
         "SELECT setting_val FROM system_settings WHERE setting_key = 'target_headcount'").fetchone()
@@ -2800,6 +2835,8 @@ def github_deploy():
     return "Code pulled and web app reloaded successfully!", 200
 
 
+monthly_review.register(app, get_db, monthly_dashboard_context, dashboard_checks,
+                        resolve_engineer_station, is_working_day_status)
 activity_log.register(app, get_db)
 report_corrections.register(app, get_db, get_reporting_db, is_working_day_status)
 register_team_workspace(app, get_db)

@@ -101,11 +101,11 @@
     {% endif %}
 </form>
 
-{% include 'readiness.html' %}
 
-{% include 'dashboard_training.html' %}
 
 {% if empty %}
+{% include 'readiness.html' %}
+{% include 'dashboard_training.html' %}
 <div class="alert alert-info shadow-sm p-4 text-center">
     <h5 class="fw-bold mb-1">No Active Performance Data for {{ report_period }}</h5>
     <p class="mb-0 text-muted small">{% if selected_station %}No assessed AEs at {{ selected_station }}. <a href="{{ url_for('dashboard',period=selected_period,station='') }}">View all stations</a>{% else %}Check the reporting month and activation dates in <a href="/team">Team</a>.{% endif %}</p>
@@ -114,7 +114,7 @@
 
 <!-- HEADLINE KPI CARDS -->
 <div class="row g-3 mb-4 headline-kpis">
-    <div class="col-md-6">
+    <div class="col-3">
         <div class="card shadow-sm border-0 p-3 headline-kpi">
             <div class="d-flex justify-content-between align-items-center">
                 <div>
@@ -126,11 +126,11 @@
             </div>
         </div>
     </div>
-    <div class="col-md-6">
+    <div class="col-3">
         <div class="card shadow-sm border-0 p-3 headline-kpi">
             <div class="d-flex justify-content-between align-items-center">
                 <div>
-                    <small class="kpi-label">{{ 'Station P.I.' if selected_station else 'Average station P.I.' }}</small>
+                    <small class="kpi-label scope-help" tabindex="0" title="{{ 'Station output divided by its equivalent days.' if selected_station else 'Equal average of station P.I. values. Analytics uses grouped output divided by allocated equivalent days.' }}">{{ 'Station P.I.' if selected_station else 'Average station P.I.' }}</small>
                     <h2 class="fw-bold mb-0 text-success">{{ "%.1f"|format(dept_avg_pi) }} <small class="fs-6 kpi-unit">units / equiv. day</small></h2>
                     {{ delta('pi') }}
                 </div>
@@ -138,9 +138,28 @@
             </div>
         </div>
     </div>
+    {% for key,title,threshold in [('quality_pct','Quality',98),('overall_tat_val','TAT',90)] %}
+    {% set assessed=summary|rejectattr(key,'none')|list %}
+    <div class="col-3"><div class="card shadow-sm border-0 p-3 headline-kpi">
+        <small class="kpi-label">{{ title }} ≥ {{ threshold }}%</small>
+        <h2 class="fw-bold mb-0">{{ assessed|selectattr(key,'ge',threshold)|list|length }} / {{ assessed|length }} <small class="fs-6 kpi-unit">AEs</small></h2>
+        <small class="text-muted">With an assessed {{ title }} result</small>
+    </div></div>
+    {% endfor %}
 </div>
-
+{% include 'readiness.html' %}
+<nav class="report-links dashboard-tabs" aria-label="Dashboard reports">
+    <a data-open-panel="overview" href="#overview">P.I. & quality</a>
+    <a data-open-panel="tat" href="#tat">TAT</a>
+    <a data-open-panel="daily" href="#daily">Daily output & attendance</a>
+    {% if not selected_station %}<a data-open-panel="stations" href="#stations">Stations · {{ station_metrics|length }}</a>{% endif %}
+    {% if training_staff %}<a data-open-panel="training" href="#training">Training · {{ training_staff|length }}</a>{% endif %}
+    <input type="search" class="form-control form-control-sm ms-auto" id="filterDashboard" placeholder="Find an AE" aria-label="Filter AE rows">
+</nav>
+{% if training_staff %}<section data-panel="training">{% include 'dashboard_training.html' %}</section>{% endif %}
 {% if not selected_station %}
+<section data-panel="stations">
+
 <div class="d-flex align-items-baseline gap-3 mb-2">
     <h2 class="h6 fw-bold mb-0">Station overview</h2>
     <span class="small text-muted">Select a station to filter this report and its exports.</span>
@@ -169,8 +188,10 @@
     </div>
     {% endfor %}
 </div>
+</section>
 {% endif %}
 
+<section data-panel="overview">
 <!-- CARD 1: P.I. SUMMARY -->
 {% set total_aes = summary|length %}
 {% set pi_met_aes = summary | selectattr('pi_met') | list | length %}
@@ -251,6 +272,8 @@
     </div>
 </div>
 
+</section>
+<section data-panel="tat">
 <!-- CARD 2: TAT COMPLIANCE -->
 {% set tat_met_aes = summary | selectattr('overall_tat_val') | selectattr('overall_tat_val', 'ge', 90) | list | length %}
 <div class="card shadow-sm mb-4 border-0">
@@ -330,11 +353,14 @@
     </div>
 </div>
 
+</section>
+<section data-panel="daily">
 <!-- CARD 3: DAILY MATRIX (STICKY FIRST COLUMN + DOUBLE-CLICK INLINE EDIT) -->
 <div class="card shadow-sm mb-4 border-0">
     <div class="card-header card-header-slate fw-bold d-flex justify-content-between align-items-center py-3">
         <div>
             <span>Daily Output &amp; Attendance Logs</span>
+            {% if show_working_hours %}<select aria-label="Daily rows" class="matrix-choice" id="matrixRows"><option value="both">Both</option><option value="output">Output only</option><option value="attendance">Attendance only</option></select>{% endif %}
             {% if can_edit %}<small class="fw-normal ms-2" style="opacity: 0.85;">Double-click {{ 'hours or output' if show_working_hours else 'output' }} or press Enter to review</small>{% endif %}
         </div>
         <small style="opacity: 0.9;">
@@ -423,6 +449,7 @@
     </div>
 </div>
 
+</section>
 <!-- INLINE EDIT CELL MODAL -->
 {% if can_edit %}<div class="modal fade" id="editCellModal" data-year="{{ rep_year }}" data-month="{{ rep_month }}" aria-labelledby="editCellTitle" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">

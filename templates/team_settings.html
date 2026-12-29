@@ -129,7 +129,8 @@
                     <tbody>
                         {% for m in muted_techs %}
                         <tr>
-                            <td><code>{{ m.username }}</code></td>
+                            <td><code>{{ m.username }}</code>
+                                {% if can_edit and m.roster_id %}<a class="review-pending ms-2" href="{{ url_for('history',mode='engineer',target=m.roster_id,show_resigned=1) }}">Also on staff roster</a>{% endif %}</td>
                             <td>{{ m.reason or 'FTE / Untracked Tech' }}</td>
 {% if can_edit %}                            <td class="text-end">
                                 <button type="button" data-post-action="/unmute_technician/{{ m.id }}" class="btn btn-outline-primary btn-sm py-0">Unmute</button>

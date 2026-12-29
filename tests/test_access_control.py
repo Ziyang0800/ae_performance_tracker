@@ -76,6 +76,17 @@ class AccessTests(unittest.TestCase):
         restarted.set_cookie('ae_access',remembered_cookie)
         self.assertEqual(restarted.get('/').status_code,302)
 
+    def test_management_landing_and_owner_closing_permissions(self):
+        self.assertTrue(self.login('markmich').location.endswith('/management'))
+        html=self.client.get('/management').text
+        self.assertIn('Station performance',html)
+        self.assertNotIn('data-health',html)
+        self.assertEqual(self.client.get('/data-health').status_code,403)
+        self.assertEqual(self.client.post('/data-health',data={'_csrf':self.csrf()}).status_code,403)
+        results=self.client.get('/quick-find').json
+        self.assertTrue(any(r['name']=='Test Engineer' for r in results))
+        self.assertTrue(all(r['url'].startswith('/history?') for r in results))
+
     def test_navigation_links_keep_manager_out_of_owner_controls(self):
         self.login()
         for view,label in [('timeline','Employment timeline'),('display','Display preferences'),('kpi','KPI targets')]:

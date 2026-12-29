@@ -1,0 +1,110 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="report-page-heading d-flex justify-content-between align-items-center">
+    <h1>{{ 'Data health & monthly closing' if health else 'Management overview' }}</h1>
+    <div class="d-flex gap-2 align-items-center">
+        <a class="btn btn-outline-primary btn-sm" href="{{ url_for('dashboard',period=selected_period,station='') }}">Detailed dashboard</a>
+        {% if can_edit and not health %}<a class="btn btn-outline-primary btn-sm" href="{{ url_for('data_health',period=selected_period) }}">Data health</a>{% endif %}
+        <form class="d-flex gap-2" method="get">
+            <select class="form-select form-select-sm" name="period" aria-label="Reporting month">
+                {% for p in available_periods %}<option value="{{ p.val }}" {{ 'selected' if p.val==selected_period }}>{{ p.label }}</option>{% endfor %}
+            </select>
+            <button class="btn btn-sm btn-primary">Show</button>
+        </form>
+    </div>
+</div>
+{% if not available_periods %}
+<p class="alert alert-light">No reporting months available yet.</p>
+{% elif health %}
+<div class="row g-3">
+    <div class="col-lg-8">
+        <section class="card review-card">
+            <div class="d-flex justify-content-between align-items-center"><h2>Source records · {{ report_period }}</h2><a href="{{ url_for('upload') }}">Import data</a></div>
+            <div class="review-totals">
+                {% for name,key in [('Calibrations','calibrations'),('Attendance entries','attendance'),('Rejections','rejection_logs'),('Quality records','quality_logs')] %}
+                <div>{{ name }}<strong>{{ '{:,}'.format(counts[key]) }}</strong></div>{% endfor %}
+            </div>
+            <p>Counts show records on file. Verify that each source covers the entire month, including months with zero rejections.</p>
+        </section>
+        {% set selected_station='' %}
+        {% include 'readiness.html' %}
+        <section class="card review-card">
+            <h2>Muted usernames on the staff roster · {{ conflicts|length }}</h2>
+            <p>All periods, including departed staff. A mute applies across reporting months. Check the assignment before changing it.</p>
+            {% for person in conflicts %}
+            <div class="review-conflict">
+                <a href="{{ url_for('history',mode='engineer',target=person.id,show_resigned=1,focus=selected_period,_anchor='month-' ~ selected_period) }}">{{ person.formal_name }}</a>
+                <span>{{ person.username }}</span>
+                <a href="{{ url_for('team',view='muted') }}">Check mute</a>
+            </div>{% else %}<span class="text-success">No conflicts found.</span>{% endfor %}
+        </section>
+    </div>
+    <div class="col-lg-4">
+        <section class="card review-card close-checks">
+            <div class="d-flex justify-content-between align-items-center"><h2>{{ report_period }}</h2>
+            <span class="{{ 'check-status' if status=='Closed' else 'review-pending' }}">{{ status }}</span></div>
+            {% if closed %}
+            <p>Last closed by {{ closed.checked_by }} · {{ checked_at.strftime('%d %b %Y, %H:%M') }} MYT</p>
+            <blockquote>{{ closed.note }}</blockquote>
+            {% if status=='Review again' %}<p class="text-danger">Records or results changed after closing. Check the updated report.</p>{% endif %}
+            {% endif %}
+            <p>Closing records a reporting check. KPIs continue to recalculate. Incentives remain estimates.</p>
+            {% if status!='Closed' and not can_close %}
+            <p class="alert alert-light">Closing is available for completed months with calibrations, attendance and assessed staff.</p>
+            {% else %}
+            <form method="post">
+                <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                <input type="hidden" name="period" value="{{ selected_period }}">
+                <input type="hidden" name="status" value="{{ status }}">
+                <input type="hidden" name="digest" value="{{ digest }}">
+                {% if status!='Closed' %}
+                <label><input type="checkbox" name="sources" value="yes" required> I checked calibration and attendance coverage.</label>
+                <label><input type="checkbox" name="quality" value="yes" required> I verified rejections, quality and model mappings.</label>
+                <label><input type="checkbox" name="exceptions" value="yes" required> I reviewed corrections, TAT adjustments and outstanding flags.</label>
+                {% endif %}
+                <label class="d-block mt-3">{{ 'Reason for reopening' if status=='Closed' else 'Review note and outstanding items' }}
+                    <textarea class="form-control mt-1" rows="3" name="note" maxlength="500" required></textarea>
+                </label>
+                <button class="btn {{ 'btn-outline-secondary' if status=='Closed' else 'btn-primary' }} w-100 mt-3" name="action" value="{{ 'reopen' if status=='Closed' else 'close' }}">{{ 'Reopen' if status=='Closed' else 'Close' }} {{ report_period }}</button>
+            </form>
+            {% endif %}
+            <a href="{{ url_for('activity_history',category='Closing') }}">Closing activity</a>
+            <a href="{{ url_for('correction_history',period=selected_period) }}">Check corrections</a>
+        </section>
+    </div>
+</div>
+{% else %}
+{% set met=summary|selectattr('pi_met')|list|length %}
+<section class="card review-card">
+    <div class="d-flex align-items-center justify-content-between">
+        <h2>All stations · {{ report_period }}</h2>
+        <a href="{{ url_for('incentive_report',period=selected_period,station='') }}">View incentives</a>
+    </div>
+    <div class="review-totals">
+        <div>Output<strong>{{ '{:,}'.format(dept_total_units) }}</strong>{% if changes.available %}{{ '%+d'|format(changes.output) }} vs {{ changes.label }}{% endif %}</div>
+        <div>Average station P.I.<strong>{{ '%.1f'|format(dept_avg_pi) if not empty else 'N/A' }}</strong>{% if changes.available %}{{ '%+.1f'|format(changes.pi) if changes.pi else 'No change' }} vs {{ changes.label }}{% endif %}</div>
+        <div>AEs meeting P.I.<strong>{{ met }} / {{ summary|length }}</strong>{{ training_staff|length }} in training during the month</div>
+        <div>Confirmed components<strong>RM {{ '{:,}'.format(confirmed) }}</strong>{{ pending }} {{ 'entry' if pending==1 else 'entries' }} pending review</div>
+    </div>
+</section>
+<section class="card review-card">
+    <h2>Station performance</h2>
+    <p>Quality and TAT show the number of AEs meeting the threshold out of those with a result. Select a station to review its dashboard.</p>
+    <table class="table align-middle overview-stations">
+        <thead><tr><th>Station</th><th>AEs</th><th>Output</th><th>P.I. target</th><th>Actual P.I.</th><th>Quality ≥98%</th><th>TAT ≥90%</th></tr></thead>
+        <tbody>
+        {% for name,st in station_metrics.items() %}
+        {% set members=summary|selectattr('station','equalto',name)|list %}
+        <tr><th><a href="{{ url_for('dashboard',period=selected_period,station=name) }}">{{ name }}</a></th>
+        <td>{{ st.headcount }}</td><td>{{ st.units }}</td><td>{{ st.target_pi }}</td>
+        <td><span class="{{ 'check-status' if st.pi_met else 'review-pending' }}">{{ st.pi }} · {{ 'Met' if st.pi_met else 'Below' }}</span></td>
+        {% for key,goal in [('quality_pct',98),('overall_tat_val',90)] %}
+        {% set assessed=members|rejectattr(key,'none')|list %}
+        <td>{% if assessed %}{{ assessed|selectattr(key,'ge',goal)|list|length }} / {{ assessed|length }}{% else %}N/A{% endif %}</td>
+        {% endfor %}</tr>{% else %}<tr><td colspan="7">No assessed results.</td></tr>{% endfor %}
+        </tbody>
+    </table>
+    <p>Each station contributes equally to the dashboard P.I. Analytics divides grouped output by allocated equivalent days.</p>
+</section>
+{% endif %}
+{% endblock %}

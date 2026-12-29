@@ -16,6 +16,58 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
         with self.connection() as conn:
             conn.execute("INSERT OR IGNORE INTO staff_roles VALUES (1,'AE')")
 
+    def test_close_checks_live_records_and_detects_late_edits(self):
+        from datetime import date
+        with patch('monthly_review.date') as calendar_date:
+            calendar_date.today.return_value=date(2027,1,2)
+            url='/data-health?period=2026-11'
+            html=self.client.get(url).text
+            digest=re.search(r'name="digest" value="([0-9a-f]+)"',html).group(1)
+            form=dict(period='2026-11',status='Open',digest=digest,note='Checked source files',
+                      sources='yes',quality='yes',action='close')
+            self.assertEqual(self.client.post('/data-health',data=form).status_code,400)
+            form['exceptions']='yes'
+            before=self.snapshot()
+            self.assertEqual(self.client.post('/data-health',data=form).status_code,302)
+            self.assertEqual(self.snapshot(),before)
+            self.assertIn('Last closed by test.owner',self.client.get(url).text)
+            self.assertIn('Checked source files',self.client.get('/activity?category=Closing').text)
+            with self.connection() as c:
+                c.execute('UPDATE calibrations SET mos=0 WHERE cal_month=10')
+            self.assertIn('value="Closed"',self.client.get(url).text)
+            with self.connection() as c:
+                c.execute('UPDATE calibrations SET mos=0 WHERE cal_month=11')
+            fresh=self.client.get(url).text
+            self.assertIn('Review again',fresh)
+            form.update(action='reopen',status='Closed')
+            self.assertEqual(self.client.post('/data-health',data=form).status_code,409)
+            form.update(status='Review again',digest=re.search(r'name="digest" value="([0-9a-f]+)"',fresh).group(1))
+            self.assertEqual(self.client.post('/data-health',data=form).status_code,302)
+            self.assertIn('value="Open"',self.client.get(url).text)
+
+    def test_cross_report_conflict_disclosure_does_not_award_or_hide_rows(self):
+        with self.connection() as c:
+            c.execute("INSERT INTO ignored_technicians(username,reason) VALUES ('TEST.AE','FTE')")
+        html=self.client.get('/incentives?year=2026').text
+        self.assertIn('Muted technician with recorded attendance',html)
+        self.assertIn('Review queue · 2',html)
+        self.assertIn('Also on staff roster',self.client.get('/team?view=muted').text)
+        self.assertIn('This staff username is muted',self.client.get('/history?mode=engineer&target=1').text)
+        self.assertIn('Check mute',self.client.get('/data-health?period=2026-11').text)
+
+    def test_reuse_and_invalidate_monthly_calculations(self):
+        with patch.object(self.web,'_monthly_report',wraps=self.web._monthly_report) as compute:
+            ctx=self.web.monthly_dashboard_context('2026-11')
+            ctx['summary'].clear()
+            self.assertEqual(len(self.web.monthly_dashboard_context('2026-11')['summary']),1)
+            self.assertEqual(compute.call_count,1)
+            with self.connection() as c:
+                c.execute('DELETE FROM calibrations WHERE cal_month=11 AND mos=0')
+            self.assertEqual(self.web.monthly_dashboard_context('2026-11')['dept_total_units'],3)
+            self.assertEqual(compute.call_count,2)
+        self.assertIn('Per available month',self.client.get('/analytics').text)
+        self.assertIn('Quarter total ÷ 3',self.client.get('/analytics').text)
+
     def cell(self, kind='output', day=1, month=11, **extra):
         return dict(type=kind, engineer_id=1, year=2026, month=month, day=day, **extra)
 

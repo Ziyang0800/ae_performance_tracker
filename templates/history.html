@@ -43,6 +43,9 @@
     }
 </style>
 
+ {% if mode=='engineer' and profile and profile.muted and can_edit %}
+<div class="alert alert-warning">This staff username is muted. History retains individual records. Dashboard and grouped reporting exclude this username, so incentives may need review. <a href="{{ url_for('team',view='muted') }}">Check muted technicians</a></div>
+{% endif %}
 <div class="report-page-heading"><div class="page-eyebrow">Workspace / Staff & station history</div><h1>Performance history</h1><p>Review career performance, station assignments and the months behind each result.</p></div>
 <div class="desktop-toolbar history-toolbar" aria-label="History controls">
     <form id="historySelect" method="GET" action="/history" class="d-flex align-items-center gap-3 history-selector">

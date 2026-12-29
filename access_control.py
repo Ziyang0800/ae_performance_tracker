@@ -323,7 +323,7 @@ def register_access(app, get_db):
     @app.route('/login', methods=['GET','POST'], endpoint='access_login')
     def login():
         if g.access_user:
-            return redirect(url_for('dashboard'))
+            return redirect(url_for('management' if g.access_user['role']=='manager' else 'dashboard'))
         error, status = None, 200
         if request.method == 'POST':
             username = request.form.get('username','').strip()[:64]
@@ -348,7 +348,7 @@ def register_access(app, get_db):
                             session['access_sid'] = sid
                             session['access_expires'] = expires
                             csrf_token()
-                            return redirect(url_for('dashboard'))
+                            return redirect(url_for('management' if user['role']=='manager' else 'dashboard'))
                         if user:
                             audit(conn, user['id'], 'sign_in_failed')
                         error = 'Unable to sign in. Check your username and password.'

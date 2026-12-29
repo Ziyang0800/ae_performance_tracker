@@ -101,7 +101,7 @@ def register(app, get_db):
     def activity_history():
         if g.access_user['role'] != 'owner':
             abort(403)
-        categories = ('Imports','Corrections','TAT','Transfers','P.I. targets')
+        categories = ('Imports','Corrections','TAT','Transfers','P.I. targets','Closing')
         category = request.args.get('category','')
         query = request.args.get('q','').strip()[:100]
         with closing(get_db()) as conn:

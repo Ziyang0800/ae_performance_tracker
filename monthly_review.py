@@ -1,0 +1,139 @@
+"""Management and owner review of live monthly reports. No payment or KPI snapshots."""
+from contextlib import closing
+from datetime import date
+from hashlib import sha256
+import json
+
+from flask import abort, flash, g, jsonify, redirect, render_template, request, session, url_for
+
+import activity_log
+from access_control import malaysia_time
+import incentives
+from monthly_insights import comparison
+from report_cache import calculate, revision
+from reporting_policy import keep_engineers, keep_stations
+
+
+def init_review(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS month_closing (
+        period TEXT PRIMARY KEY, checked_by TEXT NOT NULL, checked_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        source_digest TEXT NOT NULL, note TEXT NOT NULL)""")
+
+
+def source_check(conn, ctx, checks):
+    """Detect changed source rows even where rounded KPI results stay the same."""
+    y, m = ctx['rep_year'], ctx['rep_month']
+    digest = sha256()
+
+    def feed(data):
+        digest.update(json.dumps(data, default=str, ensure_ascii=True, separators=(',', ':')).encode())
+        digest.update(b'\n')
+
+    counts = {}
+    for table, year, month in [('calibrations', 'cal_year', 'cal_month'), ('attendance', 'year', 'month'),
+                               ('rejection_logs', 'reject_year', 'reject_month'), ('quality_logs', 'year', 'month')]:
+        counts[table] = 0
+        feed(table)
+        for row in conn.execute(f'SELECT * FROM main.{table} WHERE {year}=? AND {month}=? ORDER BY rowid', (y, m)):
+            counts[table] += 1
+            feed(tuple(row))
+    for row in conn.execute('''SELECT DISTINCT UPPER(TRIM(c.model_id)), g.group_name
+        FROM (SELECT model_id FROM main.calibrations WHERE cal_year=? AND cal_month=?
+              UNION SELECT model_id FROM main.rejection_logs WHERE reject_year=? AND reject_month=?) c
+        LEFT JOIN model_groups g ON UPPER(TRIM(g.model_id))=UPPER(TRIM(c.model_id)) ORDER BY 1,2''', (y, m, y, m)):
+        feed(tuple(row))
+    for row in conn.execute('SELECT id FROM tat_adjustment_batches WHERE period=? ORDER BY id',
+                            (ctx['selected_period'],)):
+        feed(tuple(row))
+    for key in ('summary', 'training_staff', 'station_metrics', 'warnings', 'unmapped_techs'):
+        feed(ctx.get(key))
+    feed(checks['models'])
+    feed([r['engineer_id'] for r in checks['stale']])
+    feed([r['engineer_id'] for r in checks['pending']])
+    return counts, digest.hexdigest()
+
+
+def register(app, get_db, monthly_context, readiness, resolve_station, working_day):
+    def context(period):
+        if period:
+            incentives.month(period)
+        ctx = monthly_context(period, daily=False)
+        if period and period != ctx['selected_period']:
+            abort(400, 'This reporting month has no source records.')
+        return ctx
+
+    @app.get('/management')
+    def management():
+        ctx = context(request.args.get('period') or session.get('report_period'))
+        period = ctx['selected_period']
+        with closing(get_db()) as conn:
+            awards = calculate(conn, ('awards', period), lambda: [
+                dict(row, period=period) for row in incentives.report(
+                    conn, ctx['rep_year'], ctx['rep_month'], ctx['summary'], resolve_station, working_day)])
+        return render_template('monthly_review.html', **ctx, health=False,
+                               changes=comparison(ctx, '', monthly_context),
+                               confirmed=sum(r['total'] for r in awards),
+                               pending=sum(r['pending'] for r in awards))
+
+    @app.route('/data-health', methods=['GET', 'POST'])
+    def data_health():
+        if g.access_user['role'] != 'owner':
+            abort(403)
+        saving = request.method == 'POST'
+        requested = request.form.get('period') if saving else request.args.get('period', session.get('report_period'))
+        if saving and not requested:
+            abort(400)
+        with closing(get_db()) as conn:
+            version = revision(conn)
+            ctx = context(requested)
+            period = ctx['selected_period']
+            checks = readiness(ctx, '')
+            counts, fingerprint = source_check(conn, ctx, checks)
+            closed = conn.execute('SELECT * FROM month_closing WHERE period=?', (period,)).fetchone()
+            conflicts = conn.execute("""SELECT e.formal_name, e.id, m.username, e.resigned_date
+                FROM ignored_technicians m JOIN engineers e ON LOWER(TRIM(e.username))=LOWER(TRIM(m.username))
+                ORDER BY e.formal_name""").fetchall()
+            can_close = bool(counts['calibrations'] and counts['attendance'] and not ctx['empty']
+                             and period < date.today().strftime('%Y-%m'))
+            status = 'Open' if not closed else 'Closed' if closed['source_digest']==fingerprint else 'Review again'
+            if saving:
+                action = request.form.get('action')
+                note = request.form.get('note','').strip()
+                if not note or len(note)>500 or action not in ('close','reopen'):
+                    abort(400, 'Enter a review note of up to 500 characters.')
+                if action=='close' and (not can_close or status=='Closed' or
+                                        not all(request.form.get(k)=='yes' for k in ('sources','quality','exceptions'))):
+                    abort(400, 'Complete the month checks before closing.')
+                if action=='reopen' and not closed:
+                    abort(400)
+                with conn:
+                    conn.execute('BEGIN IMMEDIATE')
+                    current = conn.execute('SELECT * FROM month_closing WHERE period=?', (period,)).fetchone()
+                    if (version != revision(conn) or current != closed or request.form.get('digest')!=fingerprint
+                            or request.form.get('status')!=status):
+                        abort(409, 'The report changed during review. Reload and review the latest results.')
+                    if action=='close':
+                        conn.execute('''INSERT OR REPLACE INTO month_closing
+                            (period,checked_by,source_digest,note) VALUES (?,?,?,?)''',
+                            (period, g.access_user['username'], fingerprint, note))
+                    else:
+                        conn.execute('DELETE FROM month_closing WHERE period=?', (period,))
+                    activity_log.log_event(conn, 'Closing', 'Month closed' if action=='close' else 'Month reopened',
+                                           period, note)
+                flash('Month closed.' if action=='close' else 'Month reopened.', 'success')
+                return redirect(url_for('data_health', period=period))
+            return render_template('monthly_review.html', health=True, **ctx, checks=checks,
+                                   counts=counts, conflicts=conflicts, can_close=can_close,
+                                   status=status, closed=closed, digest=fingerprint,
+                                   checked_at=malaysia_time(closed['checked_at']) if closed else None)
+
+    @app.get('/quick-find')
+    def quick_find():
+        with closing(get_db()) as conn:
+            staff = keep_engineers(conn, conn.execute('SELECT * FROM engineers ORDER BY formal_name'))
+            stations = keep_stations(conn, conn.execute('SELECT * FROM stations ORDER BY sort_order,name'))
+            return jsonify([dict(kind='AE', name=e['formal_name'], alias=e['display_name'] or '',
+                                 url=url_for('history',mode='engineer',target=e['id'],show_resigned=1))
+                            for e in staff] +
+                           [dict(kind='Station', name=s['name'], alias='',
+                                 url=url_for('history',mode='station',target=s['name'])) for s in stations])

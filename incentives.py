@@ -8,6 +8,7 @@ from flask import abort, render_template, request, send_file, session
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 import staff_lifecycle as life
+import report_cache
 from reporting_policy import report_eligible
 
 
@@ -31,6 +32,7 @@ def awards(quality, tat, pi, target, attended=True, mech=False, no_activity=Fals
 def report(conn, year, month, summary, resolve_station, working_day):
     key=lambda s:re.sub(r'\s+',' ',str(s or '').strip().replace('"','')).casefold()
     metrics={r['engineer_id']:r for r in summary}
+    muted={str(r[0] or '').strip().lower() for r in conn.execute('SELECT username FROM ignored_technicians')}
     attendance={}
     for row in conn.execute('SELECT * FROM main.attendance WHERE year=? AND month=?',(year,month)):
         attendance.setdefault(key(row['formal_name']),[]).append(row)
@@ -70,6 +72,9 @@ def report(conn, year, month, summary, resolve_station, working_day):
             result=dict(qt_award=0,pi_award=0,fixed_award=0,total=0,pending=False,reason='Not eligible — outside assessed reporting scope')
         if not worked and service_attendance and not mech:
             result['reason']='Not eligible — no active-service attendance (training only)'
+        row['muted']=str(e['username'] or '').strip().lower() in muted
+        if row['muted'] and result['pending'] and not r:
+            result['reason']='Muted technician with recorded attendance. The dashboard excludes this username. Check the staff assignment and mute status.'
         row.update(result)
         row['station_sort_order']=station_order
         rows.append(row)
@@ -103,6 +108,7 @@ def summaries(rows):
             summary[field]=sum(values) if values else None
             if values and field in ('pi','quality','tat'):
                 summary[field]=round(sum(values)/len(values),2)
+        summary['by_month']={r['period']: r for r in records}
         results.append(summary)
     return sorted(results,key=lambda r:(r['station_sort_order'],r['station'],r['formal_name']))
 
@@ -135,13 +141,15 @@ def register(app, get_db, monthly_context, resolve_station, working_day):
             expected=(last.year-first.year)*12+last.month-first.month+1
             station=args.get('station',session.get('report_station','') if scope=='month' else '')
             rows=[]
-            for selected in months:
+            def monthly_rows(selected):
                 d=month(selected)
                 calculated=monthly_context(selected,daily=False)
                 summary=calculated['summary'] if calculated['selected_period']==selected else []
-                for row in report(conn,d.year,d.month,summary,resolve_station,working_day):
-                    row['period']=selected
-                    rows.append(row)
+                return [dict(row,period=selected) for row in
+                        report(conn,d.year,d.month,summary,resolve_station,working_day)]
+
+            for selected in months:
+                rows.extend(report_cache.calculate(conn, ('awards', selected), lambda: monthly_rows(selected)))
         stations=list(dict.fromkeys(r['station'] for r in rows))
         if station and station not in stations:
             stations.append(station)
@@ -149,10 +157,22 @@ def register(app, get_db, monthly_context, resolve_station, working_day):
             session.update(report_period=period,report_station=station)
         if station:
             rows=[r for r in rows if r['station']==station]
+        if request.endpoint=='export_incentives' and 'ae' in args:
+            ids=args.getlist('ae',type=int)
+            if not ids or len(ids)!=len(args.getlist('ae')):
+                abort(400,'Select valid AEs for the filtered export.')
+            rows=[r for r in rows if r['engineer_id'] in ids]
+            if not rows:
+                abort(400,'No results match this selection.')
         periods=sorted(set(periods+[period]),reverse=True)
         years=sorted({m[:4] for m in periods}|{year,str(date.today().year)},reverse=True)
         params={'month':dict(period=period),'year':dict(year=year),'range':dict(start=start,end=end)}[scope]
-        return dict(rows=rows,people=summaries(rows),scope=scope,period=period,periods=periods,years=years,
+        # Preserve empty months within a year. Very long ranges show only months with source data.
+        offset=first.year*12+first.month-1
+        axis=[f'{v//12:04d}-{v%12+1:02d}' for v in range(offset,offset+expected)] if expected<=120 else months
+        return dict(rows=rows,people=summaries(rows),scope=scope,axis=axis,month_names=calendar.month_abbr,
+                    review_rows=[r for r in rows if r['pending']],
+                    review_people=len({r['engineer_id'] for r in rows if r['pending']}),period=period,periods=periods,years=years,
                     year=year,start=start,end=end,months=months,expected=expected,stations=stations,station=station,
                     params=dict(station=station,**params),total=sum(r['total'] for r in rows),
                     pending=sum(r['pending'] for r in rows),label=label)
@@ -217,5 +237,8 @@ def register(app, get_db, monthly_context, resolve_station, working_day):
             rules.column_dimensions['B'].width=66
             rules.append(['KPI averages use available monthly values with equal weight and exclude N/A. Awards are calculated separately for each month.'])
             rules.append(['Months without imported attendance or calibration records are omitted. Counts sum available values only.'])
+        if 'ae' in request.args:
+            filename+='_filtered'
+            rules.append(['Filtered export', 'Only selected AEs are included. Totals reflect this selection.'])
         stream=BytesIO();wb.save(stream);stream.seek(0)
         return send_file(stream,as_attachment=True,download_name=f'AE_Incentives_{filename}.xlsx',mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
