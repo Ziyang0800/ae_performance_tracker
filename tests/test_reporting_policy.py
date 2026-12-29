@@ -5,10 +5,21 @@ from unittest.mock import patch
 import openpyxl
 from pptx import Presentation
 import test_regressions
-from reporting_policy import (record_flag_change, engineer_tracked, station_active, report_eligible)
+from reporting_policy import (PeriodRoster, record_flag_change, engineer_tracked, station_active, report_eligible)
 
 
 class ReportingPolicyTests(test_regressions.RegressionTests):
+    def test_batch_lookup_matches_individual_checks_after_transfers_and_flag_changes(self):
+        with self.connection() as conn:
+            record_flag_change(conn,'station',self.station_b,1,0,date(2026,10,31))
+            record_flag_change(conn,'engineer',1,1,0,date(2026,12,31))
+            roster=PeriodRoster(conn)
+            for y,m in [(2026,9),(2026,10),(2026,11),(2026,12),(2027,1)]:
+                self.assertEqual(roster.tracked(1,y,m),engineer_tracked(conn,1,y,m))
+                self.assertEqual(roster.eligible(1,y,m),report_eligible(conn,1,y,m))
+            self.assertEqual(roster.station(1,2026,10),self.station_a)
+            self.assertEqual(roster.station(1,2026,11),self.station_b)
+
     def quarter(self):
         conn=self.web.get_db()
         try:

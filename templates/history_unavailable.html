@@ -1,0 +1,14 @@
+{% extends 'base.html' %}
+{% block content %}
+<section class="card mx-auto p-4" style="max-width:680px">
+    <div class="page-eyebrow">Performance history</div>
+    <h1 class="h4 mt-2">History unavailable{% if person %} for {{ person.formal_name }}{% endif %}</h1>
+    <p>{% if station %}The requested station is outside the available reporting history.
+       {% elif person %}This profile is outside the current reporting selection. Check dated role changes, reporting eligibility and departure dates.
+       {% else %}The requested staff profile could not be found.{% endif %}</p>
+    <div class="d-flex gap-3 align-items-center">
+        {% if person %}<a class="btn btn-primary" href="{{ url_for('team',view='staff',selected=person.id) }}">View staff profile</a>{% endif %}
+        <a href="{{ url_for('team',view='stations' if station else 'staff') }}">Choose another {{ 'station' if station else 'profile' }}</a>
+    </div>
+</section>
+{% endblock %}

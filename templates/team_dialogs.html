@@ -46,11 +46,11 @@
                             <input type="number" step="0.1" id="edit_custom_target_pi" readonly class="form-control form-control-sm">
                         </div>
                     </div>
-                    <div class="mb-3"><label class="form-label small fw-bold" for="edit_staff_role">Role</label><select class="form-select form-select-sm" name="staff_role" id="edit_staff_role"><option>AE</option><option>Admin</option></select><small class="text-muted">Training is a status, independent of the staff role.</small></div>
+                    <div class="mb-3"><label class="form-label small fw-bold" for="edit_staff_role">Role</label><input class="form-control form-control-sm" readonly id="edit_staff_role"><small class="text-muted">Use Record change → Change role to retain earlier reporting dates.</small></div>
                     <div class="mb-3 form-check">
                         <input class="form-check-input" type="checkbox" name="track_performance" value="1" id="edit_track_performance">
                         <label class="form-check-label fw-bold small text-dark" for="edit_track_performance">
-                            Enable performance reporting (changes apply from next month)
+                            Enable performance reporting for AE service (changes apply from next month)
                         </label>
                     </div>
                     <div class="row g-2 mb-3">

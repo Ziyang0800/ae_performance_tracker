@@ -25,6 +25,13 @@ def init_lifecycle(conn):
         engineer_id INTEGER NOT NULL, start_date TEXT NOT NULL, end_date TEXT NOT NULL,
         status TEXT NOT NULL CHECK(status IN ('active','training')),
         PRIMARY KEY(engineer_id,start_date));
+    CREATE TABLE IF NOT EXISTS staff_admin_segments (
+        engineer_id INTEGER NOT NULL REFERENCES engineers(id),
+        start_date TEXT NOT NULL, end_date TEXT NOT NULL,
+        PRIMARY KEY(engineer_id,start_date));
+    CREATE VIEW IF NOT EXISTS staff_service_segments AS
+        SELECT engineer_id,start_date,end_date,status FROM staff_lifecycle_segments
+        UNION ALL SELECT engineer_id,start_date,end_date,'support' FROM staff_admin_segments;
     CREATE TABLE IF NOT EXISTS staff_quality_reviews (
         engineer_id INTEGER NOT NULL, year INTEGER NOT NULL, month INTEGER NOT NULL,
         assessed_mistakes INTEGER NOT NULL CHECK(assessed_mistakes>=0),
@@ -76,13 +83,64 @@ def add_event(conn, eid, action, when, details, note):
                  (eid, action, str(iso(when)), json.dumps(details), note.strip()))
 
 
+def role_at(conn, eid, when=None):
+    """Use the explicitly confirmed starting role, even for a backfilled transfer."""
+    when = str(when or date.today())
+    role = None
+    for day, raw in conn.execute("""SELECT effective_date,details FROM staff_lifecycle_events
+            WHERE engineer_id=? AND action='role' AND voided_at IS NULL ORDER BY effective_date,id""", (eid,)):
+        details = json.loads(raw)
+        if role is None:
+            role = details['from_role']
+        if day > when:
+            break
+        role = details['to_role']
+    if role:
+        return role
+    row = conn.execute("""SELECT COALESCE(r.role,p.role,CASE WHEN e.track_performance=0 THEN 'Admin' ELSE 'AE' END)
+        FROM engineers e LEFT JOIN staff_roles r ON r.engineer_id=e.id
+        LEFT JOIN staff_lifecycle_profiles p ON p.engineer_id=e.id WHERE e.id=?""", (eid,)).fetchone()
+    return row[0] if row else None
+
+
+def split_roles(segments, changes):
+    """Intersect service and role dates. Only AE intervals enter existing KPI views."""
+    if not changes:
+        return segments, []
+    role = changes[0][1]['from_role']
+    previous = None
+    for day, change in changes:
+        if day == previous or role != change['from_role']:
+            raise ValueError('Role changes must alternate on distinct dates. Correct the conflicting entry first.')
+        if not any(start <= day <= end for _,start,end,_ in segments):
+            raise ValueError('The role change must fall within a service period.')
+        previous, role = day, change['to_role']
+    assessed, support = [], []
+    for eid, start, end, status in segments:
+        role = changes[0][1]['from_role']
+        def append_interval(a, b, current):
+            if current == 'Admin':
+                support.append((eid,a,b))
+            else:
+                assessed.append((eid,a,b,status))
+        for day, change in changes:
+            if day > end:
+                break
+            if day > start:
+                append_interval(start, str(iso(day)-timedelta(days=1)), role)
+                start = day
+            role = change['to_role']
+        append_interval(start, end, role)
+    return assessed, support
+
+
 def rebuild(conn, eid):
     rows = conn.execute('SELECT action,effective_date,details FROM staff_lifecycle_events '
                         'WHERE engineer_id=? AND voided_at IS NULL ORDER BY effective_date,id', (eid,)).fetchall()
     segments, start, status, employed, last_exit = [], None, None, False, None
     for action, when, raw in rows:
         when, details = iso(when), json.loads(raw)
-        if action in ('transfer','assignment_corrected'):
+        if action in ('transfer','assignment_corrected','role'):
             continue
         if action in ('join', 'rejoin'):
             if employed or (action == 'join' and segments):
@@ -117,9 +175,11 @@ def rebuild(conn, eid):
             end_month = when[:7]+f'-{calendar.monthrange(int(when[:4]),int(when[5:7]))[1]:02d}'
             if not any(a <= end_month and b >= start_month for _,a,b,_ in segments):
                 raise ValueError('Correct the station transfer first; its month no longer overlaps a service period.')
+    changes = [(day,json.loads(raw)) for action,day,raw in rows if action=='role']
+    segments, support = split_roles(segments, changes)
     overrides = conn.execute('SELECT year,month FROM quality_overrides WHERE engineer_id=?', (eid,)).fetchall()
     if overrides:
-        previous = conn.execute('SELECT * FROM staff_lifecycle_segments WHERE engineer_id=?', (eid,)).fetchall()
+        previous = conn.execute('SELECT * FROM staff_service_segments WHERE engineer_id=?', (eid,)).fetchall()
         for year, month in overrides:
             first = f'{year}-{month:02d}-01'
             last = f'{year}-{month:02d}-{calendar.monthrange(year,month)[1]:02d}'
@@ -130,10 +190,12 @@ def rebuild(conn, eid):
                 conn.execute('DELETE FROM quality_overrides WHERE engineer_id=? AND year=? AND month=?', (eid,year,month))
     conn.execute('DELETE FROM staff_lifecycle_segments WHERE engineer_id=?', (eid,))
     conn.executemany('INSERT INTO staff_lifecycle_segments VALUES (?,?,?,?)', segments)
+    conn.execute('DELETE FROM staff_admin_segments WHERE engineer_id=?', (eid,))
+    conn.executemany('INSERT INTO staff_admin_segments VALUES (?,?,?)', support)
 
 
 def version(conn, eid):
-    return conn.execute('SELECT COUNT(*) FROM staff_lifecycle_events WHERE engineer_id=?', (eid,)).fetchone()[0]
+    return conn.execute('SELECT COUNT(*)+COUNT(voided_at) FROM staff_lifecycle_events WHERE engineer_id=?', (eid,)).fetchone()[0]
 
 
 def state_at(conn, eid, when=None):
@@ -147,11 +209,11 @@ def state_at(conn, eid, when=None):
         role=conn.execute('SELECT role FROM staff_roles WHERE engineer_id=?',(eid,)).fetchone()
         admin=role[0]=='Admin' if role else not r[3]
         return 'support' if admin else 'active' if r[1] and r[1] <= when else 'training'
-    segment = conn.execute('SELECT status FROM staff_lifecycle_segments WHERE engineer_id=? AND start_date<=? AND end_date>=?', (eid,when,when)).fetchone()
+    segment = conn.execute('SELECT status FROM staff_service_segments WHERE engineer_id=? AND start_date<=? AND end_date>=?', (eid,when,when)).fetchone()
     if not segment:
-        earlier = conn.execute('SELECT 1 FROM staff_lifecycle_segments WHERE engineer_id=? AND end_date<?',(eid,when)).fetchone()
-        return 'scheduled' if not earlier and conn.execute('SELECT 1 FROM staff_lifecycle_segments WHERE engineer_id=? AND start_date>?', (eid,when)).fetchone() else 'departed'
-    role = conn.execute('SELECT role FROM staff_lifecycle_profiles WHERE engineer_id=?', (eid,)).fetchone()[0]
+        earlier = conn.execute('SELECT 1 FROM staff_service_segments WHERE engineer_id=? AND end_date<?',(eid,when)).fetchone()
+        return 'scheduled' if not earlier and conn.execute('SELECT 1 FROM staff_service_segments WHERE engineer_id=? AND start_date>?', (eid,when)).fetchone() else 'departed'
+    role = role_at(conn,eid,when)
     return 'support' if role == 'Admin' and segment[0]=='active' else segment[0]
 
 
@@ -248,8 +310,8 @@ def annotate_activity(conn, frame, username=None):
         except ValueError:
             statuses.append('Date needs review')
             continue
-        segment=conn.execute('SELECT status FROM staff_lifecycle_segments WHERE engineer_id=? AND start_date<=? AND end_date>=?',(eid[0],when,when)).fetchone()
-        statuses.append('KPI active' if segment and segment[0]=='active' else 'Under training' if segment else 'Outside service')
+        segment=conn.execute('SELECT status FROM staff_service_segments WHERE engineer_id=? AND start_date<=? AND end_date>=?',(eid[0],when,when)).fetchone()
+        statuses.append({'active':'KPI active','training':'Under training','support':'Admin'}.get(segment[0]) if segment else 'Outside service')
     result=frame.copy()
     result['Lifecycle status']=statuses
     if 'Calibration ID' in result:
@@ -263,7 +325,7 @@ def employment_in_month(conn,eid,year,month):
     last=f'{year:04d}-{month:02d}-{calendar.monthrange(year,month)[1]:02d}'
     if not managed(conn,eid):
         return None
-    employed=conn.execute('SELECT 1 FROM staff_lifecycle_segments WHERE engineer_id=? AND start_date<=? AND end_date>=?',(eid,last,first)).fetchone() is not None
+    employed=conn.execute('SELECT 1 FROM staff_service_segments WHERE engineer_id=? AND start_date<=? AND end_date>=?',(eid,last,first)).fetchone() is not None
     joins=conn.execute("SELECT 1 FROM staff_lifecycle_events WHERE engineer_id=? AND action IN ('join','rejoin') AND voided_at IS NULL AND effective_date BETWEEN ? AND ?",(eid,first,last)).fetchone() is not None
     exits=conn.execute("SELECT 1 FROM staff_lifecycle_events WHERE engineer_id=? AND action='depart' AND voided_at IS NULL AND effective_date BETWEEN ? AND ?",(eid,first,last)).fetchone() is not None
     return employed, joins, exits
@@ -273,7 +335,7 @@ def history_profile(conn,eid):
     if not managed(conn,eid):
         return {}
     today=date.today()
-    ranges=conn.execute('SELECT start_date,end_date FROM staff_lifecycle_segments WHERE engineer_id=? ORDER BY start_date',(eid,)).fetchall()
+    ranges=conn.execute('SELECT start_date,end_date FROM staff_service_segments WHERE engineer_id=? ORDER BY start_date',(eid,)).fetchall()
     employed_days=sum(max(0,(min(iso(b),today)-iso(a)).days+1) for a,b in ranges if iso(a)<=today)
     joins=conn.execute("SELECT COUNT(*) FROM staff_lifecycle_events WHERE engineer_id=? AND action IN ('join','rejoin') AND voided_at IS NULL AND effective_date<=?",(eid,str(today))).fetchone()[0]
     departure=conn.execute("SELECT effective_date FROM staff_lifecycle_events WHERE engineer_id=? AND action='depart' AND voided_at IS NULL AND effective_date<=? ORDER BY effective_date DESC LIMIT 1",(eid,str(today))).fetchone()

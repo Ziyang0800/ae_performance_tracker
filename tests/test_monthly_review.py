@@ -16,6 +16,40 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
         with self.connection() as conn:
             conn.execute("INSERT OR IGNORE INTO staff_roles VALUES (1,'AE')")
 
+    def test_known_profile_unknown_identity_and_explicit_history_selection(self):
+        with self.connection() as conn:
+            conn.execute("INSERT INTO engineers(id,formal_name,username,track_performance) VALUES (2,'Former AE','former.ae',0)")
+            conn.execute("INSERT INTO staff_roles VALUES(2,'Admin')")
+            conn.executemany("INSERT INTO calibrations(cal_by,cal_year,cal_month,cal_day) VALUES (?,2026,11,1)",
+                             [(' FORMER.AE ',),('unregistered',)])
+        health=self.client.get('/data-health?period=2026-11').text
+        self.assertIn('Unknown technicians <b>1</b>',health)
+        self.assertIn('Admin profile',health)
+        self.assertNotIn('username=former.ae',health)
+        self.assertIn('username=unregistered',health)
+        self.client.post('/mute_technician?username=former.ae')
+        with self.connection() as conn:
+            self.assertFalse(conn.execute("SELECT 1 FROM ignored_technicians WHERE username='former.ae'").fetchone())
+        html=self.client.get('/history?mode=engineer&target=2&show_resigned=1').text
+        self.assertIn('History unavailable for Former AE',html)
+        self.assertNotIn('Test Engineer',html)
+        self.assertNotIn('careerLedgerTable',html)
+
+    def test_closing_detects_incentive_only_change_and_discloses_open_items(self):
+        from datetime import date
+        with patch('monthly_review.date') as calendar_date:
+            calendar_date.today.return_value=date(2027,1,2)
+            url='/data-health?period=2026-11'
+            html=self.client.get(url).text
+            digest=re.search(r'name="digest" value="([0-9a-f]+)"',html).group(1)
+            form=dict(period='2026-11',status='Open',digest=digest,note='Mapping review pending',
+                      sources='yes',quality='yes',exceptions='yes',action='close')
+            self.assertEqual(self.client.post('/data-health',data=form).status_code,302)
+            self.assertIn('Closed with outstanding items',self.client.get(url).text)
+            with self.connection() as conn:
+                conn.execute("UPDATE staff_roles SET role='Admin' WHERE engineer_id=1")
+            self.assertIn('Review again',self.client.get(url).text)
+
     def test_close_checks_live_records_and_detects_late_edits(self):
         from datetime import date
         with patch('monthly_review.date') as calendar_date:

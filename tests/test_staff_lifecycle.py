@@ -39,6 +39,82 @@ class StaffLifecycleTests(test_regressions.RegressionTests):
                 conn.execute("INSERT INTO attendance(formal_name,day,month,year,raw_status,actual_hours,capped_hours) VALUES (' Test   Engineer ',?,11,2026,'10',10,10)",(day,))
             conn.execute("INSERT INTO model_groups(model_id,group_name) VALUES ('MODEL','CSG')")
 
+    def test_backfill_admin_preview_history_and_incentives(self):
+        self.seed_daily()
+        with self.connection() as conn:
+            conn.execute("INSERT INTO staff_roles VALUES(1,'Admin')")
+            conn.execute('UPDATE engineers SET track_performance=0 WHERE id=1')
+        before=self.snapshot()
+        ctx=self.context()
+        self.assertFalse(ctx['unmapped_techs'])
+        self.assertEqual(ctx['checks']['excluded'][0]['units'],7)
+        self.assertIn('History unavailable',self.client.get('/history?mode=engineer&target=1').text)
+        preview=self.change('role','2026-11-10',commit=False,to_role='Admin',note='Original transfer')
+        self.assertEqual(preview.status_code,200,preview.text)
+        self.assertIn('6 active AE, 0 training, 5 Admin',preview.json['impact'])  # Oct 4 + Nov 2
+        self.assertFalse(self.context()['summary'])
+        saved=self.change('role','2026-11-10',to_role='Admin',note='Original transfer')
+        self.assertEqual(saved.status_code,200,saved.text)
+        self.assertEqual(self.snapshot(),before)
+        ctx=self.context()
+        self.assertEqual(ctx['summary'][0]['total_units'],2)
+        self.assertEqual(ctx['checks']['excluded'][0]['units'],5)
+        self.assertEqual(ctx['checks']['awards'][0]['worked_days'],2)
+        self.assertEqual(self.context('2026-10')['checks']['awards'][0]['station'],'Signal Analyzer')
+        self.assertIn('Role change',self.client.get('/activity?category=Transfers').text)
+        self.assertEqual(self.history_context(mode='engineer',target=1)['ledger'][0]['units'],2)
+        book=openpyxl.load_workbook(io.BytesIO(self.client.get('/export_incentives?year=2026').data))
+        self.assertEqual(book['Monthly results']['E3'].value,2)
+        with self.connection() as conn:
+            self.assertEqual(life.state_at(conn,1,'2026-11-09'),'active')
+            self.assertEqual(life.state_at(conn,1,'2026-11-10'),'support')
+            event=conn.execute("SELECT id FROM staff_lifecycle_events WHERE action='role'").fetchone()[0]
+        self.assertEqual(self.change('void',event_id=event,note='Wrong date').status_code,200)
+        self.assertFalse(self.context()['summary'])
+        self.assertEqual(self.snapshot(),before)
+
+    def test_role_round_trip_excludes_admin_month_and_preserves_first_month(self):
+        self.seed_daily()
+        with self.connection() as conn:
+            conn.execute("INSERT INTO staff_roles VALUES(1,'AE')")
+        original=self.context('2026-10')
+        self.assertEqual(self.change('role','2026-11-01',to_role='Admin',note='Admin move').status_code,200)
+        self.assertEqual(self.context('2026-10')['summary'],original['summary'])
+        self.assertEqual(self.context('2026-10')['checks']['awards'],original['checks']['awards'])
+        self.assertFalse(self.context()['checks']['awards'])
+        self.assertFalse(self.context()['unmapped_techs'])
+        self.assertEqual(self.change('role','2026-11-01',to_role='AE',note='Duplicate').status_code,400)
+        self.assertEqual(self.change('role','2026-11-20',to_role='Admin',note='Conflict').status_code,400)
+        self.assertEqual(self.change('role','2026-11-20',to_role='AE',note='Return').status_code,200)
+        self.assertEqual(self.context()['summary'][0]['total_units'],4)
+        self.assertEqual(self.context()['checks']['awards'][0]['worked_days'],4)
+        self.assertEqual(self.change('role','2026-11-22',to_role='Admin',note='').status_code,400)
+
+    def test_mech_split_role_uses_only_ae_attendance_and_units(self):
+        self.seed_daily()
+        with self.connection() as conn:
+            conn.execute("INSERT INTO staff_roles VALUES(1,'AE')")
+            conn.execute("UPDATE stations SET name='MECH LAB' WHERE id=?",(self.station_b,))
+        self.assertEqual(self.change('role','2026-11-10',to_role='Admin',note='Admin move').status_code,200)
+        result=self.context()['checks']['awards'][0]
+        self.assertEqual((result['output'],result['worked_days'],result['total']),(2,2,150))
+        with self.connection() as conn:
+            conn.execute("DELETE FROM attendance WHERE month=11 AND day<10")
+        self.assertEqual(self.context()['checks']['awards'][0]['total'],0)
+
+    def test_role_change_requires_dated_quality_review_and_respects_gaps(self):
+        self.seed_daily()
+        with self.connection() as conn:
+            conn.execute("INSERT INTO staff_roles VALUES(1,'AE')")
+            conn.execute("INSERT INTO quality_logs (engineer_id,year,month,mistakes) VALUES (1,2026,11,2)")
+        change=dict(to_role='Admin',note='Support role')
+        self.assertEqual(self.change('role','2026-11-10',**change).status_code,400)
+        self.assertEqual(self.change('role','2026-11-10',quality_reviews={
+            '1-2026-11':dict(count=1,note='Reviewed active dates')},**change).status_code,200)
+        self.assertEqual(self.context()['summary'][0]['mistakes'],1)
+        self.assertEqual(self.change('depart','2026-11-21',note='Left').status_code,200)
+        self.assertEqual(self.change('role','2026-11-30',to_role='AE',note='During gap').status_code,400)
+
     def test_activity_lists_committed_transfers_and_their_actor(self):
         response = self.change('transfer','2026-12',station_id=self.station_a,note='December move')
         self.assertEqual(response.status_code,200,response.text)
@@ -301,6 +377,10 @@ class StaffLifecycleTests(test_regressions.RegressionTests):
                 context=self.web.dashboard()
         self.assertEqual(context['selected_period'],'2026-11')
         self.assertIn(period,[p['val'] for p in context['available_periods']])
+        if period not in ('2026-10','2026-11'):
+            health=self.client.get('/data-health?period='+period).text
+            self.assertIn('Awaiting import',health)
+            self.assertNotIn('Missing Attendance Record:',health)
         trainee=next(p for p in self.context(period)['training_staff'] if p['name']=='Current Trainee')
         self.assertEqual(trainee['units'],0)
         self.assertTrue(trainee['new_hire'])

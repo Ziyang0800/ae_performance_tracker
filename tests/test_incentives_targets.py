@@ -58,6 +58,13 @@ class IncentiveTargetTests(unittest.TestCase):
         self.assertEqual(scoped.active['M2'].value,monthly[-1]['total'])
         self.assertEqual(scoped['Monthly results']['A2'].value,'2026-11')
 
+    def test_confirmed_and_pending_components_have_both_annual_filters(self):
+        with patch('incentives.awards',return_value=awards(None,95,3,2)):
+            page=self.client.get('/incentives?year=2026').text
+            self.assertIn('data-amount="100" data-filter="paid review"',page)
+            book=openpyxl.load_workbook(io.BytesIO(self.client.get('/export_incentives?year=2026&ae=1').data))
+            self.assertEqual(book['AE summary']['M2'].value,100)
+
     def test_heatmap_and_filtered_workbook_include_only_selected_staff(self):
         with self.connection() as c:
             c.execute("INSERT INTO engineers (id,formal_name,username,station_id,activation_date) VALUES (2,'Next Engineer','next.ae',?,'2026-10-01')",(self.station_a,))

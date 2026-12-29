@@ -1,6 +1,12 @@
 {% set reviews = checks.pending|length + checks.stale|length %}
 {% set has_issues = warnings or checks.models or reviews or unmapped_techs %}
-{% if not can_edit %}
+{% if checks.awaiting_import %}
+<div class="alert alert-light border mb-3" role="status">
+    <strong>Awaiting import · {{ report_period }}</strong>
+    <span class="ms-2">Attendance and KPI checks start when source records are available.</span>
+    {% if can_edit %}<a class="ms-2" href="{{ url_for('upload') }}">Import data</a>{% endif %}
+</div>
+{% elif not can_edit %}
 {% if has_issues or empty %}
 <div class="review-pending" role="status">Data readiness · {{ 'Review pending' if has_issues else 'No assessed data' }}</div>
 {% endif %}
@@ -13,6 +19,7 @@
         <span>Unmapped models <b>{{ checks.models|length }}</b></span>
         <span>Pending reviews <b>{{ reviews }}</b></span>
         {% if not selected_station %}<span>Unknown technicians <b>{{ unmapped_techs|length }}</b></span>{% endif %}
+        {% if checks.excluded %}<span>Excluded staff units <b>{{ checks.excluded|sum(attribute='units') }}</b></span>{% endif %}
     </summary>
     <div class="readiness-body">
         {% if not health %}<a href="{{ url_for('data_health', period=selected_period) }}">Data health & monthly closing</a>{% endif %}
@@ -41,10 +48,19 @@
             <section><h3>Unknown technicians</h3>
                 <p>These usernames are excluded from station totals.</p>
                 {% for u in unmapped_techs %}
-                    <div>{{ u.username }} · {{ u.units }} units
+                    <div>{{ u.username }} · {{ u.units }} {{ 'unit' if u.units==1 else 'units' }}
                     {% if can_edit %}<button type="button" class="btn btn-sm btn-link py-0" data-post-action="{{ url_for('mute_technician', username=u.username, period=selected_period) }}">Mute</button>{% endif %}</div>
                 {% endfor %}
                 <a href="{{ url_for('team') }}">Open staff roster</a>
+            </section>
+        {% endif %}
+        {% if checks.excluded %}
+            <section><h3>Known staff · for information</h3>
+                <p>These units are outside assessed results. Check role dates on the staff profile if needed.</p>
+                {% for row in checks.excluded %}
+                    <div><a href="{{ url_for('team',view='staff',selected=row.engineer_id) }}">{{ row.username }}</a>
+                        · {{ row.reason }} · {{ row.units }} {{ 'unit' if row.units==1 else 'units' }}</div>
+                {% endfor %}
             </section>
         {% endif %}
     </div>

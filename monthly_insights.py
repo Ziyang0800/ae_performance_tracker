@@ -28,6 +28,35 @@ def comparison(context, station, monthly_context):
     return result
 
 
+def excluded_staff(conn, year, month, people):
+    """Explain out-of-scope activity independently of the unknown-identity check."""
+    rows = conn.execute("""SELECT e.id,e.username,r.role,s.status,COUNT(*) FROM main.calibrations c
+        JOIN main.engineers e ON LOWER(TRIM(c.cal_by))=LOWER(TRIM(e.username))
+        LEFT JOIN staff_roles r ON r.engineer_id=e.id
+        LEFT JOIN staff_service_segments s ON s.engineer_id=e.id AND
+            printf('%04d-%02d-%02d',c.cal_year,c.cal_month,c.cal_day) BETWEEN s.start_date AND s.end_date
+        WHERE c.cal_year=? AND c.cal_month=? AND NOT EXISTS
+            (SELECT 1 FROM ignored_technicians i WHERE LOWER(TRIM(i.username))=LOWER(TRIM(e.username)))
+        GROUP BY e.id,s.status ORDER BY e.username""", (year,month))
+    dated = {row[0] for row in conn.execute("SELECT engineer_id FROM staff_lifecycle_events WHERE action='role' AND voided_at IS NULL")}
+    result = []
+    for eid,user,role,status,count in rows:
+        if status=='support':
+            reason = 'Admin service'
+        elif status=='training':
+            reason = 'Under training'
+        elif eid in people and status=='active':
+            continue
+        elif eid not in dated and role=='Admin' and eid not in people:
+            reason = 'Admin profile · no dated role change'
+        elif eid not in people or eid in dated:
+            reason = 'Outside assessment period or reporting scope'
+        else:
+            continue
+        result.append(dict(engineer_id=eid,username=user,reason=reason,units=count))
+    return result
+
+
 def readiness(conn, context, station, resolve_station, working_day, canonical_group, groups):
     year, month = context['rep_year'], context['rep_month']
     summary = context['summary']
@@ -54,5 +83,10 @@ def readiness(conn, context, station, resolve_station, working_day, canonical_gr
         if eid in people and change and change['new_mos'] is not None:
             if cid not in sources or fingerprint(sources[cid]) != change['source_hash']:
                 stale.add(eid)
-    return dict(models=missing_models.most_common(), pending=pending,
+    imported = conn.execute("""SELECT EXISTS(SELECT 1 FROM main.calibrations WHERE cal_year=?1 AND cal_month=?2)
+        OR EXISTS(SELECT 1 FROM main.attendance WHERE year=?1 AND month=?2)
+        OR EXISTS(SELECT 1 FROM main.rejection_logs WHERE reject_year=?1 AND reject_month=?2)
+        OR EXISTS(SELECT 1 FROM main.quality_logs WHERE year=?1 AND month=?2)""", (year,month)).fetchone()[0]
+    return dict(models=missing_models.most_common(), pending=pending, awards=awards,
+                awaiting_import=not imported, excluded=excluded_staff(conn,year,month,people) if imported and not station else [],
                 stale=[person for eid,person in people.items() if eid in stale])

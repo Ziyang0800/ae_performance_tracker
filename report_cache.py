@@ -8,7 +8,7 @@ from threading import Lock
 # Session, audit and checklist writes do not affect KPI calculations.
 SOURCES = """
     engineers stations staff_roles staff_lifecycle_profiles staff_lifecycle_events
-    staff_lifecycle_segments staff_quality_reviews engineer_station_history
+    staff_lifecycle_segments staff_admin_segments staff_quality_reviews engineer_station_history
     reporting_flag_history ignored_technicians attendance calibrations quality_logs
     rejection_logs output_exclusions quality_overrides report_corrections
     model_groups station_tat_rules tat_adjustment_units tat_adjustment_batches

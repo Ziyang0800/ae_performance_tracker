@@ -65,9 +65,18 @@ def activity(conn):
 
     recorded = set()
     for r in conn.execute("""SELECT * FROM staff_lifecycle_events
-            WHERE action IN ('transfer','rejoin','assignment_corrected') ORDER BY id DESC"""):
+            WHERE action IN ('transfer','rejoin','assignment_corrected','role') ORDER BY id DESC"""):
         info = json.loads(r['details'])
         sid, eid = info.get('station_id'), r['engineer_id']
+        if r['action']=='role':
+            subject, link = people.get(eid,'Former AE'), url_for('team',selected=eid)
+            detail = f"Role change · {info['from_role']} → {info['to_role']}"
+            add(r['created_at'], 'Transfers', info.get('actor'), subject, r['effective_date'],
+                f"{detail} · {r['note']}", link)
+            if r['voided_at']:
+                add(r['voided_at'], 'Transfers', info.get('void_actor'), subject, r['effective_date'],
+                    f"Voided · {detail} · {r['void_reason']}", link)
+            continue
         if not sid:
             continue
         period = r['effective_date'][:7]

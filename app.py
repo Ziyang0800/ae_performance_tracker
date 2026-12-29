@@ -16,7 +16,7 @@ from contextlib import closing
 import activity_log
 import sqlite3
 from tat_exceptions import init_rules, with_tat_status, visible_rule, save_rule, annotate_export
-from reporting_policy import (init_history, engineer_tracked, report_eligible, station_active, keep_engineers,
+from reporting_policy import (PeriodRoster, init_history, engineer_tracked, report_eligible, station_active, keep_engineers,
                               keep_stations, record_flag_change, filter_period_rows, model_exclusions)
 
 import pandas as pd
@@ -498,8 +498,9 @@ def _monthly_report(period, totals_only, daily):
     """, (rep_year, rep_month, rep_year, rep_month))}
 
     all_engineers = conn.execute("SELECT * FROM engineers ORDER BY formal_name").fetchall()
-    all_engineers = keep_engineers(conn, all_engineers, rep_year, rep_month)
     roster_usernames = {clean_username(e["username"]) for e in all_engineers if clean_username(e["username"])}
+    roster = PeriodRoster(conn)
+    all_engineers = [e for e in all_engineers if roster.tracked(e['id'],rep_year,rep_month)]
     muted_usernames = {clean_username(m["username"]) for m in
                        conn.execute("SELECT username FROM ignored_technicians").fetchall()}
 
@@ -775,6 +776,10 @@ def mute_technician():
     redir = request.args.get("redirect", "dashboard")
     if username:
         conn = get_db()
+        if conn.execute('SELECT 1 FROM engineers WHERE LOWER(TRIM(username))=?',(clean_username(username),)).fetchone():
+            conn.close()
+            flash('This username has a staff profile. Review its role and service dates before changing reporting eligibility.', 'warning')
+            return redirect(url_for('team',view='staff'))
         conn.execute("INSERT OR IGNORE INTO ignored_technicians (username, reason) VALUES (?, 'FTE / Untracked Tech')",
                      (username,))
         conn.commit()
@@ -1156,6 +1161,8 @@ def calculate_quarterly_engine(conn, selected_quarter, *, comparison=None):
                    conn.execute("SELECT username FROM ignored_technicians").fetchall()}
     roster_users = {clean_username(e["username"]) for e in all_engineers if clean_username(e["username"])}
 
+    roster = PeriodRoster(conn)
+
     def evaluate_quarter(months_list, collect_unmapped=False):
         if not months_list:
             return {}, 0, 0.0, 0.0, 100, 0, [], [], [], {"calibrations": 0, "rejections": 0, "rows": []}
@@ -1171,7 +1178,7 @@ def calculate_quarterly_engine(conn, selected_quarter, *, comparison=None):
         if not df_c.empty:
             df_c["clean_by"] = df_c["cal_by"].astype(str).str.strip().str.lower()
             df_c = df_c[df_c["clean_by"].isin(roster_users) & (~df_c["clean_by"].isin(muted_users))].copy()
-            df_c = filter_period_rows(conn, df_c, all_engineers, "clean_by", "cal_year", "cal_month")
+            df_c = filter_period_rows(conn, df_c, all_engineers, "clean_by", "cal_year", "cal_month", roster=roster)
             df_c = with_tat_status(conn, df_c)
             df_c["clean_model"] = df_c["model_id"].astype(str).str.strip().str.upper()
             df_c["seg_group"] = df_c["clean_model"].map(model_group_map)
@@ -1196,7 +1203,7 @@ def calculate_quarterly_engine(conn, selected_quarter, *, comparison=None):
         if not df_r.empty:
             df_r["clean_by"] = df_r["cal_by"].astype(str).str.strip().str.lower()
             df_r = df_r[df_r["clean_by"].isin(roster_users) & (~df_r["clean_by"].isin(muted_users))].copy()
-            df_r = filter_period_rows(conn, df_r, all_engineers, "clean_by", "reject_year", "reject_month")
+            df_r = filter_period_rows(conn, df_r, all_engineers, "clean_by", "reject_year", "reject_month", roster=roster)
             df_r["clean_model"] = df_r["model_id"].astype(str).str.strip().str.upper()
             df_r["seg_group"] = df_r["clean_model"].map(model_group_map)
 
@@ -1220,7 +1227,7 @@ def calculate_quarterly_engine(conn, selected_quarter, *, comparison=None):
             m_cals = df_c[(df_c["cal_year"] == cy) & (df_c["cal_month"] == cm)] if not df_c.empty else pd.DataFrame()
 
             for e in all_engineers:
-                if not report_eligible(conn, e["id"], cy, cm):
+                if not roster.eligible(e["id"], cy, cm):
                     continue
                 u_clean = clean_username(e["username"])
                 if not u_clean or u_clean in muted_users:
@@ -1233,9 +1240,8 @@ def calculate_quarterly_engine(conn, selected_quarter, *, comparison=None):
                 if res_d and res_d < m_start and len(ae_m_cals) == 0:
                     continue
 
-                st_id, st_name, _, _, st_active = resolve_engineer_station(conn, e["id"], e["station_id"], cy, cm)
-                if not st_active:
-                    continue
+                st_id = roster.station(e["id"],cy,cm)
+                st_name = roster.names.get(st_id,"Unassigned")
 
                 ae_station_month_map[(u_clean, cy, cm)] = (st_name, station_group_map.get(st_id))
 
@@ -1480,6 +1486,7 @@ def _period_data(conn, quarter):
 
 
 def _trend_data(conn, timeline):
+    roster = PeriodRoster(conn)
     active_engineers = conn.execute(
         "SELECT e.id, e.formal_name, e.username, e.station_id, e.shift_hours, e.activation_date, e.resigned_date FROM engineers e ").fetchall()
     muted_users = {clean_username(m["username"]) for m in
@@ -1492,7 +1499,7 @@ def _trend_data(conn, timeline):
     if not df_cals_all.empty:
         df_cals_all["clean_by"] = df_cals_all["cal_by"].astype(str).str.strip().str.lower()
         df_cals_all = df_cals_all[df_cals_all["clean_by"].isin(roster_usernames)]
-        df_cals_all = filter_period_rows(conn, df_cals_all, active_engineers, "clean_by", "cal_year", "cal_month")
+        df_cals_all = filter_period_rows(conn, df_cals_all, active_engineers, "clean_by", "cal_year", "cal_month", roster=roster)
 
     monthly_volumes = {}
     if not df_cals_all.empty:
@@ -1526,7 +1533,7 @@ def _trend_data(conn, timeline):
     if not df_rejs_all.empty:
         df_rejs_all["clean_by"] = df_rejs_all["cal_by"].astype(str).str.strip().str.lower()
         df_rejs_all = df_rejs_all[df_rejs_all["clean_by"].isin(roster_usernames)]
-        df_rejs_all = filter_period_rows(conn, df_rejs_all, active_engineers, "clean_by", "reject_year", "reject_month")
+        df_rejs_all = filter_period_rows(conn, df_rejs_all, active_engineers, "clean_by", "reject_year", "reject_month", roster=roster)
 
     monthly_labels, monthly_pi_vols, monthly_pis = [], [], []
     monthly_qualities, monthly_errors = [], []
@@ -1546,7 +1553,7 @@ def _trend_data(conn, timeline):
         m_start, m_end = date(cy, cm, 1), date(cy, cm, m_days)
         tot_days = 0.0
         for e in active_engineers:
-            if not report_eligible(conn, e["id"], cy, cm):
+            if not roster.eligible(e["id"], cy, cm):
                 continue
             u_clean = clean_username(e["username"])
             if not u_clean or u_clean in muted_users:
@@ -1556,9 +1563,6 @@ def _trend_data(conn, timeline):
                 continue
             u_m_cnt = monthly_volumes.get((u_clean,cy,cm),0)
             if res_d and res_d < m_start and u_m_cnt == 0:
-                continue
-            _, _, _, _, st_active = resolve_engineer_station(conn, e["id"], e["station_id"], cy, cm)
-            if not st_active:
                 continue
             fn_norm = normalize_str(e["formal_name"])
             shift = e["shift_hours"] if e["shift_hours"] > 0 else 8.0
@@ -1911,6 +1915,10 @@ def history():
         target_id = request.args.get("target")
         selected_eng = next((e for e in filtered_engineers if str(e["id"]) == str(target_id)),
                             None) if target_id else None
+        if target_id and not selected_eng:
+            person = conn.execute('SELECT id,formal_name FROM engineers WHERE id=?',(target_id,)).fetchone()
+            conn.close()
+            return render_template('history_unavailable.html', person=person)
         if not selected_eng and filtered_engineers:
             selected_eng = filtered_engineers[0]
 
@@ -2103,6 +2111,9 @@ def history():
 
     else:
         target_name = request.args.get("target", session.get("report_station"))
+        if request.args.get("target") and target_name not in valid_station_names:
+            conn.close()
+            return render_template('history_unavailable.html', station=True)
         selected_st = target_name if (target_name and target_name in valid_station_names) else (
             valid_station_names[0] if valid_station_names else "Signal Analyzer")
         st_obj = next((s for s in stations if s["name"] == selected_st), None)
@@ -2353,9 +2364,9 @@ def upload_inspect():
         existing_groups = [r[0] for r in conn.execute(
             "SELECT DISTINCT group_name FROM model_groups ORDER BY group_name").fetchall()] or list(ALL_TARGET_GROUPS)
 
-        all_engineers = conn.execute("SELECT * FROM engineers WHERE is_active = 1").fetchall()
+        all_engineers = conn.execute("SELECT * FROM engineers").fetchall()
         roster_usernames = {clean_username(e["username"]) for e in all_engineers if clean_username(e["username"])}
-        roster_names = {normalize_str(e["formal_name"]) for e in all_engineers}
+        roster_names = {normalize_str(e["formal_name"]) for e in all_engineers if e["is_active"]}
         muted_usernames = {clean_username(m["username"]) for m in
                            conn.execute("SELECT username FROM ignored_technicians").fetchall()}
 
@@ -2396,12 +2407,12 @@ def upload_inspect():
             matched_users, unmapped_techs = set(), []
             for user, cnt in df_cal[cal_by_col].astype(str).str.strip().value_counts().to_dict().items():
                 u_clean = user.lower()
-                if u_clean in roster_usernames:
-                    matched_units += cnt
-                    matched_users.add(u_clean)
-                elif u_clean in muted_usernames:
+                if u_clean in muted_usernames:
                     muted_units += cnt
                     muted_count += 1
+                elif u_clean in roster_usernames:
+                    matched_units += cnt
+                    matched_users.add(u_clean)
                 else:
                     unmapped_units += cnt
                     unmapped_techs.append({"username": user, "units": cnt})
@@ -2639,6 +2650,9 @@ def edit_team_member():
             username = f"admin.{clean_name}"
 
         from staff_lifecycle import managed
+        if 'staff_role' in request.form:
+            flash('Use Record change → Change role to specify an effective date.', 'danger')
+            return redirect(url_for('team',selected=eng_id))
         if managed(conn, eng_id):
             original = conn.execute("SELECT joined_date,activation_date,resigned_date FROM engineers WHERE id=?", (eng_id,)).fetchone()
             joined_date, activation_date, resigned_date = original
@@ -2659,10 +2673,6 @@ def edit_team_member():
                 WHERE id = ?
             """, (formal_name, display_name, username, station_id_to_save, shift_hours, custom_target_pi, track_perf,
                   joined_date, activation_date, resigned_date, eng_id))
-            if request.form.get('staff_role') in ('AE','Admin'):
-                conn.execute('INSERT INTO staff_roles VALUES (?,?) ON CONFLICT(engineer_id) DO UPDATE SET role=excluded.role',(eng_id,request.form['staff_role']))
-            if managed(conn, eng_id) and request.form.get('staff_role') in ('AE','Admin'):
-                conn.execute('UPDATE staff_lifecycle_profiles SET role=? WHERE engineer_id=?', (request.form['staff_role'],eng_id))
             conn.commit()
             flash(f"Profile for '{formal_name}' updated successfully!", "success")
         except sqlite3.IntegrityError:

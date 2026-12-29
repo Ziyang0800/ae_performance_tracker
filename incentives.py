@@ -7,9 +7,8 @@ import re
 from flask import abort, render_template, request, send_file, session
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
-import staff_lifecycle as life
 import report_cache
-from reporting_policy import report_eligible
+from reporting_policy import PeriodRoster
 
 
 def awards(quality, tat, pi, target, attended=True, mech=False, no_activity=False):
@@ -32,6 +31,7 @@ def awards(quality, tat, pi, target, attended=True, mech=False, no_activity=Fals
 def report(conn, year, month, summary, resolve_station, working_day):
     key=lambda s:re.sub(r'\s+',' ',str(s or '').strip().replace('"','')).casefold()
     metrics={r['engineer_id']:r for r in summary}
+    roster=PeriodRoster(conn)
     muted={str(r[0] or '').strip().lower() for r in conn.execute('SELECT username FROM ignored_technicians')}
     attendance={}
     for row in conn.execute('SELECT * FROM main.attendance WHERE year=? AND month=?',(year,month)):
@@ -39,13 +39,27 @@ def report(conn, year, month, summary, resolve_station, working_day):
     recorded_output={str(user or '').strip().casefold():count for user,count in conn.execute('SELECT LOWER(TRIM(cal_by)),COUNT(*) FROM main.calibrations WHERE cal_year=? AND cal_month=? GROUP BY LOWER(TRIM(cal_by))',(year,month))}
     recorded_mistakes={eid:count for eid,count in conn.execute('SELECT engineer_id,mistakes FROM main.quality_logs WHERE year=? AND month=?',(year,month))}
     rows=[]
-    for e in conn.execute("SELECT e.* FROM main.engineers e JOIN staff_roles r ON r.engineer_id=e.id WHERE r.role='AE' ORDER BY e.formal_name"):
-        first=f'{year:04d}-{month:02d}-01'
-        last=f'{year:04d}-{month:02d}-{calendar.monthrange(year,month)[1]:02d}'
-        service=life.employment_in_month(conn,e['id'],year,month)
-        # Imported RES/NW placeholders (or stray activity) do not extend service.
-        # Rejoining in this month is retained by the lifecycle segment check.
-        if (service is not None and not service[0]) or (service is None and ((e['resigned_date'] and e['resigned_date']<first) or (e['joined_date'] and e['joined_date']>last))):
+    first=f'{year:04d}-{month:02d}-01'
+    last=f'{year:04d}-{month:02d}-{calendar.monthrange(year,month)[1]:02d}'
+    # Dated profiles have already been split at every role, training and service
+    # boundary. Read AE intervals once, including training for MECH attendance.
+    intervals={}
+    for eid,start,end,status in conn.execute("""SELECT * FROM staff_lifecycle_segments
+            WHERE start_date<=? AND end_date>=?""",(last,first)):
+        intervals.setdefault(eid,[]).append((start,end,status))
+    admin_overlap={row[0] for row in conn.execute("""SELECT engineer_id FROM staff_admin_segments
+                    WHERE start_date<=? AND end_date>=?""",(last,first))}
+    for e in conn.execute("""SELECT e.*, p.engineer_id AS managed_id FROM main.engineers e
+            LEFT JOIN staff_roles r ON r.engineer_id=e.id
+            LEFT JOIN staff_lifecycle_profiles p ON p.engineer_id=e.id
+            WHERE r.role='AE' OR EXISTS (SELECT 1 FROM staff_lifecycle_events x
+                WHERE x.engineer_id=e.id AND x.action='role' AND x.voided_at IS NULL)
+            ORDER BY e.formal_name"""):
+        managed=e['managed_id'] is not None
+        days=intervals.get(e['id'],[])
+        if managed and not days:
+            continue
+        if not managed and ((e['resigned_date'] and e['resigned_date']<first) or (e['joined_date'] and e['joined_date']>last)):
             continue
         _,station,station_order,_,_=resolve_station(conn,e['id'],e['station_id'],year,month)
         # An exact normalised station identity, never a substring match on people.
@@ -57,7 +71,12 @@ def report(conn, year, month, summary, resolve_station, working_day):
                 continue
             try: when=date(year,month,int(day['day'])).isoformat()
             except ValueError: continue
-            state=life.state_at(conn,e['id'],when)
+            if managed:
+                state=next((s for a,b,s in days if a<=when<=b),None)
+            elif (e['resigned_date'] and e['resigned_date']<=when) or (e['joined_date'] and e['joined_date']>when):
+                continue
+            else:
+                state='active' if e['activation_date'] and e['activation_date']<=when else 'training'
             if state in ('active','training'): service_attendance=True
             if state in (('active','training') if mech else ('active',)):
                 worked.append(day)
@@ -67,8 +86,16 @@ def report(conn, year, month, summary, resolve_station, working_day):
             row.update(quality=r['quality_pct'] if r['total_units']>0 else None,tat=r['overall_tat_val'],pi=r['pi'] if r['total_hours']>0 else None,target=r['target_pi'],output=r['total_units'],mistakes=r['mistakes'])
         if mech:
             row.update(output=recorded_output.get(str(e['username'] or '').strip().casefold(),0),mistakes=recorded_mistakes.get(e['id'],0))
+            if e['id'] in admin_overlap:
+                # MECH includes training units, but never Admin dates on a split month.
+                row['output']=conn.execute("""SELECT COUNT(*) FROM main.calibrations c
+                    WHERE c.cal_year=? AND c.cal_month=? AND LOWER(TRIM(c.cal_by))=LOWER(TRIM(?))
+                    AND EXISTS (SELECT 1 FROM staff_lifecycle_segments s WHERE s.engineer_id=?
+                    AND printf('%04d-%02d-%02d',c.cal_year,c.cal_month,c.cal_day) BETWEEN s.start_date AND s.end_date)""",
+                    (year,month,e['username'],e['id'])).fetchone()[0]
+                row['mistakes']=r['mistakes'] if r else None
         result=awards(row['quality'],row['tat'],row['pi'],row['target'],attended=bool(worked),mech=mech,no_activity=bool(r and (r['total_units']==0 or r['overall_tat_val'] is None)))
-        if worked and not mech and not report_eligible(conn,e['id'],year,month):
+        if worked and not mech and not roster.eligible(e['id'],year,month):
             result=dict(qt_award=0,pi_award=0,fixed_award=0,total=0,pending=False,reason='Not eligible — outside assessed reporting scope')
         if not worked and service_attendance and not mech:
             result['reason']='Not eligible — no active-service attendance (training only)'

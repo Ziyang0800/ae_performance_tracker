@@ -50,6 +50,8 @@ def source_check(conn, ctx, checks):
     feed(checks['models'])
     feed([r['engineer_id'] for r in checks['stale']])
     feed([r['engineer_id'] for r in checks['pending']])
+    # A dated eligibility change can affect awards without changing a rounded KPI.
+    feed(checks['awards'])
     return counts, digest.hexdigest()
 
 
@@ -96,6 +98,8 @@ def register(app, get_db, monthly_context, readiness, resolve_station, working_d
             can_close = bool(counts['calibrations'] and counts['attendance'] and not ctx['empty']
                              and period < date.today().strftime('%Y-%m'))
             status = 'Open' if not closed else 'Closed' if closed['source_digest']==fingerprint else 'Review again'
+            outstanding = bool(ctx['warnings'] or ctx['unmapped_techs'] or checks['models']
+                               or checks['pending'] or checks['stale'])
             if saving:
                 action = request.form.get('action')
                 note = request.form.get('note','').strip()
@@ -118,11 +122,12 @@ def register(app, get_db, monthly_context, readiness, resolve_station, working_d
                             (period, g.access_user['username'], fingerprint, note))
                     else:
                         conn.execute('DELETE FROM month_closing WHERE period=?', (period,))
-                    activity_log.log_event(conn, 'Closing', 'Month closed' if action=='close' else 'Month reopened',
+                    label = 'Closed with outstanding items' if outstanding else 'Month closed'
+                    activity_log.log_event(conn, 'Closing', label if action=='close' else 'Month reopened',
                                            period, note)
-                flash('Month closed.' if action=='close' else 'Month reopened.', 'success')
+                flash(label+'.' if action=='close' else 'Month reopened.', 'success')
                 return redirect(url_for('data_health', period=period))
-            return render_template('monthly_review.html', health=True, **ctx, checks=checks,
+            return render_template('monthly_review.html', health=True, **ctx, checks=checks, outstanding=outstanding,
                                    counts=counts, conflicts=conflicts, can_close=can_close,
                                    status=status, closed=closed, digest=fingerprint,
                                    checked_at=malaysia_time(closed['checked_at']) if closed else None)

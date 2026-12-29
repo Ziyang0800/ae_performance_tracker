@@ -1,5 +1,5 @@
 """Reporting eligibility history and explicit model-exclusion diagnostics."""
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import date
 
 
@@ -13,6 +13,51 @@ def init_history(conn):
             PRIMARY KEY(entity_type, entity_id, effective_period)
         )
     """)
+
+
+class PeriodRoster:
+    """Read-only lookup for a single report. Never reused across writes or requests."""
+    def __init__(self, conn):
+        self.flags = {}
+        self.stations = {}
+        self.names = {}
+        for eid, flag, sid in conn.execute("SELECT id,track_performance,station_id FROM engineers"):
+            self.flags['engineer',eid] = flag is None or bool(flag)
+            self.stations[eid] = sid
+        for sid, flag, name in conn.execute("SELECT id,is_active,name FROM stations"):
+            self.flags['station',sid] = flag is None or bool(flag)
+            self.names[sid] = name
+        self.changes = defaultdict(list)
+        for kind,eid,period,value in conn.execute("""SELECT entity_type,entity_id,effective_period,flag_value
+                FROM reporting_flag_history ORDER BY effective_period DESC"""):
+            self.changes[kind,eid].append((period,bool(value)))
+        self.transfers = defaultdict(list)
+        for eid,sid,period in conn.execute("""SELECT engineer_id,station_id,effective_year*100+effective_month
+                FROM engineer_station_history ORDER BY effective_year DESC,effective_month DESC"""):
+            self.transfers[eid].append((period,sid))
+        self.active = {eid:[] for eid, in conn.execute('SELECT engineer_id FROM staff_lifecycle_profiles')}
+        for eid,start,end in conn.execute("SELECT engineer_id,start_date,end_date FROM staff_lifecycle_segments WHERE status='active'"):
+            self.active[eid].append((start[:7],end[:7]))
+
+    def flag(self, kind, eid, period):
+        key = kind,eid
+        return next((value for since,value in self.changes.get(key,()) if since<=period),self.flags.get(key,False))
+
+    def station(self, eid, year, month):
+        period = year*100+month
+        return next((sid for since,sid in self.transfers.get(eid,()) if since<=period),self.stations.get(eid))
+
+    def tracked(self, eid, year, month):
+        if not self.flag('engineer',eid,year*100+month):
+            return False
+        period = f'{year:04d}-{month:02d}'
+        return eid not in self.active or any(a<=period<=b for a,b in self.active[eid])
+
+    def eligible(self, eid, year, month):
+        if not self.tracked(eid,year,month):
+            return False
+        sid = self.station(eid,year,month)
+        return sid is None or self.flag('station',sid,year*100+month)
 
 
 def flag_at(conn, kind, entity_id, year, month):
@@ -94,7 +139,7 @@ def record_flag_change(conn, kind, entity_id, old_flag, new_flag, today=None):
     )
 
 
-def filter_period_rows(conn, frame, engineers, user_column, year_column, month_column):
+def filter_period_rows(conn, frame, engineers, user_column, year_column, month_column, *, roster=None):
     """Filter source populations by tracking history without altering their KPI math."""
     if frame.empty:
         return frame
@@ -104,7 +149,7 @@ def filter_period_rows(conn, frame, engineers, user_column, year_column, month_c
         entity_id = by_user.get(str(username).strip().lower())
         key = (entity_id, int(year), int(month))
         if key not in states:
-            states[key] = entity_id is not None and report_eligible(conn, *key)
+            states[key] = entity_id is not None and (roster.eligible(*key) if roster else report_eligible(conn, *key))
         mask.append(states[key])
     return frame.loc[mask].copy()
 

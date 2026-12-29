@@ -3,7 +3,7 @@
   const timeline = JSON.parse(document.getElementById('teamData').textContent).timeline;
   const $ = id => document.getElementById(id);
   const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const labels = {join:'Joined',rejoin:'Rejoined',depart:'Departed (last working day)',train:'Started training',activate:'KPI activated',transfer:'Station transfer',legacy_transfer:'Original station assignment'};
+  const labels = {join:'Joined',rejoin:'Rejoined',depart:'Departed (last working day)',train:'Started training',activate:'KPI activated',transfer:'Station transfer',role:'Role change',legacy_transfer:'Original station assignment'};
   const statusLabels = {active:'KPI active',training:'Under training',support:'Support'};
   const stamp = text => Date.parse(text + 'T00:00:00Z');
   const iso = number => new Date(number).toISOString().slice(0,10);

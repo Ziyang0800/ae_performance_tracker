@@ -23,8 +23,7 @@ def workspace_data(conn):
         p['state'] = life.state_at(conn, p['id'], today)
         p['status'] = LABELS[p['state']]
         profile = conn.execute('SELECT role FROM staff_lifecycle_profiles WHERE engineer_id=?', (p['id'],)).fetchone()
-        role = conn.execute('SELECT role FROM staff_roles WHERE engineer_id=?',(p['id'],)).fetchone()
-        p['role'] = role[0] if role else profile[0] if profile else 'AE' if p['track_performance'] else 'Admin'
+        p['role'] = life.role_at(conn, p['id'], today)
         if p['role']=='Admin' and p['state']=='active':
             p['state'],p['status']='support',LABELS['support']
         p['managed'] = profile is not None
@@ -53,9 +52,10 @@ def workspace_data(conn):
         # Raw input records during training / gaps remain available for review.
         p['activity'] = []
         if p['managed']:
-            for status in ('training','active'):
-                count = conn.execute("SELECT COUNT(*) FROM main.calibrations c JOIN main.engineers e ON LOWER(TRIM(e.username))=LOWER(TRIM(c.cal_by)) WHERE e.id=? AND EXISTS(SELECT 1 FROM staff_lifecycle_segments g WHERE g.engineer_id=e.id AND g.status=? AND printf('%04d-%02d-%02d',c.cal_year,c.cal_month,c.cal_day) BETWEEN g.start_date AND g.end_date)", (p['id'],status)).fetchone()[0]
-                p['activity'].append({'label': 'Training units' if status=='training' else 'Assessed units', 'count': count})
+            for status,label in (('training','Training units'),('active','Assessed units'),('support','Admin units')):
+                count = conn.execute("SELECT COUNT(*) FROM main.calibrations c JOIN main.engineers e ON LOWER(TRIM(e.username))=LOWER(TRIM(c.cal_by)) WHERE e.id=? AND EXISTS(SELECT 1 FROM staff_service_segments g WHERE g.engineer_id=e.id AND g.status=? AND printf('%04d-%02d-%02d',c.cal_year,c.cal_month,c.cal_day) BETWEEN g.start_date AND g.end_date)", (p['id'],status)).fetchone()[0]
+                if count or status!='support':
+                    p['activity'].append({'label':label, 'count':count})
             total = conn.execute('SELECT COUNT(*) FROM main.calibrations WHERE LOWER(TRIM(cal_by))=LOWER(TRIM(?))', (p['username'],)).fetchone()[0]
             p['activity'].append({'label':'Outside service / needs review', 'count':total-sum(x['count'] for x in p['activity'])})
         people.append(p)
@@ -82,7 +82,7 @@ def transfer(conn, eid, data):
     sid = station_id(conn, data.get('station_id'))
     # Employment on any day of the month is sufficient for a monthly transfer.
     end = date(when.year, when.month, __import__('calendar').monthrange(when.year,when.month)[1])
-    if not conn.execute('SELECT 1 FROM staff_lifecycle_segments WHERE engineer_id=? AND start_date<=? AND end_date>=?', (eid,str(end),str(when))).fetchone():
+    if not conn.execute('SELECT 1 FROM staff_service_segments WHERE engineer_id=? AND start_date<=? AND end_date>=?', (eid,str(end),str(when))).fetchone():
         raise ValueError('Transfer month must overlap an employment period.')
     existing = conn.execute('SELECT station_id FROM engineer_station_history WHERE engineer_id=? AND effective_year=? AND effective_month=?', (eid,when.year,when.month)).fetchone()
     if existing:
@@ -94,6 +94,32 @@ def transfer(conn, eid, data):
         conn.execute('INSERT OR IGNORE INTO engineer_station_history(engineer_id,station_id,effective_year,effective_month) VALUES (?,?,?,?)', (eid,base[0],start.year,start.month))
     conn.execute('INSERT INTO engineer_station_history(engineer_id,station_id,effective_year,effective_month) VALUES (?,?,?,?)', (eid,sid,when.year,when.month))
     life.add_event(conn,eid,'transfer',str(when),{'station_id':sid,'period':period,'actor':g.access_user['username']},data.get('note',''))
+
+
+def change_role(conn, eid, data):
+    when = life.iso(data.get('effective_date'))
+    target = data.get('to_role')
+    note = str(data.get('note') or '').strip()
+    if target not in ('AE','Admin') or not note:
+        raise ValueError('Choose a role change and enter a reason.')
+    source = 'Admin' if target=='AE' else 'AE'
+    latest = conn.execute("""SELECT effective_date,details FROM staff_lifecycle_events
+        WHERE engineer_id=? AND action='role' AND voided_at IS NULL ORDER BY effective_date DESC LIMIT 1""",
+        (eid,)).fetchone()
+    if latest:
+        if str(when) <= latest[0] or json.loads(latest[1])['to_role'] != source:
+            raise ValueError('Continue from the most recent role. Correct later changes first if replacing a date.')
+    elif when > date.today() and life.role_at(conn,eid) != source:
+        raise ValueError('A future change must start from the current role.')
+    # Original Admin profiles can predate reporting history. Restore assessment of
+    # their confirmed AE intervals only. Explicit reporting decisions take priority.
+    tracked = conn.execute('SELECT track_performance FROM engineers WHERE id=?',(eid,)).fetchone()[0]
+    flags = conn.execute("SELECT 1 FROM reporting_flag_history WHERE entity_type='engineer' AND entity_id=?", (eid,)).fetchone()
+    restore = not latest and not flags and tracked==0 and life.role_at(conn,eid)=='Admin'
+    if restore:
+        conn.execute('UPDATE engineers SET track_performance=1 WHERE id=?', (eid,))
+    life.add_event(conn,eid,'role',str(when),dict(from_role=source,to_role=target,
+                   enabled_ae_reporting=restore,actor=g.access_user['username']),note)
 
 
 def apply_change(conn, data):
@@ -150,16 +176,25 @@ def apply_change(conn, data):
                 event=None
             else:
                 event = conn.execute('SELECT * FROM staff_lifecycle_events WHERE id=? AND engineer_id=? AND voided_at IS NULL',(event_id,eid)).fetchone()
-            if event_id>=0 and (not event or event['note'].endswith('baseline') or event['action']=='assignment_corrected'):
+            if event_id>=0 and (not event or (event['action']!='role' and event['note'].endswith('baseline')) or event['action']=='assignment_corrected'):
                 raise ValueError('Choose a recorded change to correct. Original baseline entries are retained.')
             if event and (event['action']=='transfer' or (event['action']=='rejoin' and json.loads(event['details']).get('created_assignment'))):
                 details=json.loads(event['details']);dt=life.iso(event['effective_date'])
                 conn.execute('DELETE FROM engineer_station_history WHERE engineer_id=? AND effective_year=? AND effective_month=? AND station_id=?',(eid,dt.year,dt.month,details['station_id']))
             if event:
                 info = json.loads(event['details'])
+                if event['action']=='role':
+                    if conn.execute("""SELECT 1 FROM staff_lifecycle_events WHERE engineer_id=? AND action='role'
+                            AND voided_at IS NULL AND effective_date>?""",(eid,event['effective_date'])).fetchone():
+                        raise ValueError('Correct the latest role change first.')
+                    if info.get('enabled_ae_reporting'):
+                        conn.execute("""UPDATE engineers SET track_performance=0 WHERE id=?
+                            AND NOT EXISTS (SELECT 1 FROM reporting_flag_history WHERE entity_type='engineer' AND entity_id=?)""",(eid,eid))
                 info['void_actor'] = g.access_user['username']
                 conn.execute('UPDATE staff_lifecycle_events SET void_reason=?,voided_at=CURRENT_TIMESTAMP,details=? WHERE id=?',
                              (note,json.dumps(info),event['id']))
+        elif action == 'role':
+            change_role(conn,eid,data)
         elif action == 'transfer':
             life.rebuild(conn,eid)
             transfer(conn,eid,data)
@@ -228,9 +263,24 @@ def register(app, get_db):
                 return jsonify(saved=True,engineer_id=eid)
             person=conn.execute('SELECT formal_name FROM engineers WHERE id=?',(eid,)).fetchone()[0]
             state=life.state_at(conn,eid)
+            impact='Dated employment and training eligibility will recalculate reports. Original imports, fiscal periods, rounding and other KPI inputs remain stored. Station assignments apply by reporting month.'
+            if data.get('action')=='role':
+                details = json.loads(conn.execute("""SELECT details FROM staff_lifecycle_events
+                    WHERE engineer_id=? AND action='role' ORDER BY id DESC LIMIT 1""",(eid,)).fetchone()[0])
+                impact = f"{details['from_role']} → {details['to_role']} on {data['effective_date']}. "
+                if details['enabled_ae_reporting']:
+                    impact += 'Performance reporting will be enabled for active AE dates, including earlier service. '
+                counts = conn.execute("""SELECT s.status,COUNT(*) FROM staff_service_segments s
+                    JOIN engineers e ON e.id=s.engineer_id JOIN calibrations c ON LOWER(TRIM(c.cal_by))=LOWER(TRIM(e.username))
+                    WHERE s.engineer_id=? AND printf('%04d-%02d-%02d',c.cal_year,c.cal_month,c.cal_day)
+                    BETWEEN s.start_date AND s.end_date GROUP BY s.status""",(eid,))
+                totals = dict(counts)
+                impact += (f"All imported units within service dates, before reporting exclusions: {totals.get('active',0)} active AE, "
+                           f"{totals.get('training',0)} training, {totals.get('support',0)} Admin. "
+                           "Existing training dates, station assignments and dated reporting flags still apply.")
             conn.rollback()
             return jsonify(engineer_id=eid,name=person,status=LABELS[state],quality_reviews=reviews,
-                           impact='Dated employment and training eligibility will recalculate reports. Original imports, fiscal periods, rounding and other KPI inputs remain stored. Station assignments apply by reporting month.')
+                           impact=impact)
         except (ValueError,TypeError,KeyError,OverflowError) as exc:
             conn.rollback()
             return jsonify(error=str(exc)),400

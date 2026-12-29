@@ -71,7 +71,7 @@
 <tbody data-id="{{ p.engineer_id }}" data-person="{{ p.formal_name }} {{ p.name }}" data-amount="{{ p.total }}" data-filter="{{ 'review' if p.pending else p.total }}">{{ month_row(p) }}</tbody>
 {% endfor %}
 {% if not monthly %}{% for p in people %}
-<tbody data-id="{{ p.engineer_id }}" data-person="{{ p.formal_name }} {{ p.name }}" data-amount="{{ p.total }}" data-filter="{{ 'review' if p.pending else 'paid' if p.total else '0' }}">
+<tbody data-id="{{ p.engineer_id }}" data-person="{{ p.formal_name }} {{ p.name }}" data-amount="{{ p.total }}" data-filter="{{ 'paid review' if p.pending and p.total else 'review' if p.pending else 'paid' if p.total else '0' }}">
 <tr>
     <td><button type="button" class="person-expand" aria-expanded="false" aria-controls="months-{{ p.engineer_id }}">{{ icon('next') }} {{ p.name }}</button><small>{{ p.stations|join(' → ') }}</small></td>
     {{ metrics(p) }}
@@ -115,5 +115,5 @@
     </table>{% else %}<strong class="text-success">No outstanding entries</strong>{% endif %}
 </section>
 {% if not monthly %}<p class="small text-muted mt-2">Each available monthly KPI has equal weight. Averages exclude N/A. Monthly awards follow the station and target in effect that month.</p>{% endif %}
-<script src="{{ url_for('static',filename='incentives.js',v=2) }}" defer></script>
+<script src="{{ url_for('static',filename='incentives.js',v=3) }}" defer></script>
 {% endblock %}

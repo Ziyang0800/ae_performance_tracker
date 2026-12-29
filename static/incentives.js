@@ -27,12 +27,13 @@
         const counts = {all:0};
         people.forEach(person => {
             const info = person.dataset;
+            const filters = info.filter.split(' ');
             const match = info.person.toLowerCase().includes(term);
             if (match) {
                 counts.all++;
-                counts[info.filter] = (counts[info.filter] || 0) + 1;
+                filters.forEach(key => counts[key] = (counts[key] || 0) + 1);
             }
-            person.hidden = !match || (filter !== 'all' && info.filter !== filter);
+            person.hidden = !match || (filter !== 'all' && !filters.includes(filter));
             if (!person.hidden) {
                 count++;
                 total += Number(info.amount);
