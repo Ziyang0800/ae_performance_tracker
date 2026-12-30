@@ -31,6 +31,7 @@
         </section>
     </div>
     <footer class="d-flex align-items-center gap-2 px-4 py-3 border-top">
+        <a id="pubArchive" class="btn btn-link btn-sm me-auto px-0" href="{{ url_for('publication_archive') }}" hidden>Historical publishing</a>
         <button type="button" class="btn btn-link btn-sm me-auto px-0" id="pubBack">All publications</button>
         <button type="button" class="btn btn-light btn-sm" data-close>Close</button>
         <button type="button" class="btn btn-outline-primary btn-sm" id="pubRetry" hidden>Retry missing shares</button>
@@ -58,4 +59,4 @@
     @keyframes pubReveal {from {opacity:0;transform:translateY(7px)}}
 }
 </style>
-<script defer src="{{ url_for('static', filename='publication.js') }}"></script>
+<script defer src="{{ url_for('static', filename='publication.js', v='archive-1') }}"></script>

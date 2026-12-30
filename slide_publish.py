@@ -27,13 +27,13 @@ class PublishError(Exception):
     pass
 
 
-def _request(url, token=None, data=None, content_type='application/json'):
+def _request(url, token=None, data=None, content_type='application/json', *, method=None):
     headers = {'Content-Type': content_type}
     if token:
         headers['Authorization'] = 'Bearer ' + token
     if isinstance(data, dict):
         data = json.dumps(data).encode()
-    with urlopen(Request(url, data=data, headers=headers), timeout=20) as response:
+    with urlopen(Request(url, data=data, headers=headers, method=method), timeout=20) as response:
         return json.loads(response.read() or b'{}')
 
 
@@ -74,6 +74,78 @@ def _private_access(token, file_id, *, readers_only=False):
         if not page.get('nextPageToken'):
             return emails
         query = query.split('&pageToken=')[0] + '&' + urlencode({'pageToken': page['nextPageToken']})
+
+
+FOLDER = 'application/vnd.google-apps.folder'
+
+
+def _restricted_folder(token, folder):
+    # Never introduce inherited readers by moving a file into a shared folder.
+    query = urlencode(dict(fields='nextPageToken,permissions(role,deleted)', supportsAllDrives='true'))
+    page = _request(f'{DRIVE}/{folder}/permissions?{query}', token)
+    roles = [p.get('role') for p in page['permissions'] if not p.get('deleted')]
+    if page.get('nextPageToken') or roles != ['owner']:
+        raise PublishError('The archive requires private folders with only the owner having access.')
+
+
+def _month_folder(token, root, month, *, create=True):
+    when = datetime.strptime(month, '%B %Y')
+    parent = root
+    for name in (when.strftime('%Y'), when.strftime('%m - %B')):
+        query = urlencode(dict(q=f"'{parent}' in parents and name='{name}' and trashed=false and mimeType='{FOLDER}'",
+                               fields='nextPageToken,incompleteSearch,files(id)', pageSize=2))
+        page = _request(f'{DRIVE}?{query}', token)
+        if page.get('nextPageToken') or page.get('incompleteSearch') or len(page['files']) > 1:
+            raise PublishError('Check for duplicate or inaccessible archive folders.')
+        if page['files']:
+            parent = page['files'][0]['id']
+        elif create:
+            parent = _request(DRIVE + '?fields=id', token, dict(name=name, parents=[parent], mimeType=FOLDER))['id']
+        else:
+            raise PublishError('The expected archive folder was not found.')
+        _restricted_folder(token, parent)
+    return parent
+
+
+def _parent(token, root, info, month):
+    if info['parents'] == [root]:
+        return root
+    return _month_folder(token, root, month, create=False)
+
+
+def organize(instance, key):
+    """Move one known root file without rewriting its bytes, URL or grants."""
+    settings = _settings()
+    root = settings['DRIVE_FOLDER_ID']
+    with store(instance) as db:
+        row = db.execute('SELECT state,busy_until FROM reports WHERE key=?', (key,)).fetchone()
+        if not row or row['busy_until'] > time.time():
+            raise PublishError('Report unavailable or in use.')
+        state = json.loads(row['state'])
+        if not state.get('month') or not state.get('link'):
+            raise PublishError('Missing publication metadata.')
+        token = _token(settings)
+        file_id = state['id']
+        fields = FIELDS + ',md5Checksum,permissions(id,role)'
+        url = f'{DRIVE}/{file_id}?fields={fields}'
+        before = _request(url, token)
+        _restricted_folder(token, root)
+        target = _month_folder(token, root, state['month'])
+        if before['parents'] == [target]:
+            _verified_link(before, target, file_id)
+            return 'Organized'
+        _verified_link(before, root, file_id)
+        _private_access(token, file_id)
+        def signature(info):
+            return (info['id'], info['webViewLink'], info['name'], info['md5Checksum'],
+                    sorted((p['id'], p['role']) for p in info['permissions']))
+        expected = signature(before)
+        _request(url + '&' + urlencode(dict(addParents=target, removeParents=root)), token, {}, method='PATCH')
+        after = _request(url, token)
+        _verified_link(after, target, file_id)
+        if signature(after) != expected:
+            raise PublishError('Review the moved file. Its metadata did not match the original.')
+        return 'Organized'
 
 
 def _upload(token, folder, file_id, filename, deck):
@@ -223,7 +295,8 @@ def history(db, settings, *, migrate=False):
                             published=published.astimezone(MYT).strftime('%d %b %Y, %H:%M MYT'),
                             publisher=state.get('publisher', 'Not recorded'), version=counts[filename] if filename else None,
                             station=state.get('station', ''), month=state.get('month', 'Previous publication'),
-                            legacy=state.get('legacy', not filename), events=events, recipients=list(latest.values())))
+                            archive=state.get('archive', False), legacy=state.get('legacy', not filename),
+                            events=events, recipients=list(latest.values())))
     return records[::-1]
 
 
@@ -238,7 +311,8 @@ def verify_access(instance, key, actor):
         try:
             settings = _settings()
             token = _token(settings)
-            _verified_link(_drive_file(token, state['id']), settings['DRIVE_FOLDER_ID'], state['id'])
+            info = _drive_file(token, state['id'])
+            _verified_link(info, _parent(token, settings['DRIVE_FOLDER_ID'], info, state['month']), state['id'])
             readers = _private_access(token, state['id'], readers_only=True)
         except (OSError, ValueError, KeyError, PublishError):
             return dict(message='Could not verify the private file. Previous sharing records are unchanged.'), 502
@@ -254,7 +328,7 @@ def verify_access(instance, key, actor):
                     message='Drive permissions checked. No invitations sent.'), 200
 
 
-def publish(instance, *, actor, emails, deck=None, filename=None, month=None, station='', key=None, expected=None):
+def publish(instance, *, actor, emails, deck=None, filename=None, month=None, station='', key=None, expected=None, silent=False):
     try:
         settings = _settings()
     except (OSError, ValueError, AttributeError):
@@ -274,6 +348,11 @@ def publish(instance, *, actor, emails, deck=None, filename=None, month=None, st
             if expected and expected != key:
                 return dict(message='The report changed. Reopen the preview before publishing.'), 409
         with db:
+            db.execute('BEGIN IMMEDIATE')
+            if silent and not historical:
+                records = history(db, settings)
+                if any(not item['filename'] or item['filename'] == filename for item in records):
+                    return dict(message='Already published or unresolved publication metadata.'), 409
             if not historical:
                 db.execute("INSERT OR IGNORE INTO reports VALUES (?, '{}', 0)", (key,))
             row = db.execute('SELECT state FROM reports WHERE key=?', (key,)).fetchone()
@@ -298,7 +377,7 @@ def publish(instance, *, actor, emails, deck=None, filename=None, month=None, st
         try:
             save()
             token = _token(settings)
-            _private_access(token, folder)
+            _restricted_folder(token, folder)
             info = None
             if 'id' not in state:
                 state['id'] = _request(DRIVE + '/generateIds?count=1', token)['ids'][0]
@@ -315,12 +394,15 @@ def publish(instance, *, actor, emails, deck=None, filename=None, month=None, st
                 save()
                 prior = sum(r['filename'] == filename for r in history(db, settings))
                 upload_name = f'{filename[:-5]}_V{prior+1}.pptx' if prior else filename
-                info = _upload(token, folder, file_id, upload_name, deck)
-            state['link'] = _verified_link(info, folder, file_id)
+                target = _month_folder(token, folder, month)
+                info = _upload(token, target, file_id, upload_name, deck)
+            else:
+                target = _parent(token, folder, info, state.get('month', month))
+            state['link'] = _verified_link(info, target, file_id)
             if 'published' not in state:
                 state.update(version=1 + sum(r['filename'] == filename for r in history(db, settings)),
                              published=datetime.now(timezone.utc).strftime('%d %B %Y %H:%M UTC'),
-                             publisher=actor, filename=filename, month=month, station=station)
+                             publisher=actor, filename=filename, month=month, station=station, archive=silent)
             elif not historical and not state.get('filename'):
                 state.update(filename=filename, month=month, station=station, legacy=True)
             month, station = state['month'], state['station']
@@ -335,7 +417,9 @@ def publish(instance, *, actor, emails, deck=None, filename=None, month=None, st
             body = (f'The latest {TITLE} presentation has been published.\n\n'
                     f"Reporting Month: {month}{scope}\nPublished On: {state['published']}\n\n"
                     f"Google Drive Link:\n{state['link']}\n\nThis is an automated notification.")
-            query = urlencode(dict(sendNotificationEmail='true', supportsAllDrives='true', emailMessage=body))
+            silent = silent or state.get('archive', False)
+            query = ('sendNotificationEmail=false&supportsAllDrives=true' if silent else
+                     urlencode(dict(sendNotificationEmail='true', supportsAllDrives='true', emailMessage=body)))
             failed = invited = 0
             for address in sorted(recipients):
                 if address in existing:
@@ -358,6 +442,8 @@ def publish(instance, *, actor, emails, deck=None, filename=None, month=None, st
                 save()
             if failed:
                 message = f'Unconfirmed shares: {failed}. Check the addresses and retry.'
+            elif silent:
+                message = 'Archived with viewer access. No invitations requested.'
             elif invited:
                 message = 'Drive accepted the invitation.' if invited == 1 else f'Drive accepted {invited} invitations.'
             else:

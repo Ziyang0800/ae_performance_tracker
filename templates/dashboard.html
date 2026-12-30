@@ -99,6 +99,7 @@
         {% endif %}
         {% if can_edit %}
         <button type="button" class="dropdown-item" id="publicationHistory">Publication History</button>
+        <a class="dropdown-item" href="{{ url_for('publication_archive') }}">Historical Publishing</a>
         {% endif %}
     {% endcall %}
     {% endif %}

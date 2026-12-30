@@ -62,6 +62,7 @@
         el('pubTitle').textContent = title;
         dialog.classList.toggle('wide', wide);
         el('pubBack').hidden = wide;
+        el('pubArchive').hidden = !wide;
         el('pubDetails').hidden = true;
         el('pubList').hidden = !wide;
         submit.hidden = retry.hidden = true;
@@ -157,6 +158,9 @@
         }
         if (!available.length) people.textContent = contacts.length ? 'All active recipients already have access.' : 'Add or enable a recipient to share this report.';
         el('pubChoices').hidden = Boolean(report && !report.filename);
+        el('pubChoices').querySelector('p').textContent = report?.archive
+            ? 'Archived slides include working hours. Sharing grants viewer access without a Drive invitation.'
+            : 'Slides include working hours. Drive grants view access and emails new recipients. Unchecking a name leaves existing access unchanged.';
         submit.hidden = !available.length || el('pubChoices').hidden;
         submit.textContent = report ? 'Share with selected' : 'Publish V' + version;
         submit.disabled = !people.querySelector(':checked');
@@ -240,6 +244,7 @@
         try { await refresh(); if (dialog.open) list(); }
         catch (error) { notice(error.message, 'danger'); }
     };
+    if (location.hash === '#publications') el('publicationHistory').click();
     if (publish) {
         publish.disabled = true;
         publish.onclick = openPublish;

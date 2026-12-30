@@ -31,6 +31,7 @@ from datetime import date, datetime
 from parser import ingest_attendance, ingest_calibrations, find_attendance_header_and_period, ingest_rejections
 from monthly_layout import lab_pi_target
 import slide_publish
+import publication_archive
 from pptx_generator import generate_monthly_deck, generate_quarterly_deck
 from display_settings import show_working_hours
 import openpyxl
@@ -2924,6 +2925,7 @@ def github_deploy():
     return "Code pulled and web app reloaded successfully!", 200
 
 
+publication_archive.register(app, get_db, monthly_dashboard_context, dashboard_checks, _monthly_slides)
 monthly_review.register(app, get_db, monthly_dashboard_context, dashboard_checks,
                         resolve_engineer_station, is_working_day_status)
 activity_log.register(app, get_db)

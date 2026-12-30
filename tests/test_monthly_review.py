@@ -280,6 +280,10 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
             calls.append(url)
             if url.endswith('/token'):
                 return {'access_token': 'fake'}
+            if url.startswith(publisher.DRIVE + '?'):
+                return {'files': [{'id': 'folder'}]}
+            if '/folder/permissions?' in url:
+                return {'permissions': [{'role': 'owner'}]}
             if '/permissions?' in url:
                 if data:
                     query = parse_qs(urlsplit(url).query)
@@ -405,6 +409,79 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
                 versions = pub.history(db, env)
                 self.assertEqual([v['version'] for v in versions], [2, 1])
                 self.assertEqual(versions[1]['link'], original['link'])
+
+    def test_calendar_archive_silent_resume_and_move(self):
+        import os
+        from urllib.parse import parse_qs, urlsplit
+        import slide_publish as drive
+        env = dict(GOOGLE_CLIENT_ID='a', GOOGLE_CLIENT_SECRET='b', GOOGLE_REFRESH_TOKEN='c',
+                   DRIVE_FOLDER_ID='root', SLIDE_RECIPIENTS='viewer@example.test')
+        file = dict(id='report', name='Cal_Lab_Output_Tracking_Nov_2026.pptx', mimeType=drive.PPTX,
+                    parents=['month'], trashed=False, webViewLink='https://drive.google.com/file/d/report/view',
+                    md5Checksum='original', permissions=[dict(id='a', role='reader')])
+        folders, grants, uploads, moves = {}, [], [], []
+
+        def api(url, token=None, data=None, content_type=None, method=None):
+            if url.endswith('/token'):
+                return {'access_token':'fake'}
+            if 'generateIds' in url:
+                return {'ids':['report']}
+            if url.startswith(drive.DRIVE + '?'):
+                if data:
+                    self.assertEqual(data['mimeType'], drive.FOLDER)
+                    folder = dict(id='year' if data['name']=='2026' else 'month')
+                    folders[data['name']] = folder
+                    return folder
+                query = parse_qs(urlsplit(url).query)['q'][0]
+                return {'files':[v for k,v in folders.items() if k in query]}
+            if '/permissions?' in url:
+                if data:
+                    grants.append(parse_qs(urlsplit(url).query))
+                    self.assertEqual(data['role'], 'reader')
+                    return {'id':'a'}
+                return {'permissions':[dict(type='user',role='owner',emailAddress='owner@example.test')]}
+            if '/upload/' in url:
+                uploads.append(data)
+                self.assertIn(b'"parents": ["month"]', data)
+                return file
+            if method == 'PATCH':
+                moves.append(url)
+                self.assertIn('removeParents=root',url)
+                self.assertIn('addParents=month',url)
+                file['parents'] = ['month']
+            return dict(file)
+
+        path = '/publications/archive'
+        with patch.dict(os.environ, env), patch.object(self.web.app,'instance_path',self.tmp.name), \
+                patch.object(drive,'_request',side_effect=api):
+            html = self.client.get(path).text
+            self.assertIn('January 2024', html)
+            self.assertNotIn('December 2023', html)
+            form = dict(action='archive',period='2026-11',recipient='viewer@example.test')
+            self.assertEqual(self.client.post(path,data=dict(form,period='2023-12')).status_code,400)
+            with patch('publication_archive._check',return_value='Review needed'):
+                self.assertEqual(self.client.post(path,data=form).json['status'],'Review needed')
+                self.assertFalse(uploads)
+            with patch('publication_archive._check',return_value='Ready'):
+                result = self.client.post(path,data=form).json
+                self.assertEqual(result['status'],'Published')
+                self.assertEqual(self.client.post(path,data=form).json['status'],'Published')
+            self.assertEqual(list(folders), ['2026','11 - November'])
+            self.assertEqual(len(uploads),1)
+            self.assertEqual(len(grants),1)
+            self.assertEqual(grants[0]['sendNotificationEmail'],['false'])
+            self.assertNotIn('emailMessage',grants[0])
+            file['parents'] = ['root']
+            for _ in range(2):
+                self.assertEqual(self.client.post(path,data={'action':'organize','key':result['key']}).json['status'],
+                                 'Organized')
+            self.assertEqual(len(moves),1)
+            self.assertEqual(len(grants),1)
+            self.assertEqual(self.client.post('/api/publications/verify',data={'key':result['key']}).status_code,200)
+            with self.connection() as db:
+                db.execute("UPDATE access_users SET role='manager' WHERE username='test.owner'")
+            self.assertEqual(self.client.get(path).status_code,403)
+            self.assertEqual(self.client.post(path,data=form).status_code,403)
 
     def test_daily_slide_formatting(self):
         import monthly_layout as layout
