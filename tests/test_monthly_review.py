@@ -421,14 +421,15 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
         state = dict(month='November 2024', archive=True, link='unchanged', version=1,
                      published='30 December 2026 12:00 UTC', events=[event])
         with drive.store(self.tmp.name) as db, db:
-            db.execute("DELETE FROM migrations WHERE name='archive-20261230'")
-            for key, changes in [('batch', {}), ('normal', dict(archive=False)), ('later', dict(version=2))]:
+            db.execute("DELETE FROM migrations WHERE name='archive-through-202610'")
+            for key, changes in [('batch', {}), ('normal', dict(archive=False)),
+                                 ('later', dict(version=2)), ('outside', dict(month='November 2026'))]:
                 db.execute('INSERT INTO reports VALUES (?, ?, 0)', (key, json.dumps(dict(state, **changes))))
         with drive.store(self.tmp.name) as db, db:
             rows = {r['key']: json.loads(r['state']) for r in db.execute('SELECT * FROM reports')}
             self.assertEqual(rows['batch']['events'].pop()['status'], 'Verified manually')
             self.assertEqual(rows['batch'], state)
-            for key in ('normal', 'later'):
+            for key in ('normal', 'later', 'outside'):
                 self.assertEqual(rows[key]['events'], [event])
             db.execute("UPDATE reports SET state=? WHERE key='batch'", (json.dumps(state),))
         with drive.store(self.tmp.name) as db:

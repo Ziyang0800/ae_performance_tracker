@@ -192,7 +192,7 @@ def store(instance):
                             db.execute('INSERT OR IGNORE INTO recipients(name,email,enabled,selected) VALUES(?,?,1,1)',
                                        (name, email))
                     db.execute("INSERT OR IGNORE INTO migrations VALUES ('recipients')")
-            if not db.execute("SELECT 1 FROM migrations WHERE name='archive-20261230'").fetchone():
+            if not db.execute("SELECT 1 FROM migrations WHERE name='archive-through-202610'").fetchone():
                 _acknowledge_archive(db)
         yield db
 
@@ -252,16 +252,15 @@ def _record(state, email, status, actor):
 
 def _acknowledge_archive(db):
     """Owner handles Drive permissions for this original silent batch only."""
-    if not db.execute("INSERT OR IGNORE INTO migrations VALUES ('archive-20261230')").rowcount:
+    if not db.execute("INSERT OR IGNORE INTO migrations VALUES ('archive-through-202610')").rowcount:
         return
-    months = {'November 2024', 'May 2025', 'June 2025', 'July 2025', 'August 2025',
-              'September 2025', 'October 2025', 'January 2026', 'February 2026',
-              'April 2026', 'May 2026', 'October 2026'}
     for row in db.execute('SELECT key,state FROM reports WHERE busy_until <= ?', (time.time(),)).fetchall():
         state = json.loads(row['state'])
         if not (state.get('archive') and state.get('link') and not state.get('station')
-                and state.get('version') == 1 and state.get('month') in months
-                and state.get('published', '').startswith('30 December 2026 ')):
+                and state.get('version') == 1 and state.get('month')):
+            continue
+        period = datetime.strptime(state['month'], '%B %Y')
+        if not datetime(2024, 11, 1) <= period < datetime(2026, 11, 1):
             continue
         latest = {e['email']: e['status'] for e in state.get('events', [])}
         if len(latest) == 1 and next(iter(latest.values())) in ('Failed', 'Unconfirmed', 'Pending'):
