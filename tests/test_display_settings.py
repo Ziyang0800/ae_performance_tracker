@@ -162,11 +162,12 @@ class DisplaySettingsTests(test_regressions.RegressionTests):
         for route in ("/export_pptx?period=2026-11", "/export_quarterly_pptx?quarter=Q1%20FY%2727"):
             _, deck = self.pptx(route)
             charts = []
-            for slide in deck.slides:
+            for index, slide in enumerate(deck.slides):
                 self.assertEqual(slide.background.fill.type, MSO_FILL.SOLID)
                 for shape in slide.shapes:
                     if shape.has_text_frame:
-                        self.assertEqual(shape.fill.type, MSO_FILL.SOLID)
+                        cover = 'quarterly' in route and index == 0 and shape.text
+                        self.assertEqual(shape.fill.type, MSO_FILL.BACKGROUND if cover else MSO_FILL.SOLID)
                     if shape.has_table:
                         for cell in shape.table.iter_cells():
                             self.assertEqual(cell.fill.type, MSO_FILL.SOLID)

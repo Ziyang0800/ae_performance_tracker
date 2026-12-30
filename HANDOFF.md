@@ -4,11 +4,11 @@
 - Main deploys via signed webhook. Check git log -1, remote main, latest signed delivery and the authenticated site. See docs/DEPLOYMENT.md.
 - Analytics shows Keysight fiscal spans (Nov-Jan, Feb-Apr, May-Jul, Aug-Oct). FY ends in October. Quarterly slides share the monthly charcoal palette.
 - Owner quarterly publishing in Analytics uses Quarterly Reports / FY2027 / Q1 under the same restricted Drive root. History is separate from monthly publishing. Five focused checks passed with mocked Drive, including duplicate suppression and role checks.
-- Previous reporting checks passed, 56 KPI and incentive comparisons unchanged. PowerPoint rendered 17 quarterly sample slides, 18 tables and 12 series unchanged. Use isolated databases for tests.
+- Previous reporting checks passed, 56 KPI and incentive comparisons unchanged. Quarterly exports now use a no-fill cover textbox, omit the segment coverage slide and show the TAT note only when explanations follow. Q4 FY26 sample rendered 16 slides, 18 tables and 12 series unchanged. Leave previously published decks intact. Use isolated databases for tests.
 - A03, A04, A05 and incentive approval history remain deferred.
 
 ## Archive progress
-- Analytics > Export > Historical Quarterly Publishing covers Q1 FY25 through Q4 FY26 only. Check live rows before resuming. Silent viewer requests preserve failures in event history. Manual verification does not confirm actual Drive access. Normal publishing remains separate.
+- Analytics > Export > Historical Quarterly Publishing covers Q1 FY25 through Q4 FY26 only. Revision 6258a61 deployed after manual pull and signed redelivery (HTTP 200). All eight V1 reports published silently, distinct links and manual labels verified. Each had one successful viewer grant and two failures requiring manual handling. Do not repeat the batch. Silent viewer requests preserve failures in event history. Manual verification does not confirm actual Drive access. Normal publishing remains separate.
 - Dashboard > Export > Historical publishing starts November 2024 through the previous month. Review flagged months in Data Health. Never replace past versions.
 - All 25 months through November 2026 were published. The 24 historical uploads through October 2026 have a one-time owner acknowledgement in slide_publish.py. Verified manually means the owner handles permissions outside the app. It does not establish actual Drive access. Preserve event history and do not retry or notify without approval. Future sharing checks remain live.
 

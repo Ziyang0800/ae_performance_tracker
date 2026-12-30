@@ -11,7 +11,7 @@ from datetime import date
 import sqlite3
 from tat_exceptions import with_tat_status
 from reporting_policy import (engineer_tracked, report_eligible, station_active, keep_engineers,
-                              keep_stations, filter_period_rows, model_exclusions)
+                              keep_stations, filter_period_rows)
 
 import pandas as pd
 
@@ -896,7 +896,10 @@ def _save_report(prs, stream, *, quarterly=False, holidays=frozenset()):
                         _quarterly_cell(cell, i)
             elif shape.has_text_frame:
                 note = shape.fill.type == MSO_FILL.SOLID and shape.fill.fore_color.rgb == RGBColor(255, 242, 204)
-                monthly._fill(shape.fill, monthly.PANEL if note or not index else monthly.BACKGROUND)
+                if index == 0 and shape.text:
+                    shape.fill.background()
+                else:
+                    monthly._fill(shape.fill, monthly.PANEL if note else monthly.BACKGROUND)
                 for paragraph in shape.text_frame.paragraphs:
                     font = paragraph.font
                     ink = monthly.AMBER if note else monthly.INK
@@ -1063,7 +1066,7 @@ def _add_quarterly_comparison_slides(prs, conn, q_key, quarter_months, quarterly
             period_keys.append(key)
     index = period_keys.index(q_key)
     previous_key = period_keys[index - 1] if index > 0 else None
-    groups, overall, _, _, exclusions, _ = quarterly_engine(conn, q_key)
+    groups, overall, *_ = quarterly_engine(conn, q_key)
     previous_groups, previous_overall = [], {}
     if previous_key:
         previous_groups, previous_overall, *_ = quarterly_engine(conn, previous_key)
@@ -1191,7 +1194,7 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
     p2_title.text = "Meeting Outline"
     p2_title.font.name, p2_title.font.bold, p2_title.font.size, p2_title.font.underline, p2_title.font.color.rgb = "Arial", True, Pt(42), True, CORAL_TITLE
 
-    for item in ["1. Monthly trends", "2. KPI results and TAT justifications", "3. Quarter overview and segment QoQ", "4. Appendix: resources and coverage"]:
+    for item in ["1. Monthly trends", "2. KPI results and TAT justifications", "3. Quarter overview and segment QoQ", "4. Resource appendix"]:
         p_item = tf2.add_paragraph()
         p_item.text = item
         p_item.font.name, p_item.font.size, p_item.font.color.rgb = "Arial", Pt(20), WHITE_TEXT
@@ -1409,46 +1412,6 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
             group_monthly[grp]["days"].append(g_days)
             group_monthly[grp]["pis"].append(pi_val)
             group_monthly[grp]["tats"].append(tat_val)
-
-    excluded_rejections = pd.DataFrame()
-    for cy, cm in quarter_months:
-        part = pd.read_sql(
-            "SELECT model_id, cal_by, reject_year, reject_month FROM rejection_logs "
-            "WHERE reject_year=? AND reject_month=?", conn, params=[cy, cm])
-        if not part.empty:
-            excluded_rejections = pd.concat([excluded_rejections, part], ignore_index=True)
-    if not excluded_rejections.empty:
-        excluded_rejections["clean_by"] = excluded_rejections["cal_by"].astype(str).str.strip().str.lower()
-        excluded_rejections = excluded_rejections[
-            excluded_rejections["clean_by"].isin(roster_users)
-            & ~excluded_rejections["clean_by"].isin(muted_users)].copy()
-        excluded_rejections = filter_period_rows(
-            conn, excluded_rejections, all_engineers, "clean_by", "reject_year", "reject_month")
-        excluded_rejections["clean_model"] = excluded_rejections["model_id"].astype(str).str.strip().str.upper()
-        excluded_rejections["seg_group"] = excluded_rejections["clean_model"].map(model_group_map)
-    excluded = model_exclusions(df_cals_q, excluded_rejections, target_groups)
-    exclusion_slide = None
-    if excluded["calibrations"] or excluded["rejections"]:
-        exclusion_slide = prs.slides.add_slide(blank_layout)
-        set_slide_background(exclusion_slide, prs, "Grey Wave.png", BG_COLOR)
-        title = exclusion_slide.shapes.add_textbox(Inches(1.6), Inches(0.35), Inches(11.1), Inches(0.8))
-        title.text_frame.text = "SEGMENT REPORT COVERAGE"
-        title.text_frame.paragraphs[0].font.name = "Arial"
-        title.text_frame.paragraphs[0].font.size = Pt(26)
-        title.text_frame.paragraphs[0].font.color.rgb = CORAL_TITLE
-        note = exclusion_slide.shapes.add_textbox(Inches(0.5), Inches(1.5), Inches(12), Inches(4.5))
-        note.text_frame.word_wrap = True
-        note.text_frame.text = (
-            f"{excluded['calibrations']} calibration units and {excluded['rejections']} rejection records "
-            "excluded from segment metrics because "
-            "their Model ID is blank, unmapped, or assigned to a group outside this report.\n\n"
-            "Monthly lab/staff output remains unchanged. Existing proportional labor allocation "
-            "is retained. Map the models and regenerate the report to include them.\n\n"
-            "See the quarterly Excel audit for the model-level exclusion breakdown."
-        )
-        for paragraph in note.text_frame.paragraphs:
-            paragraph.font.size = Pt(18)
-            paragraph.font.color.rgb = WHITE_TEXT
 
     group_stats = {}
     for grp in target_groups:
@@ -1711,12 +1674,7 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
             kpi_averages[key] = None
             format_cell_native(tbl8.cell(row_idx, 5), WHITE_TEXT, "-", font_size=13, text_color=TEXT_BLACK)
 
-    fn_box = slide8.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.45), Inches(6.72), Inches(9.3), Inches(0.38))
-    fn_box.fill.solid(); fn_box.fill.fore_color.rgb = RGBColor(255, 242, 204)
-    fn_box.line.color.rgb = RGBColor(192, 0, 0); fn_box.line.width = Pt(1.0)
-    p_fn = fn_box.text_frame.paragraphs[0]
-    p_fn.text = "* TAT justifications follow. Productivity remains in the KPI summary."
-    p_fn.font.name, p_fn.font.size, p_fn.font.color.rgb = "Arial", Pt(11), RGBColor(192, 0, 0)
+    before_justifications = len(prs.slides)
 
     # -------------------------------------------------------------------------
     # SLIDES 9+: AUTO-GENERATED CONTRIBUTORS TO MISSED <METRIC>
@@ -1950,6 +1908,14 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
 
             curr_y += t_h + 0.25
 
+    if len(prs.slides) > before_justifications:
+        fn_box = slide8.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.45), Inches(6.72), Inches(9.3), Inches(0.38))
+        fn_box.fill.solid(); fn_box.fill.fore_color.rgb = RGBColor(255, 242, 204)
+        fn_box.line.color.rgb = RGBColor(192, 0, 0); fn_box.line.width = Pt(1.0)
+        p_fn = fn_box.text_frame.paragraphs[0]
+        p_fn.text = "The following slides explain missed TAT targets."
+        p_fn.font.name, p_fn.font.size, p_fn.font.color.rgb = "Arial", Pt(11), RGBColor(192, 0, 0)
+
     # -------------------------------------------------------------------------
     # FINAL SLIDE: THANK YOU
     # -------------------------------------------------------------------------
@@ -1970,12 +1936,8 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
     original_slides = list(prs.slides)
     comparisons = _add_quarterly_comparison_slides(prs, conn, q_key, quarter_months, quarterly_engine)
     fixed = {slide.slide_id for slide in [slide1, slide2, slide3, slide4, slide5, slide_end]}
-    if exclusion_slide is not None:
-        fixed.add(exclusion_slide.slide_id)
     details = [slide for slide in original_slides if slide.slide_id not in fixed]
     ordered = [slide1, slide2, slide5] + details + comparisons + [slide3, slide4]
-    if exclusion_slide is not None:
-        ordered.append(exclusion_slide)
     ordered.append(slide_end)
     ids = {entry.id: entry for entry in prs.slides._sldIdLst}
     ordered_ids = [ids[slide.slide_id] for slide in ordered]

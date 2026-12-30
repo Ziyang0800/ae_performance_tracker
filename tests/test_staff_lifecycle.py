@@ -216,9 +216,8 @@ class StaffLifecycleTests(test_regressions.RegressionTests):
         self.assertTrue(all(p.alignment==PP_ALIGN.CENTER for row in table.rows for cell in row.cells for p in cell.text_frame.paragraphs))
         self.assertNotIn(' pp', '\n'.join(cell.text for row in table.rows for cell in row.cells))
         titles=[text(slide) for slide in deck.slides]
-        coverage=next(i for i,title in enumerate(titles) if 'SEGMENT REPORT COVERAGE' in title)
+        self.assertNotIn('coverage', ' '.join(titles).lower())
         resources=next(i for i,title in enumerate(titles) if 'Appendix: Resources' in title)
-        self.assertGreater(coverage,resources)
         self.assertIn('QUARTER OVERVIEW & QoQ',titles[resources-1])
         self.assertGreater(resources,6)
         self.assertEqual(before,self.snapshot())
@@ -261,6 +260,8 @@ class StaffLifecycleTests(test_regressions.RegressionTests):
         response=self.client.get('/export_quarterly_pptx',query_string={'quarter':"Q1 FY'27"})
         self.assertEqual(response.status_code,200)
         deck=Presentation(io.BytesIO(response.data))
+        self.assertIn('The following slides explain missed TAT targets.',
+                      [shape.text for slide in deck.slides for shape in slide.shapes if shape.has_text_frame])
         justification_slides=[]
         for slide in deck.slides:
             text=' '.join(shape.text for shape in slide.shapes if shape.has_text_frame)
