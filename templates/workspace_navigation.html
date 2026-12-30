@@ -16,7 +16,7 @@
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNavigation" aria-controls="mainNavigation" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
     <div class="collapse navbar-collapse" id="mainNavigation">
         <div class="navbar-nav ms-auto">
-            <button class="quick-trigger" type="button" aria-keyshortcuts="Control+k Meta+k" id="openFind">Find <kbd>Ctrl K</kbd></button>
+            <button class="quick-trigger" type="button" aria-keyshortcuts="Control+k Meta+k" id="openFind" aria-label="Find in Tracker" title="Find in Tracker (Ctrl+K)">{{ icon('search') }} <kbd>Ctrl K</kbd></button>
             <a class="nav-link{{ ' active' if section == 'Dashboard' }}" href="{{ url_for('dashboard') }}"{% if section == 'Dashboard' %} aria-current="page"{% endif %}>Dashboard</a>
             {{ menu('Reports', [('Management overview',url_for('management'),request.endpoint=='management'),('Staff & Station History',url_for('history'),request.endpoint in ['history','tat_adjustment_review','tat_adjustment_history']),('Analytics & Trends',url_for('analytics'),request.endpoint == 'analytics'),('Performance incentives',url_for('incentive_report'),request.endpoint == 'incentive_report')]) }}
             {{ menu('Team', [('Staff roster',url_for('team',view='staff'),request.endpoint == 'team' and team_view == 'staff'),('Employment timeline',url_for('team',view='timeline'),request.endpoint == 'team' and team_view == 'timeline'),('Stations & groups',url_for('team',view='stations'),request.endpoint == 'team' and team_view == 'stations'),('Muted technicians',url_for('team',view='muted'),request.endpoint == 'team' and team_view == 'muted')]) }}

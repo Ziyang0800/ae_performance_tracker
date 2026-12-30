@@ -1,9 +1,11 @@
+import monthly_layout as monthly
 from pi_targets import station_target, individual_target
 from staff_lifecycle import employment_in_month
 from report_corrections import output_days
 import io
 import os
 import calendar
+import textwrap
 import re
 from datetime import date
 import sqlite3
@@ -312,14 +314,8 @@ def compute_month_dept_avg_pi(conn, y, m):
 
 
 def add_kpi_scorecard_slide(prs, conn, year, month):
-    blank_layout = prs.slide_layouts[6]
-    slide = prs.slides.add_slide(blank_layout)
-    set_slide_background(slide, prs, "Grey Wave.png", BG_COLOR)
-
-    t_box = slide.shapes.add_textbox(Inches(1.51), Inches(0.37), Inches(11.5), Inches(0.65))
-    p_t = t_box.text_frame.paragraphs[0]
-    p_t.text = "CAL LAB OPERATIONS KPI SCORECARD"
-    p_t.font.name, p_t.font.bold, p_t.font.size, p_t.font.color.rgb = "Arial", True, Pt(26), CORAL_TITLE
+    period = _monthly_period(year, month)
+    slide = monthly.page(prs, period, 'Operations', 'Cal Lab KPI scorecard')
 
     rolling_3 = []
     cy, cm = year, month
@@ -333,7 +329,9 @@ def add_kpi_scorecard_slide(prs, conn, year, month):
     month_cols = [f"{calendar.month_abbr[m_num]}'{str(y_num)[-2:]}" for y_num, m_num in rolling_3]
     kpi_rows = conn.execute("SELECT kpi_key, kpi_name, target_label, target_value, unit FROM kpi_configs ORDER BY rowid").fetchall()
     kpi_map = {r["kpi_key"]: r for r in kpi_rows}
-    target_header_label = kpi_rows[0]["target_label"] if kpi_rows else "Q2 FY'26 Target"
+    target_header_label = "Target"
+    kpi_map["pi"] = {"target_value": monthly.lab_pi_target(conn),
+                     "unit": "units", "kpi_name": kpi_map["pi"]["kpi_name"] if "pi" in kpi_map else "Productivity Index"}
 
     all_engineers = conn.execute("SELECT id, formal_name, username, station_id, shift_hours, activation_date, resigned_date FROM engineers ").fetchall()
     muted_users = {clean_username(r[0]) for r in conn.execute("SELECT username FROM ignored_technicians").fetchall()}
@@ -393,20 +391,19 @@ def add_kpi_scorecard_slide(prs, conn, year, month):
 
     t_shape = slide.shapes.add_table(8, 5, Inches(0.4), Inches(1.2), Inches(12.5), Inches(5.6))
     tbl = t_shape.table
-    set_native_table_grid_style(tbl)
     tbl.columns[0].width, tbl.columns[1].width, tbl.columns[2].width, tbl.columns[3].width, tbl.columns[4].width = Inches(3.7), Inches(2.4), Inches(2.13), Inches(2.13), Inches(2.14)
 
     c_m = tbl.cell(0, 0); c_m.merge(tbl.cell(1, 0))
-    format_cell_native(c_m, PURPLE_HEADER, "Metrics", font_size=14, bold=True, text_color=WHITE_TEXT)
+    format_cell_native(c_m, monthly.HEADER, "Metrics", font_size=14, bold=True, text_color=WHITE_TEXT)
 
     c_tgt = tbl.cell(0, 1); c_tgt.merge(tbl.cell(1, 1))
-    format_cell_native(c_tgt, PURPLE_HEADER, target_header_label, font_size=14, bold=True, text_color=WHITE_TEXT)
+    format_cell_native(c_tgt, monthly.HEADER, target_header_label, font_size=14, bold=True, text_color=WHITE_TEXT)
 
     c_act = tbl.cell(0, 2); c_act.merge(tbl.cell(0, 4))
-    format_cell_native(c_act, PURPLE_HEADER, "ACTUAL (Last 3 months)", font_size=14, bold=True, text_color=WHITE_TEXT)
+    format_cell_native(c_act, monthly.HEADER, "ACTUAL (Last 3 months)", font_size=14, bold=True, text_color=WHITE_TEXT)
 
     for i, lbl in enumerate(month_cols):
-        format_cell_native(tbl.cell(1, i + 2), PURPLE_HEADER, lbl, font_size=13, bold=True, text_color=WHITE_TEXT)
+        format_cell_native(tbl.cell(1, i + 2), monthly.HEADER, lbl, font_size=13, bold=True, text_color=WHITE_TEXT)
 
     metric_keys = ["ete_priority", "ete_crd_tat", "trade_unit", "krs_unit", "kgso_ext", "pi"]
     for row_idx, key in enumerate(metric_keys, start=2):
@@ -414,55 +411,27 @@ def add_kpi_scorecard_slide(prs, conn, year, month):
         t_val = k_cfg["target_value"]
         t_unit = k_cfg["unit"]
 
-        format_cell_native(tbl.cell(row_idx, 0), WHITE_TEXT, k_cfg["kpi_name"], font_size=11, bold=True, text_color=TEXT_BLACK, align=PP_ALIGN.CENTER)
+        format_cell_native(tbl.cell(row_idx, 0), monthly.BLACK, k_cfg["kpi_name"], font_size=11, bold=True, text_color=monthly.WHITE, align=PP_ALIGN.CENTER)
         t_disp = f"≥{t_val:.1f}" if t_unit == "units" else f"{int(t_val)}%"
-        format_cell_native(tbl.cell(row_idx, 1), LAVENDER_TARGET, t_disp, font_size=13, bold=False, text_color=TEXT_BLACK)
+        format_cell_native(tbl.cell(row_idx, 1), monthly.SHADE, t_disp, font_size=13, bold=False, text_color=monthly.WHITE)
 
         for col_i, m_lbl in enumerate(month_cols, start=2):
             val = actual_data[m_lbl].get(key, 0.0)
             is_met = val >= t_val
-            cell_bg = KPI_GREEN if is_met else KPI_RED
+            cell_bg = monthly.PASS if is_met else monthly.FAIL
             disp_str = f"{val:.1f}" if t_unit == "units" else f"{int(round(val))}%"
-            format_cell_native(tbl.cell(row_idx, col_i), cell_bg, disp_str, font_size=13, bold=False, text_color=TEXT_BLACK)
+            format_cell_native(tbl.cell(row_idx, col_i), cell_bg, disp_str, font_size=13, bold=False, text_color=monthly.WHITE)
 
 
 # =============================================================================
 # GENERATE MONTHLY PRESENTATION DECK (DASHBOARD EXPORT)
 # =============================================================================
-def _monthly_department_intro(prs, blank_layout, conn, year, month):
-    # SLIDE 2: AGENDA
-    slide2 = prs.slides.add_slide(blank_layout)
-    set_slide_background(slide2, prs, "Black wave.png", PURE_BLACK)
+def _monthly_period(year, month):
+    return f"{calendar.month_name[month]} {year}     /     {get_keysight_fiscal_info(year, month)[2]}"
 
-    t_box2 = slide2.shapes.add_textbox(Inches(0.63), Inches(1.15), Inches(11.5), Inches(5.5))
-    tf2 = t_box2.text_frame
-    p2_title = tf2.paragraphs[0]
-    p2_title.text = "Meeting Agenda:"
-    p2_title.font.name, p2_title.font.bold, p2_title.font.size, p2_title.font.underline, p2_title.font.color.rgb = "Arial", True, Pt(42), True, CORAL_TITLE
 
-    agenda_items = ["1. Resource Level Report", "2. Daily Output & Productivity Index (P.I.)", "3. Quality Index & KPIs", "4. Other updates"]
-    for item in agenda_items:
-        p_item = tf2.add_paragraph()
-        p_item.text = item
-        p_item.font.name, p_item.font.size, p_item.font.color.rgb = "Arial", Pt(20), WHITE_TEXT
-        p_item.space_before = Pt(16)
-
-    # SLIDE 3: DIVIDER 1
-    slide3 = prs.slides.add_slide(blank_layout)
-    set_slide_background(slide3, prs, "Black.png", PURE_BLACK)
-    p3 = slide3.shapes.add_textbox(Inches(1.0), Inches(3.0), Inches(11.33), Inches(1.5)).text_frame.paragraphs[0]
-    p3.text = "Resource Level Report"
-    p3.font.name, p3.font.bold, p3.font.size, p3.font.color.rgb = "Arial", True, Pt(48), WHITE_TEXT
-    p3.alignment = PP_ALIGN.CENTER
-
-    # SLIDE 4: RESOURCE LEVEL REPORT
-    slide4 = prs.slides.add_slide(blank_layout)
-    set_slide_background(slide4, prs, "Grey Wave.png", BG_COLOR)
-
-    p4 = slide4.shapes.add_textbox(Inches(1.51), Inches(0.37), Inches(11.5), Inches(0.65)).text_frame.paragraphs[0]
-    p4.text = "RESOURCE LEVEL REPORT"
-    p4.font.name, p4.font.bold, p4.font.size, p4.font.color.rgb = "Arial", True, Pt(26), CORAL_TITLE
-
+def _monthly_staffing(prs, conn, year, month):
+    slide4 = monthly.page(prs, _monthly_period(year, month), 'Staffing', 'Headcount over the last five months')
     target_hc_row = conn.execute("SELECT setting_val FROM system_settings WHERE setting_key = 'target_headcount'").fetchone()
     target_headcount = int(target_hc_row[0]) if target_hc_row else 23
 
@@ -479,12 +448,10 @@ def _monthly_department_intro(prs, blank_layout, conn, year, month):
 
     t_res_shape = slide4.shapes.add_table(6, 5, Inches(0.4), Inches(1.2), Inches(12.5), Inches(5.6))
     tbl_res = t_res_shape.table
-    set_native_table_grid_style(tbl_res)
     tbl_res.columns[0].width, tbl_res.columns[1].width, tbl_res.columns[2].width, tbl_res.columns[3].width, tbl_res.columns[4].width = Inches(2.2), Inches(2.1), Inches(1.9), Inches(1.8), Inches(4.5)
 
-    res_headers = [("Month", RES_PINK), ("Actual Headcount", RES_BLUE), ("Target", RES_GREEN), ("Shortfall", RES_YELLOW), ("Remarks", RES_STEEL)]
-    for c_idx, (h_title, h_bg) in enumerate(res_headers):
-        format_cell_native(tbl_res.cell(0, c_idx), h_bg, h_title, font_size=14, bold=True, text_color=TEXT_BLACK if c_idx in [0, 3] else WHITE_TEXT)
+    for c_idx, title in enumerate(("Month", "Headcount", "Target", "Shortfall", "Staff changes")):
+        format_cell_native(tbl_res.cell(0, c_idx), monthly.HEADER, title, font_size=14, bold=True, text_color=WHITE_TEXT)
 
     for r_idx, (y_val, m_val) in enumerate(rolling_5, start=1):
         _, m_days = calendar.monthrange(y_val, m_val)
@@ -516,37 +483,22 @@ def _monthly_department_intro(prs, blank_layout, conn, year, month):
         shortfall_str = str(shortfall) if shortfall > 0 else "-"
         nh_str = ", ".join(new_hires) if new_hires else "-"
         res_str = ", ".join(resignees) if resignees else "-"
-        remarks_text = f"New Hire : {nh_str}\nResignee : {res_str}"
+        remarks_text = f"Joined   {nh_str}\nDeparted   {res_str}"
+        bg = monthly.SHADE if r_idx % 2 else monthly.BLACK
+        for col, value in enumerate((f"{calendar.month_abbr[m_val]} {y_val}", actual_hc, target_headcount, shortfall_str, remarks_text)):
+            gap = col == 3 and shortfall > 0
+            format_cell_native(tbl_res.cell(r_idx, col), monthly.FAIL if gap else bg, value,
+                               font_size=12 if col == 4 else 14, bold=col in (0, 1, 3),
+                               text_color=monthly.RED if gap else monthly.WHITE,
+                               align=PP_ALIGN.LEFT if col == 4 else PP_ALIGN.CENTER)
 
-        format_cell_native(tbl_res.cell(r_idx, 0), RES_ROW_PINK, calendar.month_name[m_val], font_size=12, bold=True, text_color=TEXT_BLACK)
-        format_cell_native(tbl_res.cell(r_idx, 1), RES_ROW_BLUE, str(actual_hc), font_size=12, bold=True, text_color=TEXT_BLACK)
-        format_cell_native(tbl_res.cell(r_idx, 2), RES_ROW_GREEN, str(target_headcount), font_size=12, bold=True, text_color=TEXT_BLACK)
-        format_cell_native(tbl_res.cell(r_idx, 3), RES_ROW_YELLOW, shortfall_str, font_size=12, bold=True, text_color=TEXT_BLACK)
-        format_cell_native(tbl_res.cell(r_idx, 4), RES_ROW_STEEL, remarks_text, font_size=12, bold=False, text_color=TEXT_BLACK, align=PP_ALIGN.LEFT, margin_left=0.14)
-
-    # SLIDE 5: DIVIDER 2
-    slide5 = prs.slides.add_slide(blank_layout)
-    set_slide_background(slide5, prs, "Black.png", PURE_BLACK)
-    t_box5 = slide5.shapes.add_textbox(Inches(1.0), Inches(2.6), Inches(11.33), Inches(2.3))
-    tf5 = t_box5.text_frame
-    p5_main = tf5.paragraphs[0]
-    p5_main.text = "Daily Output & Productivity Index (P.I.)"
-    p5_main.font.name, p5_main.font.bold, p5_main.font.size, p5_main.font.color.rgb = "Arial", True, Pt(48), WHITE_TEXT
-    p5_main.alignment = PP_ALIGN.CENTER
-    p5_sub = tf5.add_paragraph()
-    p5_sub.text = "Detailed Summary by Station & AE"
-    p5_sub.font.name, p5_sub.font.size, p5_sub.font.bold, p5_sub.font.color.rgb = "Arial", Pt(19), True, CORAL_TITLE
-    p5_sub.alignment = PP_ALIGN.CENTER
 
 def generate_monthly_deck(conn, year, month, station=''):
-    prs = Presentation()
-    prs.slide_width = Inches(13.333)
-    prs.slide_height = Inches(7.5)
-    blank_layout = prs.slide_layouts[6]
+    prs = monthly.presentation()
 
     _, num_days = calendar.monthrange(year, month)
     month_start, month_end = date(year, month, 1), date(year, month, num_days)
-    month_name, month_title = calendar.month_name[month].upper(), calendar.month_name[month].capitalize()
+    month_title = calendar.month_name[month]
 
     prev_m = 12 if month == 1 else month - 1
     prev_y = year - 1 if month == 1 else year
@@ -582,28 +534,15 @@ def generate_monthly_deck(conn, year, month, station=''):
     }
     muted_users = {clean_username(r[0]) for r in conn.execute("SELECT username FROM ignored_technicians").fetchall()}
 
-    # SLIDE 1: COVER
-    slide1 = prs.slides.add_slide(blank_layout)
-    set_slide_background(slide1, prs, "title with watermark.png", BG_COLOR)
-
-    t_box1 = slide1.shapes.add_textbox(Inches(1.0), Inches(2.6), Inches(11.33), Inches(2.5))
-    tf1 = t_box1.text_frame
-    p_main = tf1.paragraphs[0]
-    p_main.text = f"{station or 'Cal Lab'} {month_title} {year} Review"
-    p_main.font.name, p_main.font.bold, p_main.font.size, p_main.font.color.rgb = "Aptos", True, Pt(56), WHITE_TEXT
-    p_main.alignment = PP_ALIGN.CENTER
-
-    p_sub1 = tf1.add_paragraph()
-    p_sub1.text = "Brought to you by Pentrac Itron"
-    p_sub1.font.name, p_sub1.font.size, p_sub1.font.italic, p_sub1.font.color.rgb = "Arial", Pt(11), True, CORAL_TITLE
-    p_sub1.alignment = PP_ALIGN.CENTER
-
+    period = _monthly_period(year, month)
+    monthly.cover(prs, station, month_title, year, get_keysight_fiscal_info(year, month)[2])
     if not station:
-        _monthly_department_intro(prs, blank_layout, conn, year, month)
+        overview = monthly.page(prs, period, 'Executive summary', 'Monthly performance at a glance')
+        _monthly_staffing(prs, conn, year, month)
 
     summary_slide_data = []
 
-    # SLIDES 6+: STATIONS
+    # Station detail
     stations = keep_stations(conn, stations, year, month)
     for st in stations:
         st_name = st["name"]
@@ -627,20 +566,6 @@ def generate_monthly_deck(conn, year, month, station=''):
 
         if not st_engineers:
             continue
-
-        slide = prs.slides.add_slide(blank_layout)
-        set_slide_background(slide, prs, "Grey Wave.png", BG_COLOR)
-
-        title_box = slide.shapes.add_textbox(Inches(1.51), Inches(0.37), Inches(11.5), Inches(0.65))
-        p_t = title_box.text_frame.paragraphs[0]
-        p_t.text = f"OUTPUT TRACKING FOR {st_name.upper()} {month_name} {year}"
-        p_t.font.name, p_t.font.bold, p_t.font.size, p_t.font.color.rgb = "Arial", True, Pt(24), CORAL_TITLE
-
-        ae_display_names = [e["display_name"] or e["formal_name"].split()[0] for e in st_engineers]
-        sub_box = slide.shapes.add_textbox(Inches(0.4), Inches(0.95), Inches(12.5), Inches(0.35))
-        p_sub = sub_box.text_frame.paragraphs[0]
-        r_sh = p_sub.add_run(); r_sh.text = f"{st_name}: "; r_sh.font.bold, r_sh.font.size, r_sh.font.color.rgb = True, Pt(14), CORAL_TITLE
-        r_ae = p_sub.add_run(); r_ae.text = ", ".join(ae_display_names); r_ae.font.size, r_ae.font.color.rgb = Pt(10), PINK_SUBTITLE
 
         st_cur_units, st_cur_days, st_prev_units, st_prev_days = 0, 0.0, 0, 0.0
         ae_contribution, ae_daily_matrix = {}, {}
@@ -685,145 +610,74 @@ def generate_monthly_deck(conn, year, month, station=''):
             "prev_pi": st_prev_pi, "prev_units": st_prev_units
         })
 
-        rows_per_person = 2  # PowerPoint always pairs working hours with output.
-        rows_cnt, cols_cnt = 2 + (len(st_engineers) * rows_per_person), 2 + num_days
-        tbl_height = 0.28 * 2 + 0.20 * (len(st_engineers) * rows_per_person)
-        table_shape = slide.shapes.add_table(rows_cnt, cols_cnt, Inches(0.22), Inches(1.35), Inches(12.89), Inches(tbl_height))
-        tbl = table_shape.table
-        set_native_table_grid_style(tbl)
-        tbl.columns[0].width, tbl.columns[1].width = Inches(1.10), Inches(0.85)
-        day_w = int((Inches(12.89) - Inches(1.95)) / num_days)
-        for c in range(2, cols_cnt):
-            tbl.columns[c].width = day_w
+        # Balance pages so that a six-person station fits and a seventh AE never sits alone.
+        page_count = (len(st_engineers) + 5) // 6
+        page_size = (len(st_engineers) + page_count - 1) // page_count
+        for first in range(0, len(st_engineers), page_size):
+            members = st_engineers[first:first + page_size]
+            suffix = f'    /    Group {first // page_size + 1} of {page_count}' if page_count > 1 else ''
+            slide = monthly.page(prs, period, 'Station detail' + suffix, st_name.upper(),
+                                 f"Station output   {st_cur_units} {format_delta(st_cur_units, st_prev_units)} units"
+                                 f"       /       Station P.I.   {st_pi:.1f} {format_delta(st_pi, st_prev_pi, True)}"
+                                 f"       /       Compared with {calendar.month_name[prev_m]} {prev_y}")
+            rows_per_person = 2  # PowerPoint always pairs working hours with output.
+            rows_cnt, cols_cnt = 2 + (len(members) * rows_per_person), 2 + num_days
+            tbl_height = 0.28 * 2 + 0.21 * (len(members) * rows_per_person)
+            table_shape = slide.shapes.add_table(rows_cnt, cols_cnt, Inches(0.22), Inches(1.67), Inches(12.89), Inches(tbl_height))
+            tbl = table_shape.table
+            tbl.columns[0].width, tbl.columns[1].width = Inches(1.10), Inches(0.85)
+            day_w = int((Inches(12.89) - Inches(1.95)) / num_days)
+            for c in range(2, cols_cnt):
+                tbl.columns[c].width = day_w
 
-        c_day_master = tbl.cell(0, 0); c_day_master.merge(tbl.cell(0, 1))
-        format_cell_native(c_day_master, TEAL_HEADER, "DAY", font_size=9, bold=True, text_color=TEXT_BLACK)
-        for d in range(1, num_days + 1):
-            cur_d = date(year, month, d)
-            h_color = PH_HEADER if any(ae_daily_matrix[name]["hours"][d - 1] == "PH" for name in ae_contribution) else (ORANGE_HEADER if cur_d.weekday() >= 5 else TEAL_HEADER)
-            format_cell_native(tbl.cell(0, d + 1), h_color, cur_d.strftime("%a")[:3].upper(), font_size=9, bold=True, text_color=TEXT_BLACK)
-
-        c_date_master = tbl.cell(1, 0); c_date_master.merge(tbl.cell(1, 1))
-        format_cell_native(c_date_master, TEAL_HEADER, "DATE", font_size=9, bold=True, text_color=TEXT_BLACK)
-        for d in range(1, num_days + 1):
-            h_color = PH_HEADER if any(ae_daily_matrix[name]["hours"][d - 1] == "PH" for name in ae_contribution) else (ORANGE_HEADER if date(year, month, d).weekday() >= 5 else TEAL_HEADER)
-            format_cell_native(tbl.cell(1, d + 1), h_color, f"{d:02d}", font_size=9, bold=True, text_color=TEXT_BLACK)
-
-        curr_row = 2
-        for person_idx, e in enumerate(st_engineers):
-            disp_name = e["display_name"] or e["formal_name"].split()[0]
-            matrix, is_odd_person = ae_daily_matrix[disp_name], (person_idx % 2 == 0)
-            w_bg = ODD_WEEKDAY if is_odd_person else EVEN_WEEKDAY
-            wknd_bg = ODD_WEEKEND if is_odd_person else EVEN_WEEKEND
-            ph_bg = ODD_PH if is_odd_person else EVEN_PH
-
-            c_name_master = tbl.cell(curr_row, 0)
-            c_name_master.merge(tbl.cell(curr_row + 1, 0))
-            format_cell_native(c_name_master, w_bg, disp_name, font_size=8.5, bold=True, text_color=TEXT_BLACK)
-            format_cell_native(tbl.cell(curr_row, 1), w_bg, "Working Hrs", font_size=8, bold=True, text_color=TEXT_BLACK)
-
+            c_day_master = tbl.cell(0, 0); c_day_master.merge(tbl.cell(0, 1))
+            format_cell_native(c_day_master, monthly.HEADER, "DAY", font_size=9, bold=True, text_color=WHITE_TEXT)
             for d in range(1, num_days + 1):
-                val = matrix["hours"][d - 1]
-                cell_bg = ph_bg if val == "PH" else (wknd_bg if date(year, month, d).weekday() >= 5 else w_bg)
-                disp_val = "" if (date(year, month, d).weekday() >= 5 and val in ["NW", "-", "0", ""]) else val
-                t_color = CODE_SPECIAL if val in ["ADV", "MC", "AL", "PL", "CP", "UPL"] else TEXT_BLACK
-                format_cell_native(tbl.cell(curr_row, d + 1), cell_bg, disp_val, font_size=8, bold=(val in ["ADV", "MC", "AL", "PL", "CP", "UPL"]), text_color=t_color)
+                cur_d = date(year, month, d)
+                h_color = monthly.VIOLET if any(ae_daily_matrix[name]["hours"][d - 1] == "PH" for name in ae_contribution) else (monthly.ACCENT if cur_d.weekday() >= 5 else monthly.HEADER)
+                format_cell_native(tbl.cell(0, d + 1), h_color, cur_d.strftime("%a")[:3].upper(), font_size=9, bold=True, text_color=WHITE_TEXT)
 
-            output_row = curr_row + 1
-            format_cell_native(tbl.cell(output_row, 1), w_bg, "Output", font_size=8, bold=True, text_color=TEXT_BLACK)
+            c_date_master = tbl.cell(1, 0); c_date_master.merge(tbl.cell(1, 1))
+            format_cell_native(c_date_master, monthly.HEADER, "DATE", font_size=9, bold=True, text_color=WHITE_TEXT)
             for d in range(1, num_days + 1):
-                out_val, h_val, is_work = matrix["output"][d - 1], matrix["hours"][d - 1], matrix["is_working"][d - 1]
-                cell_bg = ph_bg if h_val == "PH" else (wknd_bg if date(year, month, d).weekday() >= 5 else w_bg)
-                disp_val = ("" if out_val == 0 else str(out_val)) if not is_work else str(out_val)
-                t_color = CODE_SPECIAL if (is_work and out_val == 0) else TEXT_BLACK
-                format_cell_native(tbl.cell(output_row, d + 1), cell_bg, disp_val, font_size=8, bold=(is_work and out_val == 0), text_color=t_color)
-            curr_row += rows_per_person
+                h_color = monthly.VIOLET if any(ae_daily_matrix[name]["hours"][d - 1] == "PH" for name in ae_contribution) else (monthly.ACCENT if date(year, month, d).weekday() >= 5 else monthly.HEADER)
+                format_cell_native(tbl.cell(1, d + 1), h_color, f"{d:02d}", font_size=9, bold=True, text_color=WHITE_TEXT)
 
-        # Prevent table-over-chart collision if a station has 5+ AEs
-        chart_top_val = max(3.61, 1.35 + tbl_height + 0.12)
-        left_h_val = max(2.40, 7.03 - chart_top_val)
-        pie_h_val = max(1.80, left_h_val - 0.60)
+            people = {}
+            curr_row = 2
+            for person_idx, e in enumerate(members):
+                disp_name = e["display_name"] or e["formal_name"].split()[0]
+                people[disp_name] = ae_contribution[disp_name]
+                matrix, is_odd_person = ae_daily_matrix[disp_name], (person_idx % 2 == 0)
+                w_bg = monthly.BLACK if is_odd_person else monthly.SHADE
+                wknd_bg = monthly.PASS
+                ph_bg = monthly.FAIL
 
-        # LEFT CHART: DAILY OUTPUT (STACKED COLUMN)
-        c1_x, c1_y, c1_w, c1_h = Inches(0.22), Inches(chart_top_val), Inches(6.80), Inches(left_h_val)
-        card1 = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, c1_x, c1_y, c1_w, c1_h)
-        card1.fill.solid(); card1.fill.fore_color.rgb, card1.line.color.rgb = CONTAINER_BG, CARD_BORDER
+                c_name_master = tbl.cell(curr_row, 0)
+                c_name_master.merge(tbl.cell(curr_row + 1, 0))
+                format_cell_native(c_name_master, w_bg, disp_name, font_size=8.5, bold=True, text_color=monthly.WHITE)
+                format_cell_native(tbl.cell(curr_row, 1), w_bg, "Working Hrs", font_size=8, bold=True, text_color=monthly.WHITE)
 
-        chart_data_bar = CategoryChartData()
-        chart_data_bar.categories = [f"{d:02d}" for d in range(1, num_days + 1)]
-        for disp_name in ae_contribution:
-            chart_data_bar.add_series(disp_name, ae_daily_matrix[disp_name]["output"])
+                for d in range(1, num_days + 1):
+                    val = matrix["hours"][d - 1]
+                    cell_bg = ph_bg if val == "PH" else (wknd_bg if date(year, month, d).weekday() >= 5 else w_bg)
+                    disp_val = "" if (date(year, month, d).weekday() >= 5 and val in ["NW", "-", "0", ""]) else val
+                    t_color = monthly.RED if val in ["ADV", "MC", "AL", "PL", "CP", "UPL"] else monthly.WHITE
+                    format_cell_native(tbl.cell(curr_row, d + 1), cell_bg, disp_val, font_size=8, bold=(val in ["ADV", "MC", "AL", "PL", "CP", "UPL"]), text_color=t_color)
 
-        ch_shape1 = slide.shapes.add_chart(XL_CHART_TYPE.COLUMN_STACKED, c1_x + Inches(0.12), c1_y + Inches(0.12), c1_w - Inches(0.24), c1_h - Inches(0.24), chart_data_bar)
-        bar_chart = ch_shape1.chart
-        bar_chart.has_title = True; bar_chart.chart_title.text_frame.text = f"DAILY OUTPUT OF {st_name.upper()} STATION"
-        bar_chart.chart_title.text_frame.paragraphs[0].font.name, bar_chart.chart_title.text_frame.paragraphs[0].font.size, bar_chart.chart_title.text_frame.paragraphs[0].font.bold = "Aptos", Pt(16), True
+                output_row = curr_row + 1
+                format_cell_native(tbl.cell(output_row, 1), w_bg, "Output", font_size=8, bold=True, text_color=monthly.WHITE)
+                for d in range(1, num_days + 1):
+                    out_val, h_val, is_work = matrix["output"][d - 1], matrix["hours"][d - 1], matrix["is_working"][d - 1]
+                    cell_bg = ph_bg if h_val == "PH" else (wknd_bg if date(year, month, d).weekday() >= 5 else w_bg)
+                    disp_val = ("" if out_val == 0 else str(out_val)) if not is_work else str(out_val)
+                    t_color = monthly.RED if (is_work and out_val == 0) else monthly.WHITE
+                    format_cell_native(tbl.cell(output_row, d + 1), cell_bg, disp_val, font_size=8, bold=(is_work and out_val == 0), text_color=t_color)
+                curr_row += rows_per_person
 
-        if len(st_engineers) <= 1:
-            bar_chart.has_legend = False
-        else:
-            bar_chart.has_legend = True
-            bar_chart.legend.position = XL_LEGEND_POSITION.TOP
-            bar_chart.legend.include_in_layout = False
-            bar_chart.legend.font.name = "Aptos"
-            bar_chart.legend.font.size = Pt(8)
-
-        cat_axis = bar_chart.category_axis
-        cat_axis.tick_labels.font.name = "Aptos"
-        cat_axis.tick_labels.font.size = Pt(8)
-        cat_axis.tick_labels.offset = 100
-        cat_axis.has_major_gridlines = False
-
-        val_axis = bar_chart.value_axis
-        val_axis.tick_labels.font.name = "Aptos"
-        val_axis.tick_labels.font.size = Pt(8)
-        val_axis.has_major_gridlines = True
-        val_axis.major_gridlines.format.line.color.rgb = RGBColor(230, 230, 230)
-
-        for s_idx, series in enumerate(bar_chart.series):
-            series.format.fill.solid()
-            series.format.fill.fore_color.rgb = CHART_SERIES_COLORS[s_idx % len(CHART_SERIES_COLORS)]
-
-        # RIGHT CHART: CONTRIBUTION PIE
-        c2_x, c2_y, c2_w, c2_h = Inches(7.17), Inches(chart_top_val), Inches(4.78), Inches(pie_h_val)
-        card2 = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, c2_x, c2_y, c2_w, c2_h)
-        card2.fill.solid(); card2.fill.fore_color.rgb, card2.line.color.rgb = CONTAINER_BG, CARD_BORDER
-
-        chart_data_pie = CategoryChartData()
-        chart_data_pie.categories = list(ae_contribution.keys())
-        chart_data_pie.add_series("Contribution", [v if v > 0 else 0.001 for v in ae_contribution.values()])
-
-        pie_chart = slide.shapes.add_chart(XL_CHART_TYPE.PIE, c2_x + Inches(0.1), c2_y + Inches(0.08), c2_w - Inches(0.2), c2_h - Inches(0.16), chart_data_pie).chart
-        pie_chart.style = 1; pie_chart.has_title = True; pie_chart.chart_title.text_frame.text = "CONTRIBUTION"
-        pie_chart.chart_title.text_frame.paragraphs[0].font.name, pie_chart.chart_title.text_frame.paragraphs[0].font.size, pie_chart.chart_title.text_frame.paragraphs[0].font.bold = "Aptos", Pt(16), True
-        pie_chart.has_legend = False
-
-        plots = pie_chart.plots[0]
-        plots.has_data_labels = True
-        plots.data_labels.position = XL_DATA_LABEL_POSITION.OUTSIDE_END
-        plots.data_labels.show_category_name, plots.data_labels.show_percentage, plots.data_labels.show_value = True, True, False
-        plots.data_labels.font.name, plots.data_labels.font.size = "Aptos", Pt(7)
-
-        try:
-            for s_idx, point in enumerate(plots.series[0].points):
-                point.format.fill.solid()
-                point.format.fill.fore_color.rgb = CHART_SERIES_COLORS[s_idx % len(CHART_SERIES_COLORS)]
-        except Exception:
-            pass
-
-        # MoM Pill Box
-        p_left, p_top, p_w, p_h = Inches(7.17), Inches(chart_top_val + pie_h_val + 0.10), Inches(4.78), Inches(0.51)
-        pill = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, p_left, p_top, p_w, p_h)
-        pill.fill.solid(); pill.fill.fore_color.rgb, pill.line.color.rgb, pill.line.width = PILL_BG, PILL_BORDER, Pt(1.5)
-        tf_p = pill.text_frame; tf_p.word_wrap, tf_p.vertical_anchor = True, MSO_ANCHOR.MIDDLE
-        p_pi = tf_p.paragraphs[0]; p_pi.alignment = PP_ALIGN.CENTER
-
-        r1 = p_pi.add_run(); r1.text = "Station Productivity Index: "; r1.font.bold, r1.font.size, r1.font.color.rgb = True, Pt(10.5), TEXT_BLACK
-        r2 = p_pi.add_run(); r2.text = f"{st_pi:.1f} "; r2.font.size, r2.font.color.rgb = Pt(12), TEXT_BLACK
-        r3 = p_pi.add_run(); r3.text = f"{format_delta(st_pi, st_prev_pi, True)}  |  "; r3.font.size = Pt(10.5); r3.font.color.rgb = GREEN_DELTA if "+" in format_delta(st_pi, st_prev_pi, True) else (RED_DELTA if "-" in format_delta(st_pi, st_prev_pi, True) else TEXT_BLACK)
-        r4 = p_pi.add_run(); r4.text = "Total Units: "; r4.font.bold, r4.font.size, r4.font.color.rgb = True, Pt(10.5), TEXT_BLACK
-        r5 = p_pi.add_run(); r5.text = f"{st_cur_units} "; r5.font.size, r5.font.color.rgb = Pt(12), TEXT_BLACK
-        r6 = p_pi.add_run(); r6.text = format_delta(st_cur_units, st_prev_units, False); r6.font.size = Pt(10.5); r6.font.color.rgb = GREEN_DELTA if "+" in format_delta(st_cur_units, st_prev_units, False) else (RED_DELTA if "-" in format_delta(st_cur_units, st_prev_units, False) else TEXT_BLACK)
+            monthly.station_charts(slide, max(3.18, 1.85 + tbl_height), num_days, people,
+                                   ae_daily_matrix, st_prev_units, st_cur_units,
+                                   calendar.month_abbr[prev_m], calendar.month_abbr[month])
 
     if station:
         if not summary_slide_data:
@@ -833,24 +687,11 @@ def generate_monthly_deck(conn, year, month, station=''):
         output_stream.seek(0)
         return output_stream
 
-    # DEPARTMENT SUMMARY SLIDE
-    sum_slide = prs.slides.add_slide(blank_layout)
-    set_slide_background(sum_slide, prs, "Grey Wave.png", BG_COLOR)
-
     num_st = len(summary_slide_data)
-    if num_st == 0:
-        empty_box = sum_slide.shapes.add_textbox(Inches(2.0), Inches(3.0), Inches(9.33), Inches(1.5))
-        empty_box.text_frame.paragraphs[0].text = f"No calibration output recorded for {month_title} {year}."
+    target = monthly.lab_pi_target(conn)
+    if not num_st:
+        monthly.label(overview, .45, 1.72, 8, .65, f"No calibration output recorded for {month_title} {year}.", 19)
     else:
-        s_rows, s_cols = 4, 1 + num_st + 1
-        s_tbl = sum_slide.shapes.add_table(s_rows, s_cols, Inches(0.4), Inches(0.35), Inches(12.5), Inches(2.2)).table
-        set_native_table_grid_style(s_tbl)
-        s_tbl.columns[0].width, s_tbl.columns[s_cols - 1].width = Inches(1.3), Inches(1.2)
-        col_w = int((Inches(12.5) - Inches(2.5)) / max(num_st, 1))
-        for c in range(1, s_cols - 1):
-            s_tbl.columns[c].width = col_w
-
-        format_cell_native(s_tbl.cell(0, 0), RUST_ORANGE, "STATION", font_size=12, bold=True, text_color=WHITE_TEXT)
         tot_units_all = sum(d["units"] for d in summary_slide_data)
         prev_tot_units = sum(d["prev_units"] for d in summary_slide_data)
         tot_pi_sum = round(sum(d["pi"] for d in summary_slide_data), 1)
@@ -858,110 +699,36 @@ def generate_monthly_deck(conn, year, month, station=''):
         dept_avg_pi = round(tot_pi_sum / num_st, 1) if num_st > 0 else 0.0
         prev_dept_avg_pi = round(prev_tot_pi_sum / num_st, 1) if num_st > 0 else 0.0
 
-        for i, d in enumerate(summary_slide_data):
-            c_idx = i + 1
-            format_cell_native(s_tbl.cell(0, c_idx), RUST_ORANGE, d["name"], font_size=12, bold=True, text_color=WHITE_TEXT)
-            format_cell_native(s_tbl.cell(1, c_idx), RGBColor(255, 255, 255), str(d["units"]), font_size=11, bold=False, text_color=TEXT_BLACK)
-            format_cell_native(s_tbl.cell(2, c_idx), RGBColor(255, 255, 255), f"{d['pi']:.1f}", font_size=11, bold=False, text_color=TEXT_BLACK)
+        for x, heading, value, detail in (
+            (.45, 'Units calibrated', f'{tot_units_all:,}', f'{format_delta(tot_units_all, prev_tot_units)} vs {calendar.month_abbr[prev_m]}'),
+            (4.8, 'Average station P.I.', f'{dept_avg_pi:.1f}', f'{format_delta(dept_avg_pi, prev_dept_avg_pi, True)} vs {calendar.month_abbr[prev_m]}     /     Target {target:g}'),
+        ):
+            monthly.label(overview, x, 1.39, 4, .4, heading, 16, monthly.MUTED)
+            monthly.label(overview, x, 1.87, 4, .66, value, 36, monthly.WHITE, True)
+            monthly.label(overview, x, 2.6, 4, .37, detail, 14, monthly.CYAN, True)
+        for start in range(0, num_st, 8):
+            rows = summary_slide_data[start:start + 8]
+            page = overview if not start else monthly.page(prs, period, 'Executive summary', 'Station results continued')
+            last_page = start + len(rows) == num_st
+            row_count = len(rows) + 1 + int(last_page)
+            table = page.shapes.add_table(row_count, 5, Inches(.4), Inches(3.25 if not start else 1.5),
+                                           Inches(12.5), Inches(.345 * row_count)).table
+            table.columns[0].width = Inches(3.7)
+            for col in range(1, 5):
+                table.columns[col].width = Inches(2.2)
+            for col, title in enumerate(('Station', 'Units', 'Unit change', 'P.I.', 'P.I. change')):
+                format_cell_native(table.cell(0, col), monthly.HEADER, title, 13, True, WHITE_TEXT)
+            for i, record in enumerate(rows, 1):
+                for col, value in enumerate((record['name'], record['units'], record['units_delta'], f"{record['pi']:.1f}", record['pi_delta'])):
+                    format_cell_native(table.cell(i, col), monthly.SHADE if i % 2 else monthly.BLACK,
+                                       value, 12, col in (0, 1, 3), monthly.WHITE)
+            if last_page:
+                for col, value in enumerate(('Total', tot_units_all, format_delta(tot_units_all, prev_tot_units),
+                                             f'{tot_pi_sum:.1f}', format_delta(tot_pi_sum, prev_tot_pi_sum, True))):
+                    format_cell_native(table.cell(len(rows) + 1, col), monthly.PASS, value, 12, True, monthly.WHITE)
+        monthly.station_comparison(prs, period, summary_slide_data, target)
 
-        format_cell_native(s_tbl.cell(0, s_cols - 1), RUST_ORANGE, "TOTAL", font_size=12, bold=True, text_color=WHITE_TEXT)
-        format_cell_native(s_tbl.cell(1, s_cols - 1), RGBColor(255, 255, 255), f"{tot_units_all} {format_delta(tot_units_all, prev_tot_units, False)}", font_size=11, bold=True, text_color=TEXT_BLACK)
-        format_cell_native(s_tbl.cell(2, s_cols - 1), RGBColor(255, 255, 255), f"{tot_pi_sum:.1f} {format_delta(tot_pi_sum, prev_tot_pi_sum, True)}", font_size=11, bold=True, text_color=TEXT_BLACK)
-
-        format_cell_native(s_tbl.cell(1, 0), RGBColor(255, 255, 255), "OUTPUT", font_size=11, bold=True, text_color=TEXT_BLACK)
-        format_cell_native(s_tbl.cell(2, 0), RGBColor(255, 255, 255), "P.I.", font_size=11, bold=True, text_color=TEXT_BLACK)
-
-        c_avg_left = s_tbl.cell(3, 0)
-        if s_cols > 2:
-            c_avg_left.merge(s_tbl.cell(3, s_cols - 2))
-        format_cell_native(c_avg_left, CREAM_BEIGE, "AVERAGE P.I. (Total P.I. divided by # of Stations)", font_size=11, bold=True, text_color=TEXT_BLACK, align=PP_ALIGN.RIGHT)
-        format_cell_native(s_tbl.cell(3, s_cols - 1), CREAM_BEIGE, f"{dept_avg_pi:.1f} {format_delta(dept_avg_pi, prev_dept_avg_pi, True)}", font_size=12, bold=True, text_color=TEXT_BLACK)
-
-        ch_x, ch_y, ch_w, ch_h = Inches(3.28), Inches(2.94), Inches(6.74), Inches(3.97)
-        sum_card = sum_slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, ch_x, ch_y, ch_w, ch_h)
-        sum_card.fill.solid(); sum_card.fill.fore_color.rgb, sum_card.line.color.rgb = RGBColor(255, 255, 255), RGBColor(210, 210, 210)
-
-        st_categories = [d["name"] for d in summary_slide_data]
-        data_col = CategoryChartData()
-        data_col.categories = st_categories
-        data_col.add_series("OUTPUT", [d["units"] for d in summary_slide_data])
-
-        base_chart = sum_slide.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, ch_x + Inches(0.12), ch_y + Inches(0.08), ch_w - Inches(0.24), ch_h - Inches(0.48), data_col).chart
-        base_chart.style = 1; base_chart.has_title = True; base_chart.chart_title.text_frame.text = "OUTPUT & P.I."
-        base_chart.chart_title.text_frame.paragraphs[0].font.name = "Aptos"
-        base_chart.chart_title.text_frame.paragraphs[0].font.size = Pt(16)
-        base_chart.chart_title.text_frame.paragraphs[0].font.bold = True
-        base_chart.series[0].format.fill.solid(); base_chart.series[0].format.fill.fore_color.rgb = OUTPUT_PURPLE
-        base_chart.has_legend = False
-
-        base_chart.category_axis.tick_labels.font.name = "Aptos"
-        base_chart.category_axis.tick_labels.font.size = Pt(8)
-        base_chart.value_axis.tick_labels.font.name = "Aptos"
-        base_chart.value_axis.tick_labels.font.size = Pt(8)
-
-        data_line = CategoryChartData()
-        data_line.categories = st_categories
-        data_line.add_series("P.I.", [d["pi"] for d in summary_slide_data])
-        data_line.add_series("Min Target", [2.75] * len(st_categories))
-
-        line_chart = sum_slide.shapes.add_chart(XL_CHART_TYPE.LINE, ch_x + Inches(0.12), ch_y + Inches(0.08), ch_w - Inches(0.24), ch_h - Inches(0.48), data_line).chart
-        line_chart.has_title = False; line_chart.has_legend = False
-
-        try:
-            sp_pr = line_chart._element.find('{http://schemas.openxmlformats.org/drawingml/2006/chart}spPr')
-            if sp_pr is None:
-                line_chart._element.insert(0, parse_xml('<c:spPr xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><a:noFill xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/></c:spPr>'))
-            else:
-                sp_pr.append(parse_xml('<a:noFill xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>'))
-            plot_area = line_chart._element.find('{http://schemas.openxmlformats.org/drawingml/2006/chart}plotArea')
-            if plot_area is not None:
-                pa_sp_pr = plot_area.find('{http://schemas.openxmlformats.org/drawingml/2006/chart}spPr')
-                if pa_sp_pr is None:
-                    plot_area.insert(0, parse_xml('<c:spPr xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><a:noFill xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/></c:spPr>'))
-                else:
-                    pa_sp_pr.append(parse_xml('<a:noFill xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>'))
-        except Exception:
-            pass
-
-        val_ax2 = line_chart.value_axis; val_ax2.has_major_gridlines = False
-        val_ax2.tick_labels.font.name = "Aptos"
-        val_ax2.tick_labels.font.size = Pt(8)
-        try:
-            val_ax2_elem = val_ax2._element
-            axPos = val_ax2_elem.find('{http://schemas.openxmlformats.org/drawingml/2006/chart}axPos')
-            if axPos is not None:
-                axPos.set('val', 'r')
-            crosses = val_ax2_elem.find('{http://schemas.openxmlformats.org/drawingml/2006/chart}crosses')
-            if crosses is not None:
-                crosses.set('val', 'max')
-        except Exception:
-            pass
-        line_chart.category_axis.visible = False
-
-        s_pi = line_chart.series[0]; s_pi.format.line.color.rgb, s_pi.format.line.width, s_pi.format.line.dash_style = GOLD_PI, Pt(1.5), MSO_LINE.DASH_DOT
-        s_tgt = line_chart.series[1]; s_tgt.format.line.color.rgb, s_tgt.format.line.width, s_tgt.format.line.dash_style = BLACK_TARGET, Pt(1.5), MSO_LINE.DASH
-
-        leg_box = sum_slide.shapes.add_textbox(ch_x, ch_y + ch_h - Inches(0.38), ch_w, Inches(0.35))
-        p_leg = leg_box.text_frame.paragraphs[0]; p_leg.alignment = PP_ALIGN.CENTER
-        r_l1 = p_leg.add_run(); r_l1.text = "■ OUTPUT       "; r_l1.font.bold, r_l1.font.size, r_l1.font.color.rgb = True, Pt(8), OUTPUT_PURPLE
-        r_l2 = p_leg.add_run(); r_l2.text = "— · — P.I.       "; r_l2.font.bold, r_l2.font.size, r_l2.font.color.rgb = True, Pt(8), GOLD_PI
-        r_l3 = p_leg.add_run(); r_l3.text = "- - - Min Target"; r_l3.font.bold, r_l3.font.size, r_l3.font.color.rgb = True, Pt(8), BLACK_TARGET
-
-    # SLIDE N+2: SECTION DIVIDER 3
-    slide_div_q = prs.slides.add_slide(blank_layout)
-    set_slide_background(slide_div_q, prs, "Black.png", PURE_BLACK)
-    p_dq = slide_div_q.shapes.add_textbox(Inches(1.0), Inches(3.0), Inches(11.33), Inches(1.5)).text_frame.paragraphs[0]
-    p_dq.text = "Quality Index & KPIs"; p_dq.font.name, p_dq.font.bold, p_dq.font.size, p_dq.font.color.rgb = "Arial", True, Pt(48), WHITE_TEXT; p_dq.alignment = PP_ALIGN.CENTER
-
-    # SLIDE N+3: EXECUTIVE KPI SCORECARD
     add_kpi_scorecard_slide(prs, conn, year, month)
-
-    # SLIDE N+4: QUALITY INDEX
-    slide_q = prs.slides.add_slide(blank_layout)
-    set_slide_background(slide_q, prs, "Grey Wave.png", BG_COLOR)
-
-    p_qt = slide_q.shapes.add_textbox(Inches(1.51), Inches(0.37), Inches(11.5), Inches(0.65)).text_frame.paragraphs[0]
-    p_qt.text = "QUALITY INDEX"; p_qt.font.name, p_qt.font.bold, p_qt.font.size, p_qt.font.color.rgb = "Arial", True, Pt(24), CORAL_TITLE
 
     rolling_months = []
     cy, cm = year, month
@@ -991,124 +758,77 @@ def generate_monthly_deck(conn, year, month, station=''):
         acc_rates.append(round(((tot_c - tot_err) / tot_c) * 100.0, 1) if tot_c > 0 else None)
         month_labels.append(f"{calendar.month_abbr[m_num]} '{str(y_num)[-2:]}")
 
-    q_tbl = slide_q.shapes.add_table(5, 14, Inches(0.4), Inches(0.95), Inches(12.5), Inches(2.2)).table
-    set_native_table_grid_style(q_tbl)
-    q_tbl.columns[0].width, q_tbl.columns[1].width = Inches(0.5), Inches(1.8)
-    q_col_w = int((Inches(12.5) - Inches(2.3)) / 12)
+    monthly.label(overview, 9.13, 1.39, 3.7, .4, 'Acceptance rate', 16, monthly.MUTED)
+    monthly.label(overview, 9.13, 1.87, 3.7, .66, f'{acc_rates[-1]:.1f}%' if acc_rates[-1] is not None else 'N/A', 36, monthly.WHITE, True)
+    monthly.label(overview, 9.13, 2.6, 3.7, .37, f'{coc_counts[-1]+mr_counts[-1]+others_counts[-1]} mistakes     /     Target 98%', 14, monthly.CYAN, True)
+    monthly.quality(prs, period, month_labels, acc_rates, coc_counts, mr_counts, others_counts)
+    slide_q = monthly.page(prs, period, 'Appendix', 'Monthly quality figures', 'Acceptance rate and outgoing mistakes over the last 12 months')
+    q_tbl = slide_q.shapes.add_table(5, 14, Inches(0.4), Inches(2.05), Inches(12.5), Inches(4.35)).table
+    q_tbl.columns[0].width, q_tbl.columns[1].width = Inches(1.05), Inches(1.75)
+    q_col_w = int((Inches(12.5) - Inches(2.8)) / 12)
     for c in range(2, 14):
         q_tbl.columns[c].width = q_col_w
 
     c_m0 = q_tbl.cell(0, 0); c_m0.merge(q_tbl.cell(0, 1))
-    format_cell_native(c_m0, BLUE_HEADER, "MONTH", font_size=10, bold=True, text_color=WHITE_TEXT)
+    format_cell_native(c_m0, monthly.HEADER, "MONTH", font_size=10, bold=True, text_color=WHITE_TEXT)
     for i, lbl in enumerate(month_labels):
-        format_cell_native(q_tbl.cell(0, i + 2), BLUE_HEADER, lbl, font_size=9, bold=True, text_color=WHITE_TEXT)
+        format_cell_native(q_tbl.cell(0, i + 2), monthly.HEADER, lbl, font_size=9, bold=True, text_color=WHITE_TEXT)
 
     c_ar0 = q_tbl.cell(1, 0); c_ar0.merge(q_tbl.cell(1, 1))
-    format_cell_native(c_ar0, RGBColor(230, 240, 250), "Acceptance Rate (%)", font_size=10, bold=True, text_color=TEXT_BLACK)
+    format_cell_native(c_ar0, monthly.SHADE, "Acceptance Rate (%)", font_size=10, bold=True, text_color=monthly.WHITE)
     for i, r_val in enumerate(acc_rates):
-        format_cell_native(q_tbl.cell(1, i + 2), RGBColor(230, 240, 250), f"{r_val:.1f}" if r_val is not None else "N/A", font_size=9, bold=False, text_color=TEXT_BLACK)
+        format_cell_native(q_tbl.cell(1, i + 2), monthly.SHADE, f"{r_val:.1f}" if r_val is not None else "N/A", font_size=9, bold=False, text_color=monthly.WHITE)
 
     c_mis = q_tbl.cell(2, 0); c_mis.merge(q_tbl.cell(4, 0))
-    format_cell_native(c_mis, BLUE_HEADER, "MISTAKES", font_size=9, bold=True, text_color=WHITE_TEXT)
-    format_cell_native(q_tbl.cell(2, 1), RGBColor(255, 255, 255), "COC Issue", font_size=9, bold=True, text_color=TEXT_BLACK)
-    format_cell_native(q_tbl.cell(3, 1), RGBColor(255, 255, 255), "Measurement Report", font_size=9, bold=True, text_color=TEXT_BLACK)
-    format_cell_native(q_tbl.cell(4, 1), RGBColor(255, 255, 255), "Others", font_size=9, bold=True, text_color=TEXT_BLACK)
+    format_cell_native(c_mis, monthly.HEADER, "MISTAKES", font_size=9, bold=True, text_color=WHITE_TEXT)
+    format_cell_native(q_tbl.cell(2, 1), monthly.BLACK, "COC Issue", font_size=9, bold=True, text_color=monthly.WHITE)
+    format_cell_native(q_tbl.cell(3, 1), monthly.BLACK, "Measurement Report", font_size=9, bold=True, text_color=monthly.WHITE)
+    format_cell_native(q_tbl.cell(4, 1), monthly.BLACK, "Others", font_size=9, bold=True, text_color=monthly.WHITE)
 
     for i in range(12):
         c_i = i + 2
-        format_cell_native(q_tbl.cell(2, c_i), RGBColor(255, 255, 255), str(coc_counts[i]) if coc_counts[i] > 0 else "", font_size=9, text_color=TEXT_BLACK)
-        format_cell_native(q_tbl.cell(3, c_i), RGBColor(255, 255, 255), str(mr_counts[i]) if mr_counts[i] > 0 else "", font_size=9, text_color=TEXT_BLACK)
-        format_cell_native(q_tbl.cell(4, c_i), RGBColor(255, 255, 255), str(others_counts[i]) if others_counts[i] > 0 else "", font_size=9, text_color=TEXT_BLACK)
+        format_cell_native(q_tbl.cell(2, c_i), monthly.BLACK, str(coc_counts[i]) if coc_counts[i] > 0 else "", font_size=9, text_color=monthly.WHITE)
+        format_cell_native(q_tbl.cell(3, c_i), monthly.BLACK, str(mr_counts[i]) if mr_counts[i] > 0 else "", font_size=9, text_color=monthly.WHITE)
+        format_cell_native(q_tbl.cell(4, c_i), monthly.BLACK, str(others_counts[i]) if others_counts[i] > 0 else "", font_size=9, text_color=monthly.WHITE)
 
-    cq1_x, cq1_y, cq1_w, cq1_h = Inches(0.4), Inches(3.4), Inches(6.1), Inches(3.4)
-    card_q1 = slide_q.shapes.add_shape(MSO_SHAPE.RECTANGLE, cq1_x, cq1_y, cq1_w, cq1_h)
-    card_q1.fill.solid(); card_q1.fill.fore_color.rgb, card_q1.line.color.rgb = CONTAINER_BG, CARD_BORDER
-
-    chart_data_qline = CategoryChartData()
-    chart_data_qline.categories = month_labels
-    chart_data_qline.add_series("Actual", acc_rates)
-    chart_data_qline.add_series("Target", [98.0] * 12)
-
-    ch_q1 = slide_q.shapes.add_chart(XL_CHART_TYPE.LINE, cq1_x + Inches(0.12), cq1_y + Inches(0.08), cq1_w - Inches(0.24), cq1_h - Inches(0.16), chart_data_qline).chart
-    ch_q1.has_title = True; ch_q1.chart_title.text_frame.text = "QUALITY INDEX"
-    ch_q1.has_legend = True; ch_q1.legend.position, ch_q1.legend.include_in_layout = XL_LEGEND_POSITION.TOP, False
-
-    s_act = ch_q1.series[0]; s_act.format.line.color.rgb, s_act.format.line.width = GREEN_ACTUAL, Pt(1.5)
-    s_tgt_q = ch_q1.series[1]; s_tgt_q.format.line.color.rgb, s_tgt_q.format.line.width, s_tgt_q.format.line.dash_style = BLACK_TARGET, Pt(1.5), MSO_LINE.DASH
-
-    cq2_x, cq2_y, cq2_w, cq2_h = Inches(6.8), Inches(3.4), Inches(6.1), Inches(3.4)
-    card_q2 = slide_q.shapes.add_shape(MSO_SHAPE.RECTANGLE, cq2_x, cq2_y, cq2_w, cq2_h)
-    card_q2.fill.solid(); card_q2.fill.fore_color.rgb, card_q2.line.color.rgb = CONTAINER_BG, CARD_BORDER
-
-    chart_data_qbar = CategoryChartData()
-    chart_data_qbar.categories = month_labels
-    chart_data_qbar.add_series("COC Issue", coc_counts)
-    chart_data_qbar.add_series("Measurement Report", mr_counts)
-    chart_data_qbar.add_series("Others", others_counts)
-
-    ch_q2 = slide_q.shapes.add_chart(XL_CHART_TYPE.COLUMN_STACKED, cq2_x + Inches(0.12), cq2_y + Inches(0.08), cq2_w - Inches(0.24), cq2_h - Inches(0.16), chart_data_qbar).chart
-    ch_q2.has_title = True; ch_q2.chart_title.text_frame.text = "TYPE OF MISTAKE"
-    ch_q2.has_legend = True; ch_q2.legend.position, ch_q2.legend.include_in_layout = XL_LEGEND_POSITION.TOP, False
-
-    if len(ch_q2.series) >= 3:
-        ch_q2.series[0].format.fill.solid(); ch_q2.series[0].format.fill.fore_color.rgb = RGBColor(214, 40, 57)
-        ch_q2.series[1].format.fill.solid(); ch_q2.series[1].format.fill.fore_color.rgb = RGBColor(237, 125, 49)
-        ch_q2.series[2].format.fill.solid(); ch_q2.series[2].format.fill.fore_color.rgb = RGBColor(112, 48, 160)
-
-    p_fn = slide_q.shapes.add_textbox(Inches(0.4), Inches(6.9), Inches(5.0), Inches(0.4)).text_frame.paragraphs[0]
-    p_fn.text, p_fn.font.italic, p_fn.font.color.rgb = "Detail breakdown will be the next slide.", True, RGBColor(255, 235, 156)
-
-    # SLIDE N+5+: DESCRIPTION OF OUTGOING ERRORS (PAGINATED AT 15 ROWS PER SLIDE)
     df_cur_rejs = pd.read_sql("SELECT cal_by, model_id, serial_no, reject_date, failure_reason, remark FROM rejection_logs WHERE reject_year = ? AND reject_month = ? ORDER BY reject_date ASC", conn, params=[year, month])
     if not df_cur_rejs.empty:
         df_cur_rejs["clean_cal_by"] = df_cur_rejs["cal_by"].astype(str).str.strip().str.lower()
         df_cur_rejs = df_cur_rejs[(~df_cur_rejs["clean_cal_by"].isin(muted_users)) & (df_cur_rejs["clean_cal_by"].isin(roster_users))].reset_index(drop=True)
 
     err_headers = ["AE Resp.", "Model No", "Serial No", "Rejected Date", "Failure Reason", "Remarks by Inspector"]
-    max_rows_per_slide = 15
-
-    if df_cur_rejs.empty:
-        slide_err = prs.slides.add_slide(blank_layout)
-        set_slide_background(slide_err, prs, "Grey Wave.png", BG_COLOR)
-        p_errt = slide_err.shapes.add_textbox(Inches(1.51), Inches(0.37), Inches(11.5), Inches(0.65)).text_frame.paragraphs[0]
-        p_errt.text = "DESCRIPTION OF OUTGOING ERRORS"; p_errt.font.name, p_errt.font.bold, p_errt.font.size, p_errt.font.color.rgb = "Arial", True, Pt(24), CORAL_TITLE
-
-        err_tbl = slide_err.shapes.add_table(2, 6, Inches(0.4), Inches(1.15), Inches(12.5), Inches(0.70)).table
-        set_native_table_grid_style(err_tbl)
-        err_tbl.columns[0].width, err_tbl.columns[1].width, err_tbl.columns[2].width, err_tbl.columns[3].width, err_tbl.columns[4].width, err_tbl.columns[5].width = Inches(1.8), Inches(1.5), Inches(1.8), Inches(1.6), Inches(1.8), Inches(4.0)
-        for c_i, h_text in enumerate(err_headers):
-            format_cell_native(err_tbl.cell(0, c_i), BLUE_HEADER, h_text, font_size=10, bold=True, text_color=WHITE_TEXT)
-        c_no_err = err_tbl.cell(1, 0); c_no_err.merge(err_tbl.cell(1, 5))
-        format_cell_native(c_no_err, RGBColor(255, 255, 255), "No outgoing inspection errors recorded for this period.", font_size=11, bold=True, text_color=GREEN_DELTA)
-    else:
-        for chunk_start in range(0, len(df_cur_rejs), max_rows_per_slide):
-            df_chunk = df_cur_rejs.iloc[chunk_start:chunk_start + max_rows_per_slide].reset_index(drop=True)
-            slide_err = prs.slides.add_slide(blank_layout)
-            set_slide_background(slide_err, prs, "Grey Wave.png", BG_COLOR)
-
-            p_errt = slide_err.shapes.add_textbox(Inches(1.51), Inches(0.37), Inches(11.5), Inches(0.65)).text_frame.paragraphs[0]
-            suffix = " (CONT.)" if chunk_start > 0 else ""
-            p_errt.text = f"DESCRIPTION OF OUTGOING ERRORS{suffix}"
-            p_errt.font.name, p_errt.font.bold, p_errt.font.size, p_errt.font.color.rgb = "Arial", True, Pt(24), CORAL_TITLE
-
-            err_rows = len(df_chunk) + 1
-            err_tbl = slide_err.shapes.add_table(err_rows, 6, Inches(0.4), Inches(1.15), Inches(12.5), Inches(0.35 * err_rows)).table
-            set_native_table_grid_style(err_tbl)
-            err_tbl.columns[0].width, err_tbl.columns[1].width, err_tbl.columns[2].width, err_tbl.columns[3].width, err_tbl.columns[4].width, err_tbl.columns[5].width = Inches(1.8), Inches(1.5), Inches(1.8), Inches(1.6), Inches(1.8), Inches(4.0)
-
-            for c_i, h_text in enumerate(err_headers):
-                format_cell_native(err_tbl.cell(0, c_i), BLUE_HEADER, h_text, font_size=10, bold=True, text_color=WHITE_TEXT)
-
-            for r_i, row in df_chunk.iterrows():
-                curr_r = r_i + 1
-                raw_u = clean_username(row["cal_by"])
-                ae_display = username_to_name.get(raw_u, str(row["cal_by"]))
-                format_cell_native(err_tbl.cell(curr_r, 0), RGBColor(255, 255, 255), ae_display, font_size=9, bold=True, text_color=TEXT_BLACK)
-                format_cell_native(err_tbl.cell(curr_r, 1), RGBColor(255, 255, 255), str(row["model_id"]), font_size=9, text_color=TEXT_BLACK)
-                format_cell_native(err_tbl.cell(curr_r, 2), RGBColor(255, 255, 255), str(row["serial_no"]), font_size=9, text_color=TEXT_BLACK)
-                format_cell_native(err_tbl.cell(curr_r, 3), RGBColor(255, 255, 255), str(row["reject_date"]), font_size=9, text_color=TEXT_BLACK)
-                format_cell_native(err_tbl.cell(curr_r, 4), RGBColor(255, 255, 255), str(row["failure_reason"]), font_size=9, text_color=TEXT_BLACK)
-                format_cell_native(err_tbl.cell(curr_r, 5), RGBColor(255, 255, 255), str(row["remark"]), font_size=9, text_color=TEXT_BLACK, align=PP_ALIGN.LEFT, margin_left=0.14)
+    # Reserve more space for wrapped inspector comments while keeping rows intact.
+    pages = [[]]
+    used = 0
+    for _, row in df_cur_rejs.iterrows():
+        raw_u = clean_username(row["cal_by"])
+        values = [username_to_name.get(raw_u, str(row["cal_by"]))] + [
+            str(row[k]) for k in ('model_id', 'serial_no', 'reject_date', 'failure_reason', 'remark')]
+        lines = [textwrap.wrap(v, width) or [''] for v, width in zip(values, [17, 14, 17, 14, 16, 39])]
+        for offset in range(0, max(map(len, lines)), 20):
+            parts = [v[offset:offset+20] for v in lines]
+            height = .17 + .18 * max(map(len, parts))
+            if used + height > 5.02:
+                pages.append([])
+                used = 0
+            pages[-1].append((height, ['\n'.join(v) for v in parts]))
+            used += height
+    for number, rows in enumerate(pages, 1):
+        suffix = f'    /    {number} of {len(pages)}' if len(pages) > 1 else ''
+        slide_err = monthly.page(prs, period, 'Appendix' + suffix, 'Outgoing inspection errors')
+        if not rows:
+            monthly.label(slide_err, .45, 1.65, 12, .6, 'No outgoing inspection errors recorded for this period.', 18, monthly.CYAN)
+            continue
+        table = slide_err.shapes.add_table(len(rows) + 1, 6, Inches(.4), Inches(1.32), Inches(12.5), Inches(1)).table
+        table.rows[0].height = Inches(.5)
+        for col, (title, width) in enumerate(zip(err_headers, (1.8, 1.5, 1.8, 1.6, 1.8, 4.0))):
+            table.columns[col].width = Inches(width)
+            format_cell_native(table.cell(0, col), monthly.HEADER, title, 11, True, WHITE_TEXT)
+        for i, (height, values) in enumerate(rows, 1):
+            table.rows[i].height = Inches(height)
+            for col, value in enumerate(values):
+                format_cell_native(table.cell(i, col), monthly.SHADE if i % 2 else monthly.BLACK, value, 10,
+                                   col == 0, monthly.WHITE, PP_ALIGN.LEFT if col == 5 else PP_ALIGN.CENTER)
 
     output_stream = io.BytesIO()
     prs.save(output_stream)

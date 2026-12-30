@@ -198,8 +198,8 @@ body:not([data-page="team"]) .card.shadow-sm { box-shadow: 0 2px 8px #17355906 !
 .desk-notice { position:fixed; top:84px; right:22px; z-index:1060; max-width:min(520px,75vw); box-shadow:0 6px 20px #14234419 }
 .report-links,.coverage-line,.history-evidence,.entity-picker { display:flex; align-items:center; gap:12px }
 .report-links { gap:22px; flex-wrap:wrap; border-bottom:1px solid #ccd9e7; margin:0 0 18px }
-.report-links a { padding:8px 1px 11px; color:#41546b; border-bottom:3px solid transparent; font-weight:600; text-decoration:none; font-size:.91rem }
-.report-links a[aria-current],.report-links a:hover { border-color:#1260c7; color:#0b4f9e }
+.report-links :is(a,button) { background:none; border:0; padding:8px 1px 11px; color:#41546b; border-bottom:3px solid transparent; font-weight:600; text-decoration:none; font-size:.91rem }
+.report-links :is([aria-current],[aria-pressed=true],a:hover,button:hover) { border-color:#1260c7; color:#0b4f9e }
 .coverage-line { margin-bottom:16px; font-size:.86rem; color:#486078; flex-wrap:wrap }
 .coverage-line strong {color:#123966}
 .history-evidence {padding:12px 15px; background:#edf5ff; border-radius:7px; font-size:.9rem}
@@ -254,9 +254,9 @@ body[data-page=incentive_report] .incentive-table details summary {white-space:n
 
 
 /* Desktop reports and review */
-.quick-trigger {background:#ffffff12;color:white;border:1px solid #ffffff55;display:flex;gap:16px;align-items:center;border-radius:7px;font-size:.86rem;padding:5px 8px;margin-right:14px}
+.quick-trigger {background:transparent;color:#ffffffdb;border:0;display:flex;gap:5px;align-items:center;border-radius:6px;padding:5px 8px;margin-right:10px}
 .quick-trigger:hover {background:#ffffff24}
-.quick-trigger kbd {background:#142e5980;font-family:inherit}
+.quick-trigger kbd {background:none;color:inherit;padding:0;font-family:inherit;font-size:.75rem;font-weight:500}
 #quickFind {width:min(94vw,540px);border:0;border-radius:15px;padding:22px;box-shadow:0 16px 72px #0a244956;color:#17375c}
 #quickFind::backdrop {background:#091e4355;backdrop-filter:blur(2px)}
 #findResults {max-height:46vh;overflow-y:auto;margin:0 -5px 12px}
@@ -321,6 +321,43 @@ body[data-page=incentive_report] .award-scroll .incentive-table>*>tr>:not([colsp
 .close-checks input[type=checkbox] {width:17px;height:17px;flex-shrink:0;margin-top:3px;accent-color:#145fad}
 .overview-stations :is(th,td):not(:first-child) {text-align:center;font-variant-numeric:tabular-nums}
 .overview-stations thead th {background:#f2f6fb;color:#214564}
+.report-export .dropdown-menu {min-width:190px;padding:5px;border:1px solid #d5e1ef;border-radius:9px}
+.report-export .dropdown-item {padding:9px 13px;border-radius:5px;color:#153c63;font-size:.9rem;font-weight:500}
+.report-export .dropdown-item:hover,.report-export .dropdown-item:focus {background:#eef5fc;color:#0d53a0}
+.report-export .dropdown-item:disabled {color:#74869a}
+.report-export .dropdown-toggle {display:flex;align-items:center;gap:8px;padding-inline:15px;background:#174b83;border-color:#174b83}
+.report-export .dropdown-toggle:hover,.report-export .dropdown-toggle.show {background:#103865}
+body[data-page=incentive_report] .report-links {margin:8px 0}
+body[data-page=dashboard] .headline-kpi {border-top:1px solid var(--workspace-border)!important;box-shadow:none!important}
+body[data-page=dashboard] .headline-kpi .kpi-label {font-weight:600;color:#425975}
+body[data-page=dashboard] .headline-kpi h2 {color:#132e4b!important}
+.monthly-change :is(.up,.down) {padding:2px 6px;border-radius:4px}
+.monthly-change .up {background:#e3f6ef}
+.monthly-change .down {background:#fff0ec}
+:is([data-panel],[data-award-panel]) .table:not(.table-matrix) {
+    --bs-table-striped-bg:#f7faff;--bs-table-hover-bg:#edf5fe;--bs-table-border-color:#e1e9f1;
+}
+:is([data-panel],[data-award-panel]) .table:not(.table-matrix) > thead {--bs-table-bg:#eff4fa;--bs-table-color:#244463}
+:is(#piSummaryTable,#careerLedgerTable) tbody tr:nth-child(even):not(.table-active) {--bs-table-bg:#f8fafc}
+.incentive-table tbody[data-person]:nth-of-type(even)>tr:first-child {--bs-table-bg:#f8fafc}
+.incentive-table tbody[data-person]:hover>tr:first-child {--bs-table-bg:#edf5fe}
+.award-map tbody tr:hover {--bs-table-bg:#eef6ff}
+:is([data-panel],[data-award-panel]) :is(tfoot,.table-overall-row) {font-weight:700;--bs-table-bg:#e4f3f2;color:#0d514b}
+#backToTop {position:fixed;bottom:18px;right:19px;z-index:1015;width:36px;height:36px;background:#153e68;color:white;border:none;border-radius:50%;box-shadow:0 3px 12px #16324e26}
+#backToTop:hover {background:#0e6593}
+#backToTop .ui-icon {width:20px;height:20px;vertical-align:middle}
+@media print {#backToTop {display:none!important}}
+@media (prefers-reduced-motion:no-preference) {
+    .report-links :is(a,button),.quick-trigger,#backToTop {transition:color 140ms,background-color 140ms,border-color 140ms}
+    .workspace-menu.show,.report-export .dropdown-menu.show,#quickFind[open],
+    [data-panel]:not([hidden]),[data-award-panel]:not([hidden]),#backToTop:not([hidden]) {animation:report-fade 140ms ease-out}
+    .award-breakdown,details[open]>:not(summary),.collapse.show {animation:report-fade 190ms ease-out}
+    .collapsing {transition-duration:190ms}
+}
+@keyframes report-fade {from {opacity:0} to {opacity:1}}
+@media (prefers-reduced-motion:reduce) {
+    .app-header .nav-link,.report-links *,[data-panel] *,[data-award-panel] * {transition:none!important;animation:none!important}
+}
 /* One page scroll for tabbed reports. Keep both rows of the daily header together. */
 [data-panel] .table-responsive {overflow:visible}
 @media screen {

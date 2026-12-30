@@ -85,10 +85,10 @@
         {% if selected_station %}<a class="small" href="{{ url_for('dashboard',period=selected_period,station='') }}">Clear</a>{% endif %}
     </div>
     {% if not empty %}
-    <div class="d-flex gap-2 page-actions">
-        <a href="{{ url_for('export_excel',period=selected_period,station=selected_station) }}" class="btn btn-outline-success btn-sm fw-bold px-3">Export Excel</a>
-        <a href="{{ url_for('export_pptx',period=selected_period,station=selected_station) }}" class="btn btn-outline-primary btn-sm fw-bold px-3">{{ 'Station slides' if selected_station else 'Export slides' }}{% if not show_working_hours %} · Includes hours{% endif %}</a>
-    </div>
+    {% call export_menu() %}
+        <a href="{{ url_for('export_excel',period=selected_period,station=selected_station) }}" class="dropdown-item">Export Excel</a>
+        <a href="{{ url_for('export_pptx',period=selected_period,station=selected_station) }}" class="dropdown-item">{{ 'Station slides' if selected_station else 'Export slides' }}{% if not show_working_hours %} · Includes hours{% endif %}</a>
+    {% endcall %}
     {% endif %}
 </form>
 

@@ -84,20 +84,21 @@
                 </option>
                 {% endfor %}
             </select>
-
-            <a href="{{ url_for('export_quarterly_data', quarter=selected_quarter) }}" class="btn btn-outline-success btn-sm fw-bold shadow-sm" title="Download Excel audit file">
+        {% call export_menu() %}
+            <a href="{{ url_for('export_quarterly_data', quarter=selected_quarter) }}" class="dropdown-item" title="Download Excel audit file">
                 {{ icon('download') }} Excel (.xlsx)
             </a>
 
             {% if selected_quarter and selected_quarter.startswith('FULL_FY_') %}
-            <button type="button" class="btn btn-outline-secondary btn-sm fw-bold shadow-sm" disabled title="PowerPoint slides are only available for individual quarters (disabled for Full Year)">
+            <button type="button" class="dropdown-item" disabled title="PowerPoint slides are only available for individual quarters (disabled for Full Year)">
                 {{ icon('download') }} Export Slides (.pptx)
             </button>
             {% else %}
-            <a href="{{ url_for('export_quarterly_pptx', quarter=selected_quarter) }}" class="btn btn-outline-danger btn-sm fw-bold shadow-sm" title="Download executive PowerPoint slides">
+            <a href="{{ url_for('export_quarterly_pptx', quarter=selected_quarter) }}" class="dropdown-item" title="Download executive PowerPoint slides">
                 {{ icon('download') }} Export Slides (.pptx)
             </a>
             {% endif %}
+        {% endcall %}
         </div>
     </div>
 
@@ -529,6 +530,7 @@
     let labPiChart = null;
     let labQualityChart = null;
 
+    const labTarget = {{ lab_pi_target | default(3.1) | tojson }};
     const mLabels = {{ monthly_labels | safe }};
     const mPiVols = {{ monthly_pi_vols | safe }};
     const mPis = {{ monthly_pis | safe }};
@@ -594,7 +596,7 @@
             const ctx = document.getElementById('chart_' + catKey);
             chartInstances[catKey] = new Chart(ctx, {
                 data: {
-                    labels: rawTimeline.map(t => t.month_name),
+                    labels: rawTimeline.map(t => t.label),
                     datasets: [
                         {
                             type: 'bar',
@@ -628,7 +630,7 @@
                         legend: { display: false },
                         tooltip: {
                             callbacks: {
-                                title: (items) => rawTimeline[items[0].dataIndex].label,
+                                title: (items) => items[0].label,
                                 label: (context) => context.dataset.type === 'bar' ? `Volume: ${context.raw}` : `MOS: ${context.raw}%`
                             }
                         }
@@ -676,7 +678,7 @@
 
         Object.keys(chartInstances).forEach(catKey => {
             const chart = chartInstances[catKey];
-            chart.data.labels = rawTimeline.slice(startIndex, endIndex).map(t => t.month_name);
+            chart.data.labels = rawTimeline.slice(startIndex, endIndex).map(t => t.label);
             chart.data.datasets[0].data = fourData[catKey].volumes.slice(startIndex, endIndex);
             chart.data.datasets[1].data = fourData[catKey].mos_percentages.slice(startIndex, endIndex);
             chart.update('none');
@@ -687,6 +689,7 @@
             labPiChart.data.labels = slicedLabels;
             labPiChart.data.datasets[0].data = mPiVols.slice(startIndex, endIndex);
             labPiChart.data.datasets[1].data = mPis.slice(startIndex, endIndex);
+            labPiChart.data.datasets[2].data = slicedLabels.map(() => labTarget);
             labPiChart.update('none');
 
             labQualityChart.data.labels = slicedLabels;
@@ -727,6 +730,12 @@
                         tension: 0.15,
                         yAxisID: 'y_pi',
                         order: 1
+                    },
+                    {
+                        type: 'line', label: `Lab target (${labTarget})`,
+                        data: mLabels.map(() => labTarget), yAxisID: 'y_pi',
+                        borderColor: '#526a83', borderDash: [5, 4], borderWidth: 1.5,
+                        pointRadius: 0, order: 1
                     }
                 ]
             },
@@ -769,9 +778,9 @@
                     },
                     {
                         type: 'line',
-                        label: 'Target (98%)',
+                        label: 'Quality target (98%)',
                         data: mLabels.map(() => 98.0),
-                        borderColor: '#dc3545',
+                        borderColor: '#526a83',
                         borderWidth: 1.5,
                         borderDash: [5, 5],
                         pointRadius: 0,
@@ -788,7 +797,7 @@
                 scales: {
                     x: { ticks: { font: { size: 8 } } },
                     y_err: { beginAtZero: true, title: { display: true, text: 'Errors' } },
-                    y_qual: { min: 85, max: 102, position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'Quality %' }, ticks: { callback: v => v <= 100 ? v + '%' : '' } }
+                    y_qual: { suggestedMin: 85, max: 100, position: 'right', grid: { drawOnChartArea: false }, title: { display: true, text: 'Quality %' }, ticks: { callback: v => v <= 100 ? v + '%' : '' } }
                 }
             }
         });

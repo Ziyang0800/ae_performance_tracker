@@ -72,20 +72,21 @@
             <label class="form-check-label small text-secondary fw-semibold" for="resignedToggle">Show Resigned</label>
         </div>
         {% endif %}
-    </form>        <div class="d-flex gap-2">
-            <button type="button" class="btn btn-outline-secondary btn-sm fw-bold shadow-sm" data-print-history title="Print or save 1-on-1 appraisal summary as PDF">
-                {{ icon('print') }} Print View
-            </button>
-            {% if mode == 'engineer' and profile.id %}
-            <a href="/export_engineer_calibrations/{{ profile.id }}" class="btn btn-outline-success btn-sm fw-bold shadow-sm">
-                {{ icon('download') }} Export Excel
-            </a>
-            {% elif mode == 'station' and selected_target %}
-            <a href="{{ url_for('export_station_calibrations', station_name=selected_target) }}" class="btn btn-outline-success btn-sm fw-bold shadow-sm">
-                {{ icon('download') }} Export Excel
-            </a>
-            {% endif %}
-        </div>
+    </form>
+    {% call export_menu() %}
+        <button type="button" class="dropdown-item" data-print-history title="Print or save 1-on-1 appraisal summary as PDF">
+            {{ icon('print') }} Print View
+        </button>
+        {% if mode == 'engineer' and profile.id %}
+        <a href="/export_engineer_calibrations/{{ profile.id }}" class="dropdown-item">
+            {{ icon('download') }} Export Excel
+        </a>
+        {% elif mode == 'station' and selected_target %}
+        <a href="{{ url_for('export_station_calibrations', station_name=selected_target) }}" class="dropdown-item">
+            {{ icon('download') }} Export Excel
+        </a>
+        {% endif %}
+    {% endcall %}
         {% if mode == 'engineer' and profile.id %}<button type="button" class="btn btn-primary btn-sm simulator-launch" data-bs-toggle="modal" data-bs-target="#tatSimModal">TAT simulator</button>{% endif %}
 </div>
 <nav class="report-links" aria-label="History sections">
@@ -574,7 +575,6 @@
         const chartNew = {{ chart_new | safe }};
         const chartPscExt = {{ chart_psc_ext | safe }};
         const chartPscInt = {{ chart_psc_int | safe }};
-        const baseTargetPi = {{ profile.base_target_pi | default(2.0) }};
 
         function calculateLinearRegression(yValues) {
             const validPoints = [];
@@ -649,8 +649,8 @@
                     },
                     {
                         type: 'line',
-                        label: `Target P.I. (${baseTargetPi})`,
-                        data: chartLabels.map(() => baseTargetPi),
+                        label: 'Monthly P.I. target',
+                        data: {{ ledger | reverse | map(attribute='target_pi') | list | tojson }},
                         borderColor: '#dc3545',
                         borderWidth: 1.5,
                         borderDash: [5, 5],
@@ -682,8 +682,8 @@
                     {
                         label: 'Actual TAT',
                         data: chartTats,
-                        borderColor: '#0dcaf0',
-                        backgroundColor: '#0dcaf0',
+                        borderColor: '#087b75',
+                        backgroundColor: '#087b75',
                         borderWidth: 2,
                         pointRadius: 4,
                         order: 1
@@ -708,7 +708,7 @@
                         order: 3
                     },
                     {
-                        label: 'Target (90%)',
+                        label: 'TAT target (90%)',
                         data: chartLabels.map(() => 90.0),
                         borderColor: '#dc3545',
                         borderWidth: 1.5,
@@ -716,6 +716,11 @@
                         pointRadius: 0,
                         fill: false,
                         order: 4
+                    },
+                    {
+                        label: 'Quality target (98%)', data: chartLabels.map(() => 98),
+                        borderColor: '#526a83', borderDash: [7, 4], borderWidth: 1.5,
+                        pointRadius: 0, fill: false, order: 5
                     }
                 ]
             },

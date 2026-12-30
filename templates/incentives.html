@@ -39,8 +39,10 @@
     <label data-scope="range">Through<input type="month" required name="end" class="form-control form-control-sm" value="{{ end }}"></label>
     <label>Station<select name="station" class="form-select form-select-sm"><option value="">All stations</option>{% for s in stations %}<option {{ 'selected' if s==station }}>{{ s }}</option>{% endfor %}</select></label>
     <button class="btn btn-primary btn-sm" type="submit">Apply filters</button>
-    <a class="btn btn-outline-success btn-sm ms-auto" href="{{ url_for('export_incentives',**params) }}">{{ icon('download') }} Export all</a>
-    <a class="btn btn-success btn-sm" id="exportShown" hidden>Export shown</a>
+    {% call export_menu("ms-auto") %}
+        <a class="dropdown-item" href="{{ url_for('export_incentives',**params) }}">{{ icon('download') }} Export all</a>
+        <a class="dropdown-item" id="exportShown" hidden>Export shown</a>
+    {% endcall %}
 </form>
 {% set monthly = scope=='month' %}
 <div class="award-strip">
@@ -50,7 +52,7 @@
     <div><strong>{{ review_people }} {{ 'AE' if review_people==1 else 'AEs' }}</strong><small>{{ pending }} monthly {{ 'entry' if pending==1 else 'entries' }} to review</small></div>
     {% if not monthly %}<details><summary>{{ months|length }} of {{ expected }} months with data</summary>{{ months|join(' · ') or 'No source data' }}</details>{% endif %}
 </div>
-<div class="review-tabs" aria-label="Incentive views">
+<div class="report-links" aria-label="Incentive views">
     <button type="button" data-award-view="summary" aria-pressed="true">Summary</button>
     {% if not monthly %}<button type="button" data-award-view="map" aria-pressed="false">Monthly heatmap</button>{% endif %}
     <button type="button" data-award-view="queue" aria-pressed="false">Review queue · {{ pending }}</button>

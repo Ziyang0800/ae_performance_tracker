@@ -31,6 +31,19 @@
         });
     }
 
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const back = document.getElementById('backToTop');
+    if (back) {
+        const update = () => { back.hidden = window.scrollY < window.innerHeight; };
+        window.addEventListener('scroll', update, {passive:true});
+        window.addEventListener('resize', update);
+        back.onclick = () => {
+            document.getElementById('mainContent').focus({preventScroll:true});
+            window.scrollTo({top:0, behavior:motion.matches ? 'instant' : 'smooth'});
+        };
+        update();
+    }
+
     const expiresAt = Number(document.querySelector('meta[name="access-expires"]')?.content || 0) * 1000;
     if (expiresAt) {
         const lockExpiredPage = () => { if (Date.now() >= expiresAt) location.replace('/login'); };
@@ -218,9 +231,26 @@
             script.onerror = reject;
             document.head.append(script);
         }).then(() => {
+            const defaults = Chart.defaults;
+            const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+            defaults.animation.duration = reduced.matches ? 0 : 180;
+            defaults.interaction.mode = 'index';
+            defaults.interaction.intersect = false;
+            defaults.plugins.tooltip.backgroundColor = '#132e4b';
+            defaults.plugins.tooltip.padding = 10;
+            defaults.plugins.tooltip.displayColors = true;
+            defaults.plugins.tooltip.callbacks.label = context => {
+                const {label, yAxisID} = context.dataset;
+                const unit = yAxisID === 'y_qual' ? '%' : '';
+                return (label || 'Value') + '  ' + context.formattedValue + unit;
+            };
+            defaults.plugins.legend.labels.color = '#35516e';
+            defaults.color = '#526a83';
+            defaults.borderColor = '#e3eaf1';
             window.startReportCharts();
             status.remove();
-        }).catch(() => {
+        }).catch(error => {
+            console.error('Report chart initialization failed', error.message || error.type);
             status.textContent = 'Charts could not load. Refresh to try again. The report tables remain available.';
         });
         return chartLoad;

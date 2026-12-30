@@ -29,6 +29,7 @@ import warnings
 from collections import Counter
 from datetime import date, datetime
 from parser import ingest_attendance, ingest_calibrations, find_attendance_header_and_period, ingest_rejections
+from monthly_layout import lab_pi_target
 from pptx_generator import generate_monthly_deck, generate_quarterly_deck
 from display_settings import show_working_hours
 import openpyxl
@@ -1466,6 +1467,7 @@ def analytics():
     selected_quarter = req_quarter if (req_quarter and req_quarter in valid_keys) else available_quarters[0]["key"]
 
     try:
+        pi_benchmark = lab_pi_target(conn)
         trends = report_cache.calculate(conn, ('trends',), lambda: _trend_data(conn, timeline))
         group_data, overall, excluded, unmapped, comparison = report_cache.calculate(
             conn, ('analytics', selected_quarter), lambda: _period_data(conn, selected_quarter))
@@ -1473,7 +1475,7 @@ def analytics():
         conn.close()
 
     return render_template(
-        "analytics.html", has_data=True, comparison=comparison, timeline_json=json.dumps(timeline),
+        "analytics.html", has_data=True, lab_pi_target=pi_benchmark, comparison=comparison, timeline_json=json.dumps(timeline),
         available_quarters=available_quarters, selected_quarter=selected_quarter,
         quarterly_group_data=group_data, overall_row=overall, unmapped_models_in_quarter=unmapped,
         excluded_models=excluded, target_groups=ALL_TARGET_GROUPS, **trends)

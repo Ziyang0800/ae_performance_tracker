@@ -240,6 +240,34 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
             self.assertEqual(response.status_code,200)
             self.assertNotIn('None%', response.text)
 
+    def test_monthly_branding_and_configured_lab_reference(self):
+        from monthly_layout import lab_pi_target
+        with self.connection() as db:
+            db.execute("DELETE FROM kpi_configs WHERE kpi_key='pi'")
+            self.assertEqual(lab_pi_target(db), 3.1)
+            db.execute("INSERT INTO kpi_configs(kpi_key,kpi_name,target_label,target_value,unit) "
+                       "VALUES('pi','Productivity Index','Old heading',3.7,'units')")
+        self.assertIn('const labTarget = 3.7;', self.client.get('/analytics').text)
+        deck = Presentation(io.BytesIO(self.client.get('/export_pptx?period=2026-11').data))
+        self.assertEqual(deck.slides[0].slide_layout.name, 'Monthly cover')
+        self.assertTrue(all(any(s.name == 'Pentrac Itron' for s in slide.shapes) for slide in deck.slides))
+        self.assertTrue(any(s.has_text_frame and s.text == 'EXECUTIVE SUMMARY' for s in deck.slides[1].shapes))
+        charts = [s.chart for slide in deck.slides for s in slide.shapes if s.has_chart]
+        self.assertFalse(any('PIE' in chart.chart_type.name for chart in charts))
+        reference = next(series for chart in charts for series in chart.series if series.name == 'Lab P.I. target')
+        self.assertEqual(tuple(map(float, reference._element.xpath('./c:xVal//c:pt/c:v/text()'))), (3.7, 3.7))
+        cells = [c.text for slide in deck.slides for shape in slide.shapes if shape.has_table
+                 for row in shape.table.rows for c in row.cells]
+        self.assertIn('≥3.7', cells)
+        self.assertNotIn('Old heading', cells)
+
+    def test_report_export_menus_and_search_shortcut(self):
+        for path in ('/', '/analytics', '/history?mode=engineer&target=1', '/incentives'):
+            html = self.client.get(path).text
+            self.assertIn('dropdown report-export', html, path)
+            self.assertIn('aria-keyshortcuts="Control+k Meta+k"', html, path)
+            self.assertIn('id="backToTop"', html, path)
+
     def test_scope_uses_historical_station_and_persists_to_other_reports(self):
         with self.connection() as conn:
             conn.execute("INSERT INTO engineers(id,formal_name,username,station_id,shift_hours,activation_date) VALUES(2,'Another AE','another',?,8,'2026-10-01')",(self.station_b,))
