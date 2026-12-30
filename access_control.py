@@ -292,7 +292,8 @@ def register_access(app, get_db):
                 return jsonify(error='Sign in to continue.', login=url_for('access_login')), 401
             return redirect(url_for('access_login'))
         if not public and g.access_user['role'] != 'owner':
-            if request.endpoint in ('upload', 'tat_adjustment_review', 'access_manage', 'correction_history'):
+            if request.endpoint in ('upload', 'tat_adjustment_review', 'access_manage', 'correction_history',
+                                    'export_pptx', 'export_quarterly_pptx'):
                 abort(403)
             if request.method not in ('GET', 'HEAD', 'OPTIONS') and request.endpoint != 'access_logout':
                 abort(403, 'Only the Owner can change tracker data.')
@@ -400,6 +401,18 @@ def register_access(app, get_db):
     def manage():
         if g.access_user['role'] != 'owner':
             abort(403)
+        if request.args.get('view') == 'publishing':
+            import slide_publish
+            with slide_publish.store(app.instance_path) as db:
+                if request.method == 'POST':
+                    try:
+                        slide_publish.manage_recipient(db, request.form)
+                    except slide_publish.PublishError as exc:
+                        flash(str(exc), 'danger')
+                    else:
+                        flash('Report recipients updated.', 'success')
+                    return redirect(url_for('access_manage', view='publishing'))
+                return render_template('access_manage.html', recipients=slide_publish.contacts(db))
         link, error, target = None, None, None
         with closing(get_db()) as conn:
             if request.method == 'POST':

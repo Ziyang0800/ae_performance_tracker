@@ -84,53 +84,27 @@
         </select>
         {% if selected_station %}<a class="small" href="{{ url_for('dashboard',period=selected_period,station='') }}">Clear</a>{% endif %}
     </div>
-    {% if not empty %}
+    <div class="d-flex align-items-center gap-2">
+    {% if can_edit %}
+    <button type="button" id="publicationStatus" class="btn btn-sm btn-light" hidden></button>
+    {% endif %}
+    {% if not empty or can_edit %}
     {% call export_menu() %}
+        {% if not empty %}
         <a href="{{ url_for('export_excel',period=selected_period,station=selected_station) }}" class="dropdown-item">Export Excel</a>
-        <a href="{{ url_for('export_pptx',period=selected_period,station=selected_station) }}" class="dropdown-item">Export Slides</a>
         {% if can_edit %}
-        <button type="button" class="dropdown-item" id="publishSlides"
-                data-url="{{ url_for('publish_slides') }}" data-period="{{ selected_period }}"
-                data-month="{{ report_period }}" data-station="{{ selected_station }}">Export &amp; Publish Slides</button>
+        <a href="{{ url_for('export_pptx',period=selected_period,station=selected_station) }}" class="dropdown-item">Export Slides</a>
+        <button type="button" class="dropdown-item" id="publishSlides">Export &amp; Publish Slides</button>
+        {% endif %}
+        {% endif %}
+        {% if can_edit %}
+        <button type="button" class="dropdown-item" id="publicationHistory">Publication History</button>
         {% endif %}
     {% endcall %}
     {% endif %}
+    </div>
 </form>
-{% if can_edit and not empty %}
-<div id="publishStatus" role="status" class="alert alert-info" hidden></div>
-<script>
-    document.getElementById('publishSlides').addEventListener('click', async function () {
-        const {url, period, month, station} = this.dataset;
-        const scope = station || 'All stations';
-        if (this.disabled || !confirm(`Publish ${month} (${scope}) with working hours to Google Drive? Drive will email new recipients and give them view access.`)) return;
-        const status = document.getElementById('publishStatus');
-        this.disabled = true;
-        status.hidden = false;
-        status.className = 'alert alert-info';
-        status.textContent = `Publishing ${month} slides...`;
-        try {
-            const response = await fetch(url, {method: 'POST', body: new URLSearchParams({period, station})});
-            const result = await response.json();
-            status.className = 'alert alert-' + (!response.ok ? 'danger' : result.partial ? 'warning' : 'success');
-            status.textContent = result.message || result.error || 'Unable to publish this report.';
-            if (result.link) {
-                const link = document.createElement('a');
-                link.href = result.link;
-                link.target = '_blank';
-                link.rel = 'noopener noreferrer';
-                link.className = 'alert-link';
-                link.textContent = 'Open in Google Drive';
-                status.append(' ', link);
-            }
-        } catch {
-            status.className = 'alert alert-danger';
-            status.textContent = 'Could not confirm publication. Refresh the page and check again.';
-        } finally {
-            this.disabled = false;
-        }
-    });
-</script>
-{% endif %}
+{% if can_edit %}{% include 'publication_dialog.html' %}{% endif %}
 
 {% if empty %}
 {% include 'readiness.html' %}

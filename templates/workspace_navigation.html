@@ -29,7 +29,7 @@
         <div class="dropdown account-menu ms-lg-4">
             <button class="nav-link dropdown-toggle account-trigger" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Account: {{ access_user.username }}">{{ access_user.username }}</button>
             <ul class="dropdown-menu dropdown-menu-end workspace-menu">
-                <li class="account-summary"><strong>{{ access_user.username }}</strong><span>{{ access_user.role|title }} account{% if not can_edit %} · View &amp; export{% endif %}</span><span>Session expires <time data-session-expiry="{{ access_user.expires_at }}">at the end of your sign-in period</time></span></li>
+                <li class="account-summary"><strong>{{ access_user.username }}</strong><span>{{ access_user.role|title }} account{% if not can_edit %} · View &amp; export Excel{% endif %}</span><span>Session expires <time data-session-expiry="{{ access_user.expires_at }}">at the end of your sign-in period</time></span></li>
                 <li class="px-2 py-1">
                     <label class="form-label small fw-semibold" for="tableDensity">Table density</label>
                     <select id="tableDensity" class="form-select form-select-sm">

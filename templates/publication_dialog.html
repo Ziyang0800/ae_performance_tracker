@@ -1,0 +1,61 @@
+<dialog id="publication" aria-labelledby="pubTitle" class="border-0 rounded-4 shadow p-0"
+        data-period="{{ selected_period }}" data-month="{{ report_period }}" data-station="{{ selected_station }}"
+        data-progress="{{ url_for('publication_progress') }}" data-verify="{{ url_for('verify_publication') }}" data-list="{{ url_for('publications') }}" data-preview="{{ url_for('publication_preview') }}"
+        data-publish="{{ url_for('publish_slides') }}" data-share="{{ url_for('share_publication') }}">
+    <header class="d-flex align-items-center justify-content-between px-4 py-3 border-bottom">
+        <div><div class="eyebrow text-primary">Google Drive</div><h2 class="h5 mb-0 mt-1 fw-bold" id="pubTitle">Publish monthly report</h2></div>
+        <button type="button" class="btn-close" aria-label="Close" data-close></button>
+    </header>
+    <div class="p-4">
+        <div id="pubNotice" role="status" aria-live="polite" hidden></div>
+        <div id="pubList" hidden></div>
+        <section id="pubDetails" hidden>
+            <div class="pub-file d-flex align-items-center gap-3 mb-3">
+                <span class="pub-type" aria-hidden="true">P</span>
+                <div><strong>Cal Lab NKW Performance Review</strong>
+                    <div id="pubScope"></div><small class="text-muted" id="pubBy"></small></div>
+            </div>
+            <div id="pubLinks" hidden>
+                <a id="pubOpen" target="_blank" rel="noopener noreferrer" class="btn btn-outline-primary btn-sm">Open in Drive ↗</a>
+                <button type="button" class="btn btn-light btn-sm" id="pubCopy">Copy link</button>
+                <button type="button" class="btn btn-light btn-sm" id="pubVerify">Verify access</button>
+            </div>
+            <div id="pubLog"></div>
+            <div id="pubChoices">
+                <div class="d-flex justify-content-between align-items-center mt-3 mb-2">
+                    <strong>Recipients</strong><a class="small" href="{{ url_for('access_manage',view='publishing') }}">Manage recipients</a>
+                </div>
+                <div id="pubPeople"></div>
+                <p class="text-muted small mt-3 mb-0">Slides include working hours. Drive grants view access and emails new recipients. Unchecking a name leaves existing access unchanged.</p>
+            </div>
+        </section>
+    </div>
+    <footer class="d-flex align-items-center gap-2 px-4 py-3 border-top">
+        <button type="button" class="btn btn-link btn-sm me-auto px-0" id="pubBack">All publications</button>
+        <button type="button" class="btn btn-light btn-sm" data-close>Close</button>
+        <button type="button" class="btn btn-outline-primary btn-sm" id="pubRetry" hidden>Retry missing shares</button>
+        <button type="button" class="btn btn-primary btn-sm" id="pubSubmit" hidden>Publish report</button>
+    </footer>
+</dialog>
+<style>
+#publication {width:590px;max-height:88vh;color:var(--workspace-ink);font-size:14px}
+#publication.wide {width:930px}
+#publication::backdrop,#editRecipient::backdrop {background:rgba(14,36,62,.42)}
+#publication .pub-file {border-radius:10px;background:#f1f6fb;padding:16px}
+#publication .pub-type {display:grid;place-items:center;border-radius:6px;width:34px;height:40px;color:white;background:#bc4324;font-size:21px;font-weight:700}
+#pubPeople {max-height:225px;overflow:auto}
+#pubPeople label {cursor:pointer;border:1px solid #dce6ee;border-radius:8px;padding:10px 12px;margin-bottom:5px}
+#pubPeople label:has(:checked) {border-color:#80b8ea;background:#f3f9ff}
+#publication table {font-size:13px}
+#publication td, #publication th {vertical-align:middle;padding:10px 7px}
+#publication th {background:#f3f6fa;color:#465d76}
+#publication footer {position:sticky;bottom:0;background:white}
+#publicationStatus {font-size:13px;font-weight:600;white-space:nowrap;border-radius:16px;padding:5px 12px}
+#publicationStatus[data-tone="ok"] {background:#dff6ef;color:#146451}
+#publicationStatus[data-tone="warn"] {background:#fff1ce;color:#875607}
+@media(prefers-reduced-motion:no-preference) {
+    #publication[open] {animation:pubReveal .16s ease-out}
+    @keyframes pubReveal {from {opacity:0;transform:translateY(7px)}}
+}
+</style>
+<script defer src="{{ url_for('static', filename='publication.js') }}"></script>

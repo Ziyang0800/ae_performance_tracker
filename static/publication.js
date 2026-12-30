@@ -1,0 +1,257 @@
+(() => {
+    const el = id => document.getElementById(id);
+    const dialog = el('publication'), cfg = dialog.dataset;
+    const status = el('publicationStatus'), publish = el('publishSlides');
+    const submit = el('pubSubmit'), retry = el('pubRetry');
+    const scope = {period: cfg.period, station: cfg.station};
+    let reports = [], contacts = [], current = null, preview = null, active = null;
+    let busy = false, ready = false;
+    const failed = row => ['Failed', 'Pending', 'Unconfirmed', 'No direct access'].includes(row.status);
+    const missing = report => report.recipients.filter(failed);
+    const label = report => report.version ? 'V' + report.version : 'Earlier report';
+    const describe = report => [report.month, report.station || 'All stations', label(report)].join(' · ');
+
+    function node(tag, text, cls = '') {
+        const item = document.createElement(tag);
+        item.className = cls;
+        item.textContent = text;
+        return item;
+    }
+
+    async function request(url, data) {
+        const response = await fetch(url, data ? {method: 'POST', body: new URLSearchParams(data)} : {});
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.message || result.error || 'Unable to check the report. Refresh and try again.');
+        return result;
+    }
+
+    function notice(message, tone = 'info', loading = false) {
+        const box = el('pubNotice');
+        box.hidden = !message;
+        box.className = 'alert alert-' + tone + ' mb-3';
+        box.textContent = message;
+        if (loading) box.prepend(node('span', '', 'spinner-border spinner-border-sm me-2'));
+    }
+
+    function setStatus(text, tone = '') {
+        status.textContent = text;
+        status.dataset.tone = tone;
+        status.hidden = false;
+    }
+
+    function updateStatus() {
+        current = reports.find(r => r.key === preview?.key);
+        if (!publish) return;
+        if (current) {
+            const problem = missing(current).length;
+            setStatus((problem ? 'Sharing incomplete' : 'Published') + ' · ' + label(current), problem ? 'warn' : 'ok');
+        } else if (preview && reports.some(r => r.filename === preview.filename)) {
+            setStatus('Changes since publication', 'warn');
+        } else if (reports.some(r => !r.filename)) {
+            setStatus('Check publication history', 'warn');
+        } else setStatus('Not published');
+    }
+
+    async function refresh() {
+        const result = await request(cfg.list);
+        reports = result.reports;
+        contacts = result.recipients;
+    }
+
+    function show(title, wide = false) {
+        el('pubTitle').textContent = title;
+        dialog.classList.toggle('wide', wide);
+        el('pubBack').hidden = wide;
+        el('pubDetails').hidden = true;
+        el('pubList').hidden = !wide;
+        submit.hidden = retry.hidden = true;
+        notice('');
+        if (!dialog.open) dialog.showModal();
+        dialog.scrollTop = 0;
+    }
+
+    function table(headers) {
+        const grid = node('table', '', 'table align-middle mb-0');
+        const head = grid.createTHead().insertRow();
+        headers.forEach(text => head.append(node('th', text)));
+        grid.createTBody();
+        return grid;
+    }
+
+    function list() {
+        if (busy) return;
+        show('Publication history', true);
+        const box = el('pubList');
+        box.replaceChildren();
+        if (!reports.length) {
+            box.textContent = 'No reports have been published yet.';
+            return;
+        }
+        const grid = table(['Report', 'Published (MYT)', 'Publisher', 'Access', '']);
+        for (const report of reports) {
+            const row = grid.tBodies[0].insertRow();
+            row.insertCell().append(node('strong', report.month),
+                node('div', (report.station || 'All stations') + ' · ' + label(report), 'small text-muted'));
+            row.insertCell().textContent = report.published.replace(' MYT', '');
+            row.insertCell().textContent = report.publisher;
+            const count = report.recipients.length, issues = missing(report).length;
+            const summary = !report.filename ? 'Metadata unavailable' : !count ? 'No records' :
+                (count - issues) + ' of ' + count + ' confirmed';
+            row.insertCell().append(node('span', summary, issues ? 'text-warning-emphasis' : count ? 'text-success' : 'text-muted'));
+            const button = node('button', 'Details', 'btn btn-sm btn-outline-primary');
+            button.onclick = () => detail(report);
+            row.insertCell().append(button);
+        }
+        box.append(grid);
+    }
+
+    function renderLog(report) {
+        const log = el('pubLog');
+        log.replaceChildren();
+        if (!report) return;
+        if (report.legacy) log.append(node('p',
+            'Earlier publication. Drive access can be verified, but the original invitation time and publisher were not recorded.',
+            'small text-muted mt-3'));
+        if (!report.recipients.length) return;
+        const grid = table(['Recipient', 'Sharing status', 'Last check']);
+        for (const entry of report.recipients) {
+            const row = grid.tBodies[0].insertRow();
+            row.insertCell().append(node('span', entry.email, 'text-break'));
+            row.insertCell().append(node('strong', entry.status, failed(entry) ? 'text-danger' : 'text-success'));
+            row.insertCell().textContent = entry.at;
+        }
+        const audit = node('details', '', 'mt-2 small');
+        audit.append(node('summary', 'Sharing activity', 'fw-semibold'));
+        for (const event of report.events.slice().reverse()) {
+            audit.append(node('div', [event.at, event.actor, event.email, event.status].join(' · '), 'mt-2 text-break'));
+        }
+        log.append(grid, audit, node('div', 'Drive confirms access or accepts sharing requests. Email delivery and opens are unknown.', 'small text-muted mt-2'));
+    }
+
+    function detail(report, result = null) {
+        active = report;
+        const version = report?.version || reports.filter(r => r.filename === preview?.filename).length + 1;
+        show(report ? 'Published report' : 'Publish monthly report');
+        el('pubDetails').hidden = false;
+        el('pubScope').textContent = report ? describe(report) : describe({...scope, month: cfg.month, version});
+        el('pubBy').textContent = report ? report.published + ' · ' + report.publisher : 'PowerPoint · Restricted access';
+        el('pubLinks').hidden = !report;
+        el('pubCopy').textContent = 'Copy link';
+        if (report) el('pubOpen').href = report.link;
+        renderLog(report);
+        const people = el('pubPeople');
+        people.replaceChildren();
+        const confirmed = new Set(report?.recipients.filter(r => !failed(r)).map(r => r.email));
+        const pending = new Set(report ? missing(report).map(r => r.email) : []);
+        const available = contacts.filter(c => !confirmed.has(c.email));
+        for (const person of available) {
+            const item = node('label', '', 'd-flex align-items-center gap-2');
+            const check = document.createElement('input');
+            check.type = 'checkbox';
+            check.className = 'form-check-input m-0';
+            check.value = person.email;
+            check.checked = !report && Boolean(person.selected);
+            check.onchange = () => submit.disabled = !people.querySelector(':checked');
+            item.append(check, node('strong', person.name), node('span', person.email, 'text-muted ms-auto text-break'));
+            people.append(item);
+        }
+        if (!available.length) people.textContent = contacts.length ? 'All active recipients already have access.' : 'Add or enable a recipient to share this report.';
+        el('pubChoices').hidden = Boolean(report && !report.filename);
+        submit.hidden = !available.length || el('pubChoices').hidden;
+        submit.textContent = report ? 'Share with selected' : 'Publish V' + version;
+        submit.disabled = !people.querySelector(':checked');
+        retry.hidden = !available.some(c => pending.has(c.email));
+        if (result) notice(result.message, result.partial ? 'warning' : 'success');
+        else if (!report && version > 1) notice('The report changed. This will create a new version and preserve all previous files.');
+    }
+
+    async function openPublish() {
+        if (busy) return;
+        if (current) return detail(current);
+        show('Publish monthly report');
+        notice('Preparing the report preview…', 'info', true);
+        try {
+            if (!preview) preview = await request(cfg.preview, scope);
+            updateStatus();
+            if (dialog.open && el('pubList').hidden) detail(current);
+        } catch (error) { notice(error.message, 'danger'); }
+    }
+
+    async function send(isRetry, verify = false) {
+        if (busy) return;
+        const selected = isRetry ? contacts.filter(c => missing(active).some(r => r.email === c.email)).map(c => c.email)
+                                 : Array.from(el('pubPeople').querySelectorAll(':checked'), input => input.value);
+        if (!selected.length && !verify) return;
+        const data = new URLSearchParams(active ? {key: active.key} : {...scope, expected: preview.key});
+        selected.forEach(address => data.append('recipient', address));
+        busy = true;
+        dialog.querySelectorAll('button,input').forEach(item => item.disabled = true);
+        el('pubChoices').inert = true;
+        notice(verify ? 'Checking direct access in Drive…' : active ? 'Checking Drive access…' : '1 of 3 · Generating slides…', 'info', true);
+        const stages = {
+            'Google Drive connection': 'Connecting to Google Drive…',
+            'Google Drive upload': '2 of 3 · Uploading PowerPoint to Drive…',
+            'Drive sharing': (active ? '' : '3 of 3 · ') + 'Checking access and requesting invitations…'
+        };
+        let tracking = !verify;
+        const key = active?.key || preview?.key;
+        async function progress() {
+            if (!tracking) return;
+            try {
+                const {stage} = await request(cfg.progress + '?' + new URLSearchParams({key}));
+                if (tracking && stages[stage]) notice(stages[stage], 'info', true);
+            } catch { /* The publish response remains authoritative. */ }
+            if (tracking) setTimeout(progress, 1200);
+        }
+        if (tracking) setTimeout(progress, 900);
+        try {
+            const result = await request(verify ? cfg.verify : active ? cfg.share : cfg.publish, data);
+            await refresh();
+            updateStatus();
+            const record = reports.find(r => r.key === result.key);
+            if (!record) throw new Error('Check publication history for the latest status.');
+            detail(record, result);
+        } catch (error) {
+            notice(error.message + ' Check history before retrying.', 'danger');
+            if (!active) preview = null;
+        } finally {
+            tracking = false;
+            busy = false;
+            el('pubChoices').inert = false;
+            dialog.querySelectorAll('button,input').forEach(item => item.disabled = false);
+            submit.disabled = !el('pubPeople').querySelector(':checked') || (!active && !preview);
+        }
+    }
+
+    dialog.oncancel = event => { if (busy) event.preventDefault(); };
+    dialog.querySelectorAll('[data-close]').forEach(button => button.onclick = () => dialog.close());
+    el('pubCopy').onclick = async () => {
+        try { await navigator.clipboard.writeText(active.link); el('pubCopy').textContent = 'Copied'; }
+        catch { notice('Copy the link from Open in Drive.', 'warning'); }
+    };
+    el('pubVerify').onclick = () => send(false, true);
+    submit.onclick = () => send(false);
+    retry.onclick = () => send(true);
+    el('pubBack').onclick = list;
+    el('publicationHistory').onclick = async () => {
+        show('Publication history', true);
+        el('pubList').replaceChildren();
+        notice('Checking publication history…', 'info', true);
+        try { await refresh(); if (dialog.open) list(); }
+        catch (error) { notice(error.message, 'danger'); }
+    };
+    if (publish) {
+        publish.disabled = true;
+        publish.onclick = openPublish;
+        status.onclick = () => ready && !reports.some(r => !r.filename) ? openPublish() : el('publicationHistory').click();
+        (async () => {
+            try {
+                await refresh();
+                ready = true;
+                if (reports.some(r => r.month === cfg.month || !r.filename)) preview = await request(cfg.preview, scope);
+                updateStatus();
+            } catch { setStatus('Check publication history', 'warn'); }
+            finally { publish.disabled = !ready; }
+        })();
+    }
+})();

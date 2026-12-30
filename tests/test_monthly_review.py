@@ -293,11 +293,14 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
                         raise HTTPError(url, 403, 'sharing failed', {}, None)
                     self.assertEqual(data['role'], 'reader')
                     shared.append(data)
+                    return {'id': 'confirmed'}
                 return {'permissions': shared}
             if 'generateIds' in url:
                 return {'ids': ['reserved']}
             if '/upload/' in url:
                 self.assertIn(b'PK', data)
+                self.assertEqual(self.client.get('/api/publications/progress', query_string={'key': key}).json['stage'],
+                                 'Google Drive upload')
                 if 'upload' in failures:
                     failures.remove('upload')
                     raise HTTPError(url, 503, 'upload failed', {}, None)
@@ -308,27 +311,100 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
             return file
 
         def publish():
-            return self.client.post('/api/publish_slides', data={'period': '2026-11'})
+            return self.client.post('/api/publish_slides', data={'period': '2026-11',
+                'recipient': ['reader@example.test', 'second@example.test']})
 
         with patch.dict(os.environ, env), patch.object(self.web.app, 'instance_path', self.tmp.name), \
                 patch.object(publisher, '_request', side_effect=api):
             self.assertIn('id="publishSlides"', self.client.get('/?period=2026-11').text)
+            key = self.client.post('/api/publications/preview', data={'period': '2026-11'}).json['key']
             self.assertEqual(publish().status_code, 502)
             self.assertFalse(any('sendNotificationEmail' in url for url in calls))
             self.assertTrue(publish().json['partial'])
-            self.assertEqual(publish().json['link'], file['webViewLink'])
+            report = self.client.get('/api/publications').json['reports'][0]
+            self.assertEqual(report['version'], 1)
+            self.assertEqual(report['publisher'], 'test.owner')
+            self.assertEqual([e['status'] for e in report['recipients']], ['Shared', 'Failed'])
+            with patch.object(self.web, 'generate_monthly_deck', side_effect=AssertionError):
+                retry = self.client.post('/api/publications/share',
+                                         data={'key': report['key'], 'recipient': 'second@example.test'})
+                self.assertEqual(retry.json['link'], file['webViewLink'])
+            report = self.client.get('/api/publications').json['reports'][0]
+            self.assertEqual([e['status'] for e in report['recipients']], ['Shared', 'Shared'])
+            self.assertIn('Failed', [e['status'] for e in report['events']])
+            self.assertEqual(self.client.post('/api/publications/preview',
+                             data={'period': '2026-11'}).json['key'], report['key'])
+            self.assertEqual(self.client.post('/api/publications/share',
+                data={'key': report['key'], 'recipient': 'other@example.test'}).status_code, 400)
             self.assertIn('Already published', publish().json['message'])
             self.assertEqual(sum('/upload/' in url for url in calls), 2)
             self.assertEqual(sum('sendNotificationEmail' in url for url in calls), 3)
             self.assertEqual([p['emailAddress'] for p in shared], ['reader@example.test', 'second@example.test'])
+            shared.pop()
+            result = self.client.post('/api/publications/verify', data={'key': report['key']})
+            self.assertTrue(result.json['partial'])
+            checked = self.client.get('/api/publications').json['reports'][0]
+            self.assertEqual([r['status'] for r in checked['recipients']], ['Verified', 'No direct access'])
+            self.assertEqual(sum('sendNotificationEmail' in url for url in calls), 3)
             with self.connection() as db:
                 db.execute("UPDATE access_users SET role='manager' WHERE username='test.owner'")
             self.assertEqual(publish().status_code, 403)
             self.assertNotIn('id="publishSlides"', self.client.get('/?period=2026-11').text)
-            for route in ('export_pptx', 'export_excel'):
-                response = self.client.get('/' + route + '?period=2026-11')
-                self.assertEqual(response.status_code, 200)
-                self.assertTrue(response.data.startswith(b'PK'))
+            self.assertNotIn('Export Slides', self.client.get('/?period=2026-11').text)
+            self.assertNotIn('Export Slides', self.client.get('/analytics').text)
+            for route in ('/export_pptx?period=2026-11', '/export_quarterly_pptx', '/access?view=publishing',
+                          '/api/publications', '/api/publications/progress'):
+                self.assertEqual(self.client.get(route).status_code, 403, route)
+            self.assertTrue(self.client.get('/export_excel?period=2026-11').data.startswith(b'PK'))
+
+    def test_recipient_admin_and_previous_report(self):
+        import os
+        import json
+        import slide_publish as pub
+        env = dict(GOOGLE_CLIENT_ID='a', GOOGLE_CLIENT_SECRET='b', GOOGLE_REFRESH_TOKEN='c',
+                   DRIVE_FOLDER_ID='folder', SLIDE_RECIPIENTS='original@example.test')
+        original = dict(id='old', link='https://drive.google.com/file/d/old/view',
+                        published='30 December 2026 19:01 UTC')
+        path = '/access?view=publishing'
+        with patch.dict(os.environ, env), patch.object(self.web.app, 'instance_path', self.tmp.name):
+            with pub.store(self.tmp.name) as db, db:
+                db.execute('INSERT INTO reports VALUES(?,?,0)', ('previous', json.dumps(original)))
+            self.assertIn('original@example.test', self.client.get(path).text)
+            form = dict(action='add', email='ORIGINAL@example.test', name='Duplicate', enabled='on')
+            self.assertIn('already on the list', self.client.post(path, data=form, follow_redirects=True).text)
+            form.update(email='new@example.test', name='New viewer')
+            self.assertEqual(self.client.post(path, data=form).status_code, 302)
+            info = dict(id='old', webViewLink=original['link'], name='Cal_Lab_Output_Tracking_Nov_2026.pptx',
+                        mimeType=pub.PPTX, parents=['folder'], trashed=False)
+            with patch.object(pub, '_request', side_effect=[{'access_token':'mock'}, info, {'permissions':[
+                    dict(type='user',role='owner',emailAddress='owner@example.test'),
+                    dict(type='user',role='reader',emailAddress='original@example.test')]}]) as requests:
+                result = self.client.get('/api/publications').json
+                self.assertEqual(requests.call_count, 3)
+                self.assertTrue(all('/upload/' not in str(call) and 'sendNotification' not in str(call)
+                                    for call in requests.call_args_list))
+            old = result['reports'][0]
+            self.assertEqual(old['published'], '31 Dec 2026, 03:01 MYT')
+            self.assertEqual(old['month'], 'November 2026')
+            self.assertEqual(old['recipients'][0]['status'], 'Existing access')
+            self.assertEqual(old['publisher'], 'Not recorded')
+            new, first = result['recipients']
+            self.assertEqual((new['selected'], first['selected']), (0, 1))
+            form.update(action='edit', id=new['id'], name='Revised')
+            del form['enabled']
+            self.client.post(path, data=form)
+            self.assertIn('Revised', self.client.get(path).text)
+            self.assertEqual(self.client.post('/api/publications/share',
+                data={'key':'previous','recipient':'new@example.test'}).status_code, 400)
+            self.client.post(path, data={'action':'remove','id':first['id']})
+            self.assertEqual(self.client.get('/api/publications').json['recipients'], [])
+            self.assertEqual(self.client.get('/api/publications').json['reports'][0], old)
+            with pub.store(self.tmp.name) as db, db:
+                db.execute('INSERT INTO reports VALUES(?,?,0)', ('revised', json.dumps(dict(original,
+                    filename=info['name'], month='November 2026', link='https://drive.google.com/file/d/new/view'))))
+                versions = pub.history(db, env)
+                self.assertEqual([v['version'] for v in versions], [2, 1])
+                self.assertEqual(versions[1]['link'], original['link'])
 
     def test_daily_slide_formatting(self):
         import monthly_layout as layout

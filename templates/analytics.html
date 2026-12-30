@@ -89,6 +89,7 @@
                 {{ icon('download') }} Excel (.xlsx)
             </a>
 
+            {% if can_edit %}
             {% if selected_quarter and selected_quarter.startswith('FULL_FY_') %}
             <button type="button" class="dropdown-item" disabled title="PowerPoint slides are only available for individual quarters (disabled for Full Year)">
                 {{ icon('download') }} Export Slides (.pptx)
@@ -97,6 +98,7 @@
             <a href="{{ url_for('export_quarterly_pptx', quarter=selected_quarter) }}" class="dropdown-item" title="Download executive PowerPoint slides">
                 {{ icon('download') }} Export Slides (.pptx)
             </a>
+            {% endif %}
             {% endif %}
         {% endcall %}
         </div>

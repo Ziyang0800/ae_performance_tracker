@@ -7,8 +7,8 @@ import re
 import secrets
 import sqlite3
 import time
-from contextlib import closing
-from datetime import datetime, timezone
+from contextlib import closing, contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
@@ -19,7 +19,8 @@ from monthly_layout import TITLE
 
 DRIVE = 'https://www.googleapis.com/drive/v3/files'
 PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
-FIELDS = 'id,webViewLink,parents,trashed,mimeType'
+FIELDS = 'id,webViewLink,parents,trashed,mimeType,name'
+MYT = timezone(timedelta(hours=8))
 
 
 class PublishError(Exception):
@@ -57,8 +58,8 @@ def _token(settings):
                     content_type='application/x-www-form-urlencoded')['access_token']
 
 
-def _private_access(token, file_id):
-    query = urlencode(dict(fields='nextPageToken,permissions(type,emailAddress,deleted)',
+def _private_access(token, file_id, *, readers_only=False):
+    query = urlencode(dict(fields='nextPageToken,permissions(type,emailAddress,deleted,role)',
                            supportsAllDrives='true', pageSize=100))
     emails = set()
     while True:
@@ -68,7 +69,7 @@ def _private_access(token, file_id):
                 continue
             if entry['type'] in ('anyone', 'domain'):
                 raise PublishError('Use a private Drive folder without public or domain-wide access.')
-            if entry['type'] == 'user':
+            if entry['type'] == 'user' and not (readers_only and entry.get('role') == 'owner'):
                 emails.add(entry['emailAddress'].lower())
         if not page.get('nextPageToken'):
             return emails
@@ -94,91 +95,278 @@ def _report_key(folder, filename, station, deck):
     return digest.hexdigest()
 
 
-def publish(instance, deck, filename, month, station):
+@contextmanager
+def store(instance):
+    """Keep publishing state independent of the reporting database."""
+    Path(instance).mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(Path(instance) / 'slide-publish.db')) as db:
+        db.row_factory = sqlite3.Row
+        with db:
+            db.execute('CREATE TABLE IF NOT EXISTS reports (key TEXT PRIMARY KEY, state TEXT, busy_until REAL)')
+            db.execute("""CREATE TABLE IF NOT EXISTS recipients (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+                email TEXT UNIQUE COLLATE NOCASE NOT NULL, enabled INTEGER, selected INTEGER)""")
+            db.execute('CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY)')
+            if not db.execute("SELECT 1 FROM migrations WHERE name='recipients'").fetchone():
+                try:
+                    addresses = _settings()['SLIDE_RECIPIENTS']
+                except (OSError, ValueError, AttributeError):
+                    addresses = ''
+                if addresses.strip():
+                    for address in addresses.lower().split(','):
+                        email = address.strip()
+                        if valid_email(email):
+                            name = email.split('@')[0].replace('.', ' ').title()
+                            db.execute('INSERT OR IGNORE INTO recipients(name,email,enabled,selected) VALUES(?,?,1,1)',
+                                       (name, email))
+                    db.execute("INSERT OR IGNORE INTO migrations VALUES ('recipients')")
+        yield db
+
+
+def valid_email(email):
+    return len(email) <= 254 and re.fullmatch(r"[\w.+%'-]+@[\w-]+(?:\.[\w-]+)+", email, re.ASCII)
+
+
+def contacts(db):
+    return [dict(r) for r in db.execute('SELECT * FROM recipients ORDER BY name COLLATE NOCASE, email')]
+
+
+def manage_recipient(db, form):
+    action, rid = form.get('action'), form.get('id', '')
+    name, email = form.get('name', '').strip(), form.get('email', '').strip().lower()
+    try:
+        with db:
+            if action == 'remove':
+                result = db.execute('DELETE FROM recipients WHERE id=?', (rid,))
+            elif action in ('add', 'edit'):
+                if not name or len(name) > 100 or not valid_email(email):
+                    raise PublishError('Enter a name and a valid email address.')
+                values = (name, email, int('enabled' in form), int('selected' in form))
+                if action == 'add':
+                    result = db.execute('INSERT INTO recipients(name,email,enabled,selected) VALUES(?,?,?,?)', values)
+                else:
+                    result = db.execute('UPDATE recipients SET name=?,email=?,enabled=?,selected=? WHERE id=?',
+                                        (*values, rid))
+            else:
+                raise PublishError('Unknown recipient action.')
+            if not result.rowcount:
+                raise PublishError('Recipient no longer exists. Refresh the list.')
+    except sqlite3.IntegrityError:
+        raise PublishError('This email address is already on the list.') from None
+
+
+def _now():
+    return datetime.now(MYT).strftime('%d %b %Y, %H:%M MYT')
+
+
+def _drive_file(token, file_id):
+    return _request(f'{DRIVE}/{file_id}?supportsAllDrives=true&fields={FIELDS}', token)
+
+
+def _verified_link(info, folder, file_id):
+    url = urlsplit(info['webViewLink'])
+    if (info['id'] != file_id or info['trashed'] or folder not in info['parents']
+            or info['mimeType'] != PPTX or url.scheme != 'https'
+            or url.hostname not in ('drive.google.com', 'docs.google.com')):
+        raise PublishError('Could not confirm the PowerPoint file in the configured folder.')
+    return info['webViewLink']
+
+
+def _record(state, email, status, actor):
+    state.setdefault('events', []).append(dict(email=email, status=status, actor=actor, at=_now()))
+
+
+def _import_previous(db, rows, settings):
+    # Original records have only ID, URL and UTC time. Inspect Drive without changing the file.
+    token = None
+    for row in rows:
+        state = json.loads(row['state'])
+        if not state.get('link') or state.get('filename') or row['busy_until'] > time.time():
+            continue
+        try:
+            token = token or _token(settings)
+            info = _drive_file(token, state['id'])
+            _verified_link(info, settings['DRIVE_FOLDER_ID'], state['id'])
+            match = re.fullmatch(r'Cal_Lab_Output_Tracking_(\w{3}_\d{4})(.*?)\.pptx', info['name'])
+            if not match:
+                continue
+            period = datetime.strptime(match[1], '%b_%Y')
+            readers = _private_access(token, state['id'], readers_only=True)
+            state.update(filename=info['name'], month=period.strftime('%B %Y'),
+                         station=match[2].lstrip('_').replace('_', ' '), legacy=True)
+            for email in sorted(readers):
+                _record(state, email, 'Existing access', 'Drive check')
+            with db:
+                db.execute('UPDATE reports SET state=? WHERE key=? AND state=? AND busy_until<=?',
+                           (json.dumps(state), row['key'], row['state'], time.time()))
+        except (OSError, KeyError, ValueError, PublishError):
+            # Keep the original record visible and retry metadata lookup on the next visit.
+            continue
+
+
+def history(db, settings, *, migrate=False):
+    sql = 'SELECT key,state,busy_until FROM reports ORDER BY rowid'
+    if migrate:
+        _import_previous(db, db.execute(sql).fetchall(), settings)
+    records = []
+    counts = {}
+    for row in db.execute(sql):
+        state = json.loads(row['state'])
+        if not state.get('link'):
+            continue
+        filename = state.get('filename')
+        counts[filename] = state.get('version', counts.get(filename, 0) + 1)
+        published = datetime.strptime(state['published'], '%d %B %Y %H:%M UTC').replace(tzinfo=timezone.utc)
+        events = state.get('events', [])
+        latest = {event['email']: event for event in events}
+        records.append(dict(key=row['key'], link=state['link'], filename=filename,
+                            published=published.astimezone(MYT).strftime('%d %b %Y, %H:%M MYT'),
+                            publisher=state.get('publisher', 'Not recorded'), version=counts[filename] if filename else None,
+                            station=state.get('station', ''), month=state.get('month', 'Previous publication'),
+                            legacy=state.get('legacy', not filename), events=events, recipients=list(latest.values())))
+    return records[::-1]
+
+
+def verify_access(instance, key, actor):
+    """Record the current Drive permissions without sending invites or changing the file."""
+    with store(instance) as db:
+        row = db.execute('SELECT state,busy_until FROM reports WHERE key=?', (key,)).fetchone()
+        if not row or not (state := json.loads(row['state'])).get('link'):
+            return dict(message='Publication not found.'), 404
+        if row['busy_until'] > time.time():
+            return dict(message='Sharing is in progress. Try again shortly.'), 409
+        try:
+            settings = _settings()
+            token = _token(settings)
+            _verified_link(_drive_file(token, state['id']), settings['DRIVE_FOLDER_ID'], state['id'])
+            readers = _private_access(token, state['id'], readers_only=True)
+        except (OSError, ValueError, KeyError, PublishError):
+            return dict(message='Could not verify the private file. Previous sharing records are unchanged.'), 502
+        previous = {e['email'] for e in state.get('events', [])}
+        active = {r['email'] for r in contacts(db) if r['enabled']}
+        for email in sorted(previous | (active & readers)):
+            _record(state, email, 'Verified' if email in readers else 'No direct access', actor)
+        with db:
+            if not db.execute('UPDATE reports SET state=? WHERE key=? AND state=? AND busy_until<=?',
+                              (json.dumps(state), key, row['state'], time.time())).rowcount:
+                return dict(message='The report changed. Refresh and try again.'), 409
+        return dict(key=key, partial=bool(previous - readers),
+                    message='Drive permissions checked. No invitations sent.'), 200
+
+
+def publish(instance, *, actor, emails, deck=None, filename=None, month=None, station='', key=None, expected=None):
     try:
         settings = _settings()
     except (OSError, ValueError, AttributeError):
         return dict(message='Check the private Drive configuration file on the server.'), 503
     folder = settings['DRIVE_FOLDER_ID'].strip()
-    recipients = {a.strip().lower() for a in settings['SLIDE_RECIPIENTS'].split(',') if a.strip()}
-    if (not re.fullmatch(r'[A-Za-z0-9_-]+', folder) or not recipients
-            or not all(re.fullmatch(r'[^@\s<>;]+@[^@\s<>;]+', a) for a in recipients)
-            or not all(settings.values())):
-        return dict(message='Configure Google Drive and slide recipients on the server.'), 503
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', folder) or not all(v for k, v in settings.items() if k.startswith('GOOGLE_')):
+        return dict(message='Configure Google Drive on the server.'), 503
 
-    key = _report_key(folder, filename, station, deck)
-    Path(instance).mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(Path(instance) / 'slide-publish.db')) as db:
-        db.execute('CREATE TABLE IF NOT EXISTS reports (key TEXT PRIMARY KEY, state TEXT, busy_until REAL)')
+    historical = key is not None
+    with store(instance) as db:
+        enabled = {r['email'] for r in contacts(db) if r['enabled']}
+        recipients = set(emails)
+        if not recipients or not recipients <= enabled:
+            return dict(message='Choose at least one active recipient. Refresh if the list has changed.'), 400
+        if not historical:
+            key = _report_key(folder, filename, station, deck)
+            if expected and expected != key:
+                return dict(message='The report changed. Reopen the preview before publishing.'), 409
         with db:
-            db.execute("INSERT OR IGNORE INTO reports VALUES (?, '{}', 0)", (key,))
+            if not historical:
+                db.execute("INSERT OR IGNORE INTO reports VALUES (?, '{}', 0)", (key,))
+            row = db.execute('SELECT state FROM reports WHERE key=?', (key,)).fetchone()
+            if not row or (historical and not json.loads(row['state']).get('filename')):
+                return dict(message='The published report could not be identified.'), 404
             now = time.time()
             if not db.execute('UPDATE reports SET busy_until=? WHERE key=? AND busy_until<?',
                               (now + 300, key, now)).rowcount:
                 return dict(message='This report is already being published. Check again shortly.'), 409
-        state = json.loads(db.execute('SELECT state FROM reports WHERE key=?', (key,)).fetchone()[0])
+            state = json.loads(db.execute('SELECT state FROM reports WHERE key=?', (key,)).fetchone()[0])
 
         def save(release=False):
+            if release:
+                state.pop('stage', None)
+            else:
+                state['stage'] = stage
             with db:
                 db.execute('UPDATE reports SET state=?, busy_until=? WHERE key=?',
                            (json.dumps(state), 0 if release else time.time() + 300, key))
 
-        stage = 'Google Drive upload'
+        stage = 'Google Drive connection'
         try:
+            save()
             token = _token(settings)
             _private_access(token, folder)
             info = None
             if 'id' not in state:
                 state['id'] = _request(DRIVE + '/generateIds?count=1', token)['ids'][0]
-                save()  # Reuse the reserved Drive ID even if the upload response is lost.
+                save()
             else:
                 try:
-                    info = _request(f"{DRIVE}/{state['id']}?supportsAllDrives=true&fields={FIELDS}", token)
+                    info = _drive_file(token, state['id'])
                 except HTTPError as error:
-                    if error.code != 404 or 'link' in state:
+                    if error.code != 404 or historical or 'link' in state:
                         raise
             file_id = state['id']
             if info is None:
-                info = _upload(token, folder, file_id, filename, deck)
-            url = urlsplit(info['webViewLink'])
-            if (info['id'] != file_id or info['trashed'] or folder not in info['parents']
-                    or info['mimeType'] != PPTX or url.scheme != 'https'
-                    or url.hostname not in ('drive.google.com', 'docs.google.com')):
-                raise PublishError('Could not confirm the private PowerPoint file in the configured folder.')
-            state['link'] = info['webViewLink']
-            state.setdefault('published', datetime.now(timezone.utc).strftime('%d %B %Y %H:%M UTC'))
-            save()
+                stage = 'Google Drive upload'
+                save()
+                prior = sum(r['filename'] == filename for r in history(db, settings))
+                upload_name = f'{filename[:-5]}_V{prior+1}.pptx' if prior else filename
+                info = _upload(token, folder, file_id, upload_name, deck)
+            state['link'] = _verified_link(info, folder, file_id)
+            if 'published' not in state:
+                state.update(version=1 + sum(r['filename'] == filename for r in history(db, settings)),
+                             published=datetime.now(timezone.utc).strftime('%d %B %Y %H:%M UTC'),
+                             publisher=actor, filename=filename, month=month, station=station)
+            elif not historical and not state.get('filename'):
+                state.update(filename=filename, month=month, station=station, legacy=True)
+            month, station = state['month'], state['station']
             stage = 'Drive sharing'
+            previous = {e['email']: e['status'] for e in state.get('events', [])}
+            for email in sorted(recipients):
+                if previous.get(email) not in ('Shared', 'Existing access', 'Verified'):
+                    _record(state, email, 'Pending', actor)
+            save()
             existing = _private_access(token, file_id)
-            pending = sorted(recipients - existing)
-            if not pending:
-                return dict(message='Already published. All recipients have access. No email sent.',
-                            link=state['link']), 200
             scope = f'\nStation: {station}' if station else ''
             body = (f'The latest {TITLE} presentation has been published.\n\n'
                     f"Reporting Month: {month}{scope}\nPublished On: {state['published']}\n\n"
                     f"Google Drive Link:\n{state['link']}\n\nThis is an automated notification.")
-            # Drive sends its own invitation with the custom message on each new grant.
-            # Recheck live permissions on retry, including after an ambiguous network failure.
             query = urlencode(dict(sendNotificationEmail='true', supportsAllDrives='true', emailMessage=body))
-            failed = 0
-            for address in pending:
+            failed = invited = 0
+            for address in sorted(recipients):
+                if address in existing:
+                    if previous.get(address) not in ('Shared', 'Existing access', 'Verified'):
+                        _record(state, address, 'Existing access', actor)
+                    continue
                 try:
-                    _request(f'{DRIVE}/{file_id}/permissions?{query}', token,
-                             dict(type='user', role='reader', emailAddress=address))
+                    grant = _request(f'{DRIVE}/{file_id}/permissions?{query}', token,
+                                     dict(type='user', role='reader', emailAddress=address))
+                    if not grant.get('id'):
+                        raise ValueError('Missing permission confirmation')
+                    _record(state, address, 'Shared', actor)
+                    invited += 1
+                except HTTPError as error:
+                    _record(state, address, 'Failed' if 400 <= error.code < 500 else 'Unconfirmed', actor)
+                    failed += 1
                 except (OSError, ValueError):
+                    _record(state, address, 'Unconfirmed', actor)
                     failed += 1
                 save()
             if failed:
-                return dict(message=f'Uploaded. Sharing unconfirmed for {failed} recipient(s). '
-                            'Check the addresses and retry to share with missing recipients.',
-                            link=state['link'], partial=True), 200
-            return dict(message=f'Published. Drive accepted {len(pending)} new sharing invitation(s).',
-                        link=state['link']), 200
+                message = f'Unconfirmed shares: {failed}. Check the addresses and retry.'
+            elif invited:
+                message = 'Drive accepted the invitation.' if invited == 1 else f'Drive accepted {invited} invitations.'
+            else:
+                message = 'Already published. All selected recipients have access. No email sent.'
+            return dict(message=message, link=state['link'], key=key, partial=bool(failed)), 200
         except (OSError, KeyError, ValueError, PublishError) as error:
-            reason = str(error) if isinstance(error, PublishError) else f'{stage} failed. Check server settings and retry.'
+            reason = str(error) if isinstance(error, PublishError) else f'{stage} failed. Check settings and retry.'
             if state.get('link'):
-                return dict(message='Uploaded. ' + reason, link=state['link'], partial=True), 200
+                return dict(message=reason, key=key, link=state['link'], partial=True), 200
             return dict(message=reason), 502
         finally:
             save(release=True)

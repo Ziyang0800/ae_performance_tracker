@@ -30,6 +30,7 @@ from collections import Counter
 from datetime import date, datetime
 from parser import ingest_attendance, ingest_calibrations, find_attendance_header_and_period, ingest_rejections
 from monthly_layout import lab_pi_target
+import slide_publish
 from pptx_generator import generate_monthly_deck, generate_quarterly_deck
 from display_settings import show_working_hours
 import openpyxl
@@ -1849,14 +1850,70 @@ def export_pptx():
                      mimetype="application/vnd.openxmlformats-officedocument.presentationml.presentation")
 
 
+@app.get("/api/publications")
+def publications():
+    if g.access_user['role'] != 'owner':
+        abort(403)
+    with slide_publish.store(app.instance_path) as db:
+        try:
+            settings = slide_publish._settings()
+        except (OSError, ValueError, AttributeError):
+            return jsonify(message='Check the private Drive settings on the server.'), 503
+        return jsonify(reports=slide_publish.history(db, settings, migrate=True),
+                       recipients=[r for r in slide_publish.contacts(db) if r['enabled']])
+
+
+@app.post("/api/publications/preview")
+def publication_preview():
+    if g.access_user['role'] != 'owner':
+        abort(403)
+    station = request.form.get('station', '')
+    period = request.form.get('period', '')
+    folder = slide_publish._settings()['DRIVE_FOLDER_ID'].strip()
+
+    def fingerprint():
+        stream, filename, when = _monthly_slides(period, station)
+        return dict(key=slide_publish._report_key(folder, filename, station, stream.getvalue()),
+                    filename=filename, month=when.strftime('%B %Y'))
+
+    with closing(get_db()) as reader:
+        return jsonify(report_cache.calculate(reader, ('slides', period, station, folder), fingerprint))
+
+
+@app.get("/api/publications/progress")
+def publication_progress():
+    if g.access_user['role'] != 'owner':
+        abort(403)
+    with slide_publish.store(app.instance_path) as db:
+        row = db.execute('SELECT state FROM reports WHERE key=? AND busy_until>?',
+                         (request.args.get('key', ''), datetime.now().timestamp())).fetchone()
+        return jsonify(stage=json.loads(row['state']).get('stage') if row else None)
+
+
+@app.post("/api/publications/verify")
+def verify_publication():
+    if g.access_user['role'] != 'owner':
+        abort(403)
+    return slide_publish.verify_access(app.instance_path, request.form.get('key', ''), g.access_user['username'])
+
+
 @app.post("/api/publish_slides")
 def publish_slides():
     if g.access_user['role'] != 'owner':
         abort(403)
-    from slide_publish import publish
     station = request.form.get('station', '')
     stream, filename, when = _monthly_slides(request.form.get('period', ''), station)
-    return publish(app.instance_path, stream.getvalue(), filename, when.strftime('%B %Y'), station)
+    return slide_publish.publish(app.instance_path, actor=g.access_user['username'],
+                                 emails=request.form.getlist('recipient'), expected=request.form.get('expected'),
+                                 deck=stream.getvalue(), filename=filename, month=when.strftime('%B %Y'), station=station)
+
+
+@app.post("/api/publications/share")
+def share_publication():
+    if g.access_user['role'] != 'owner':
+        abort(403)
+    return slide_publish.publish(app.instance_path, actor=g.access_user['username'],
+                                 emails=request.form.getlist('recipient'), key=request.form.get('key', ''))
 
 
 @app.route("/history", strict_slashes=False)

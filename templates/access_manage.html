@@ -3,8 +3,15 @@
 <div class="report-page-heading">
     <div class="page-eyebrow">Workspace / Owner controls</div>
     <h1>Users &amp; access</h1>
-    <p>Only the Owner can edit data and manage access. Managers can view reports, export files and run TAT simulations.</p>
+    <p>Only the Owner can edit data and manage access. Managers can view reports, export Excel files and run TAT simulations.</p>
 </div>
+<nav class="nav nav-tabs mb-3" aria-label="Access settings">
+    <a class="nav-link {{ 'active' if recipients is undefined }}" href="{{ url_for('access_manage') }}">User accounts</a>
+    <a class="nav-link {{ 'active' if recipients is defined }}" href="{{ url_for('access_manage', view='publishing') }}">Publishing</a>
+</nav>
+{% if recipients is defined %}
+{% include 'publication_recipients.html' %}
+{% else %}
 {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
 {% if reset_link %}
 <div class="alert alert-success" role="status">
@@ -16,7 +23,8 @@
 <details class="card p-3 mb-3"><summary class="fw-semibold">Compare permissions</summary>
 <table class="table table-sm mb-0 mt-2"><thead><tr><th>Permission</th><th>Owner</th><th>Manager</th></tr></thead>
 <tbody><tr><td>View reports, profiles and saved TAT adjustments</td><td>Yes</td><td>Yes</td></tr>
-<tr><td>Export reports and simulate TAT</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Export Excel and simulate TAT</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Export PowerPoint, publish and manage recipients</td><td>Yes</td><td>No</td></tr>
 <tr><td>Import, edit data or save adjustments</td><td>Yes</td><td>No</td></tr>
 <tr><td>Review data issues and activity history</td><td>Yes</td><td>Summary status only</td></tr>
 <tr><td>Manage access and global settings</td><td>Yes</td><td>No</td></tr></tbody></table></details>
@@ -113,4 +121,5 @@
     window.addEventListener('pageshow', showActions);
     showActions();
 </script>
+{% endif %}
 {% endblock %}
