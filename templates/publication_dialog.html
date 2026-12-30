@@ -1,9 +1,14 @@
 <dialog id="publication" aria-labelledby="pubTitle" class="border-0 rounded-4 shadow p-0"
+        {% if publication_quarter %}
+        data-quarter="{{ publication_quarter }}" data-month="{{ publication_quarter.replace("'", "") }}"
+        data-coverage="{{ comparison.months|length }} of 3 months available"
+        {% else %}
         data-period="{{ selected_period }}" data-month="{{ report_period }}" data-station="{{ selected_station }}"
+        {% endif %}
         data-progress="{{ url_for('publication_progress') }}" data-verify="{{ url_for('verify_publication') }}" data-list="{{ url_for('publications') }}" data-preview="{{ url_for('publication_preview') }}"
         data-publish="{{ url_for('publish_slides') }}" data-share="{{ url_for('share_publication') }}">
     <header class="d-flex align-items-center justify-content-between px-4 py-3 border-bottom">
-        <div><div class="eyebrow text-primary">Google Drive</div><h2 class="h5 mb-0 mt-1 fw-bold" id="pubTitle">Publish monthly report</h2></div>
+        <div><div class="eyebrow text-primary">Google Drive</div><h2 class="h5 mb-0 mt-1 fw-bold" id="pubTitle">Publish report</h2></div>
         <button type="button" class="btn-close" aria-label="Close" data-close></button>
     </header>
     <div class="p-4">
@@ -59,4 +64,4 @@
     @keyframes pubReveal {from {opacity:0;transform:translateY(7px)}}
 }
 </style>
-<script defer src="{{ url_for('static', filename='publication.js', v='archive-1') }}"></script>
+<script defer src="{{ url_for('static', filename='publication.js', v='quarter-1') }}"></script>

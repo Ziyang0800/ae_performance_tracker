@@ -32,7 +32,18 @@
         <tr data-period="{{ row.period }}" data-state="{{ row.status }}">
             <td><input type="checkbox" class="form-check-input" disabled aria-label="{{ row.label }}"></td>
             <td class="fw-semibold">{{ row.label }}</td>
-            <td><span class="badge text-bg-secondary">{{ row.status }}</span></td>
+            <td><span class="badge text-bg-secondary">{{ row.status }}</span>
+                {% if row.report and row.report.recipients %}
+                    {% set statuses = row.report.recipients | map(attribute='status') | list %}
+                    {% if 'No direct access' in statuses %}
+                    <small class="text-danger">Check access</small>
+                    {% elif row.status == 'Published' and 'Verified manually' in statuses %}
+                    <small class="text-success" title="Drive permissions managed by the owner">Verified manually</small>
+                    {% elif statuses | unique | list == ['Verified'] %}
+                    <small class="text-success">Verified by Drive</small>
+                    {% endif %}
+                {% endif %}
+            </td>
             <td class="small">
             {% if row.report %}<a href="{{ row.report.link }}" target="_blank" rel="noopener noreferrer">Open in Drive ↗</a>
             {% if row.status=='Check sharing' %}<button class="btn btn-link btn-sm" data-retry='{{ row.report.recipients | selectattr("status","in",["Pending","Unconfirmed","Failed"]) | map(attribute="email") | list | tojson }}'>Retry silently</button>{% endif %}

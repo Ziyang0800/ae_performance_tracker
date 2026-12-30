@@ -3,7 +3,9 @@
     const dialog = el('publication'), cfg = dialog.dataset;
     const status = el('publicationStatus'), publish = el('publishSlides');
     const submit = el('pubSubmit'), retry = el('pubRetry');
-    const scope = {period: cfg.period, station: cfg.station};
+    const quarterly = Boolean(cfg.quarter);
+    const publishTitle = quarterly ? 'Publish quarterly report' : 'Publish monthly report';
+    const scope = quarterly ? {quarter: cfg.quarter} : {period: cfg.period, station: cfg.station};
     let reports = [], contacts = [], current = null, preview = null, active = null;
     let busy = false, ready = false;
     const failed = row => ['Failed', 'Pending', 'Unconfirmed', 'No direct access'].includes(row.status);
@@ -54,7 +56,7 @@
 
     async function refresh() {
         const result = await request(cfg.list);
-        reports = result.reports;
+        reports = result.reports.filter(report => Boolean(report.quarterly) === quarterly);
         contacts = result.recipients;
     }
 
@@ -62,7 +64,7 @@
         el('pubTitle').textContent = title;
         dialog.classList.toggle('wide', wide);
         el('pubBack').hidden = wide;
-        el('pubArchive').hidden = !wide;
+        el('pubArchive').hidden = quarterly || !wide;
         el('pubDetails').hidden = true;
         el('pubList').hidden = !wide;
         submit.hidden = retry.hidden = true;
@@ -81,7 +83,7 @@
 
     function list() {
         if (busy) return;
-        show('Publication history', true);
+        show(quarterly ? 'Quarterly publication history' : 'Publication history', true);
         const box = el('pubList');
         box.replaceChildren();
         if (!reports.length) {
@@ -132,12 +134,13 @@
     function detail(report, result = null) {
         active = report;
         const version = report?.version || reports.filter(r => r.filename === preview?.filename).length + 1;
-        show(report ? 'Published report' : 'Publish monthly report');
+        show(report ? 'Published report' : publishTitle);
         el('pubDetails').hidden = false;
         el('pubScope').textContent = report ? describe(report) : describe({...scope, month: cfg.month, version});
         el('pubBy').textContent = report ? report.published + ' · ' + report.publisher : 'PowerPoint · Restricted access';
         el('pubLinks').hidden = !report;
         el('pubCopy').textContent = 'Copy link';
+        if (quarterly && !report) el('pubBy').textContent = preview.destination + ' \u00b7 ' + cfg.coverage + ' \u00b7 Restricted access';
         if (report) el('pubOpen').href = report.link;
         renderLog(report);
         const people = el('pubPeople');
@@ -172,7 +175,7 @@
     async function openPublish() {
         if (busy) return;
         if (current) return detail(current);
-        show('Publish monthly report');
+        show(publishTitle);
         notice('Preparing the report preview…', 'info', true);
         try {
             if (!preview) preview = await request(cfg.preview, scope);
@@ -238,7 +241,7 @@
     retry.onclick = () => send(true);
     el('pubBack').onclick = list;
     el('publicationHistory').onclick = async () => {
-        show('Publication history', true);
+        show(quarterly ? 'Quarterly publication history' : 'Publication history', true);
         el('pubList').replaceChildren();
         notice('Checking publication history…', 'info', true);
         try { await refresh(); if (dialog.open) list(); }

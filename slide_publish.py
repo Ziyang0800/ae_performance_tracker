@@ -1,4 +1,4 @@
-"""Private monthly PowerPoint publishing. Read credentials from the environment or private home directory."""
+"""Private monthly and quarterly PowerPoint publishing. Read credentials from the environment or private home directory."""
 import hashlib
 import io
 import json
@@ -88,10 +88,17 @@ def _restricted_folder(token, folder):
         raise PublishError('The archive requires private folders with only the owner having access.')
 
 
-def _month_folder(token, root, month, *, create=True):
-    when = datetime.strptime(month, '%B %Y')
+def folder_names(period):
+    quarter = re.fullmatch(r'Q([1-4]) FY([0-9]{2})', period)
+    if quarter:
+        return 'Quarterly Reports', 'FY20' + quarter[2], 'Q' + quarter[1]
+    when = datetime.strptime(period, '%B %Y')
+    return when.strftime('%Y'), when.strftime('%m - %B')
+
+
+def _report_folder(token, root, month, *, create=True):
     parent = root
-    for name in (when.strftime('%Y'), when.strftime('%m - %B')):
+    for name in folder_names(month):
         query = urlencode(dict(q=f"'{parent}' in parents and name='{name}' and trashed=false and mimeType='{FOLDER}'",
                                fields='nextPageToken,incompleteSearch,files(id)', pageSize=2))
         page = _request(f'{DRIVE}?{query}', token)
@@ -110,7 +117,7 @@ def _month_folder(token, root, month, *, create=True):
 def _parent(token, root, info, month):
     if info['parents'] == [root]:
         return root
-    return _month_folder(token, root, month, create=False)
+    return _report_folder(token, root, month, create=False)
 
 
 def organize(instance, key):
@@ -130,7 +137,7 @@ def organize(instance, key):
         url = f'{DRIVE}/{file_id}?fields={fields}'
         before = _request(url, token)
         _restricted_folder(token, root)
-        target = _month_folder(token, root, state['month'])
+        target = _report_folder(token, root, state['month'])
         if before['parents'] == [target]:
             _verified_link(before, target, file_id)
             return 'Organized'
@@ -257,7 +264,7 @@ def _acknowledge_archive(db):
     seen = set()
     for report in history(db, {}):
         month = report['month']
-        if report['station'] or not report['filename'] or month in seen:
+        if report['quarterly'] or report['station'] or not report['filename'] or month in seen:
             continue
         seen.add(month)
         period = datetime.strptime(month, '%B %Y')
@@ -317,6 +324,7 @@ def history(db, settings, *, migrate=False):
         events = state.get('events', [])
         latest = {event['email']: event for event in events}
         records.append(dict(key=row['key'], link=state['link'], filename=filename,
+                            quarterly=state.get('month', '').startswith('Q'),
                             published=published.astimezone(MYT).strftime('%d %b %Y, %H:%M MYT'),
                             publisher=state.get('publisher', 'Not recorded'), version=counts[filename] if filename else None,
                             station=state.get('station', ''), month=state.get('month', 'Previous publication'),
@@ -440,7 +448,7 @@ def publish(instance, *, actor, emails, deck=None, filename=None, month=None, st
                 save()
                 prior = sum(r['filename'] == filename for r in history(db, settings))
                 upload_name = f'{filename[:-5]}_V{prior+1}.pptx' if prior else filename
-                target = _month_folder(token, folder, month)
+                target = _report_folder(token, folder, month)
                 info = _upload(token, target, file_id, upload_name, deck)
             else:
                 target = _parent(token, folder, info, state.get('month', month))
@@ -460,8 +468,9 @@ def publish(instance, *, actor, emails, deck=None, filename=None, month=None, st
             save()
             existing = _private_access(token, file_id)
             scope = f'\nStation: {station}' if station else ''
+            period_type = 'Quarter' if month.startswith('Q') else 'Month'
             body = (f'The latest {TITLE} presentation has been published.\n\n'
-                    f"Reporting Month: {month}{scope}\nPublished On: {state['published']}\n\n"
+                    f"Reporting {period_type}: {month}{scope}\nPublished On: {state['published']}\n\n"
                     f"Google Drive Link:\n{state['link']}\n\nThis is an automated notification.")
             silent = silent or state.get('archive', False)
             query = ('sendNotificationEmail=false&supportsAllDrives=true' if silent else

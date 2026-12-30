@@ -3,7 +3,8 @@
 ## Current state
 - Main deploys via signed webhook. Check git log -1, remote main, latest signed delivery and the authenticated site. See docs/DEPLOYMENT.md.
 - Analytics shows Keysight fiscal spans (Nov-Jan, Feb-Apr, May-Jul, Aug-Oct). FY ends in October. Quarterly slides share the monthly charcoal palette.
-- Nine focused checks passed, 56 KPI and incentive comparisons unchanged. PowerPoint rendered 17 quarterly sample slides, 18 tables and 12 series unchanged. Use isolated databases for tests.
+- Owner quarterly publishing in Analytics uses Quarterly Reports / FY2027 / Q1 under the same restricted Drive root. History is separate from monthly publishing. Five focused checks passed with mocked Drive, including duplicate suppression and role checks.
+- Previous reporting checks passed, 56 KPI and incentive comparisons unchanged. PowerPoint rendered 17 quarterly sample slides, 18 tables and 12 series unchanged. Use isolated databases for tests.
 - A03, A04, A05 and incentive approval history remain deferred.
 
 ## Archive progress

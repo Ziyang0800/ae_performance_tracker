@@ -1797,34 +1797,42 @@ def export_quarterly_pptx():
             "info")
         return redirect(url_for("analytics", quarter=req_quarter))
 
-    conn = get_reporting_db()
-    periods_db = conn.execute(
-        "SELECT DISTINCT cal_year as yr, cal_month as mo FROM main.calibrations WHERE cal_year IS NOT NULL AND cal_month IS NOT NULL ORDER BY yr ASC, mo ASC").fetchall()
-    if not periods_db:
-        conn.close()
+    result = _quarterly_slides(req_quarter)
+    if not result:
         flash("No calibration data available to export.", "warning")
         return redirect(url_for("analytics"))
-
-    fiscal_quarters_map = {}
-    for r in periods_db:
-        cal_y, m = int(r["yr"]), int(r["mo"])
-        q_label, fiscal_yr, _ = get_keysight_fiscal_info(cal_y, m)
-        q_key = f"{q_label} FY'{str(fiscal_yr)[-2:]}"
-        fiscal_quarters_map[q_key] = True
-
-    selected_quarter = req_quarter if req_quarter and req_quarter in fiscal_quarters_map else \
-    list(fiscal_quarters_map.keys())[-1]
-
-    ppt_stream = generate_quarterly_deck(conn, selected_quarter, calculate_quarterly_engine)
-    conn.close()
-
-    clean_q = re.sub(r'[^a-zA-Z0-9_]', '_', selected_quarter)
+    ppt_stream, filename, _ = result
     return send_file(
         ppt_stream,
         as_attachment=True,
-        download_name=f"Quarterly_Report_Slides_{clean_q}.pptx",
+        download_name=filename,
         mimetype="application/vnd.openxmlformats-officedocument.presentationml.presentation"
     )
+
+
+def _quarterly_slides(quarter, *, publishing=False):
+    with closing(get_reporting_db()) as conn:
+        rows = conn.execute("""SELECT DISTINCT cal_year, cal_month FROM main.calibrations
+            WHERE cal_year IS NOT NULL AND cal_month IS NOT NULL ORDER BY cal_year, cal_month""")
+        available = {get_keysight_fiscal_info(int(y), int(m))[2]: None for y, m in rows}
+        if quarter not in available:
+            if publishing:
+                abort(400, "Choose an available fiscal quarter.")
+            if not available:
+                return None
+            quarter = next(reversed(available))
+        stream = generate_quarterly_deck(conn, quarter, calculate_quarterly_engine)
+    clean_q = re.sub(r'[^a-zA-Z0-9_]', '_', quarter)
+    return stream, f"Quarterly_Report_Slides_{clean_q}.pptx", quarter.replace("'", "")
+
+
+def _publication_slides(period, station, quarter):
+    if quarter is not None:
+        if station or period:
+            abort(400, "Quarterly reports cover all stations.")
+        return _quarterly_slides(quarter, publishing=True)
+    stream, filename, when = _monthly_slides(period, station)
+    return stream, filename, when.strftime('%B %Y')
 
 
 def _monthly_slides(period, station):
@@ -1870,15 +1878,16 @@ def publication_preview():
         abort(403)
     station = request.form.get('station', '')
     period = request.form.get('period', '')
+    quarter = request.form.get('quarter')
     folder = slide_publish._settings()['DRIVE_FOLDER_ID'].strip()
 
     def fingerprint():
-        stream, filename, when = _monthly_slides(period, station)
+        stream, filename, label = _publication_slides(period, station, quarter)
         return dict(key=slide_publish._report_key(folder, filename, station, stream.getvalue()),
-                    filename=filename, month=when.strftime('%B %Y'))
+                    filename=filename, month=label, destination=' / '.join(slide_publish.folder_names(label)))
 
     with closing(get_db()) as reader:
-        return jsonify(report_cache.calculate(reader, ('slides', period, station, folder), fingerprint))
+        return jsonify(report_cache.calculate(reader, ('slides', period, station, folder, quarter), fingerprint))
 
 
 @app.get("/api/publications/progress")
@@ -1903,10 +1912,13 @@ def publish_slides():
     if g.access_user['role'] != 'owner':
         abort(403)
     station = request.form.get('station', '')
-    stream, filename, when = _monthly_slides(request.form.get('period', ''), station)
+    quarter = request.form.get('quarter')
+    if quarter is not None and not request.form.get('expected'):
+        abort(400, "Preview the quarter before publishing.")
+    stream, filename, label = _publication_slides(request.form.get('period', ''), station, quarter)
     return slide_publish.publish(app.instance_path, actor=g.access_user['username'],
                                  emails=request.form.getlist('recipient'), expected=request.form.get('expected'),
-                                 deck=stream.getvalue(), filename=filename, month=when.strftime('%B %Y'), station=station)
+                                 deck=stream.getvalue(), filename=filename, month=label, station=station)
 
 
 @app.post("/api/publications/share")

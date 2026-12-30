@@ -85,6 +85,8 @@
                 </option>
                 {% endfor %}
             </select>
+        {% set publish_quarter = can_edit and selected_quarter and not selected_quarter.startswith('FULL_FY_') %}
+        {% if publish_quarter %}<button type="button" id="publicationStatus" class="btn btn-sm btn-light" hidden></button>{% endif %}
         {% call export_menu() %}
             <a href="{{ url_for('export_quarterly_data', quarter=selected_quarter) }}" class="dropdown-item" title="Download Excel audit file">
                 {{ icon('download') }} Excel (.xlsx)
@@ -99,12 +101,19 @@
             <a href="{{ url_for('export_quarterly_pptx', quarter=selected_quarter) }}" class="dropdown-item" title="Download executive PowerPoint slides">
                 {{ icon('download') }} Export Slides (.pptx)
             </a>
+            <button type="button" class="dropdown-item" id="publishSlides">Export &amp; Publish Slides</button>
             {% endif %}
+            <button type="button" class="dropdown-item" id="publicationHistory">Quarterly Publication History</button>
             {% endif %}
         {% endcall %}
         </div>
     </div>
 
+{% if can_edit %}
+    {% with publication_quarter=selected_quarter %}
+        {% include 'publication_dialog.html' %}
+    {% endwith %}
+{% endif %}
 <nav class="report-links" aria-label="Analytics sections">
     <a data-open-panel="overview" href="#overview">Period overview</a>
     <a data-open-panel="segments" href="#segments">Segment comparison</a>

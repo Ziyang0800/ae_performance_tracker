@@ -50,7 +50,8 @@ def register(app, get_db, monthly_context, checks, slides):
         try:
             settings = drive._settings()
             with drive.store(app.instance_path) as db:
-                records = drive.history(db, settings, migrate=request.method == 'GET')
+                records = [r for r in drive.history(db, settings, migrate=request.method == 'GET')
+                           if not r['quarterly']]
                 contacts = [c for c in drive.contacts(db) if c['enabled']]
             periods = _periods()
             if request.method == 'GET':

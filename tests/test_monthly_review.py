@@ -261,6 +261,68 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
         self.assertIn('≥3.7', cells)
         self.assertNotIn('Old heading', cells)
 
+    def test_quarterly_publication(self):
+        import os
+        from urllib.parse import parse_qs, urlsplit
+        import slide_publish as drive
+
+        env = {f'GOOGLE_{k}': 'mock' for k in ('CLIENT_ID', 'CLIENT_SECRET', 'REFRESH_TOKEN')}
+        env.update(DRIVE_FOLDER_ID='root', SLIDE_RECIPIENTS='viewer@example.test')
+        folders, emails, uploads, grants = {}, [], [], []
+        file = dict(id='file', webViewLink='https://drive.google.com/file/d/file/view',
+                    parents=['level3'], trashed=False, mimeType=drive.PPTX)
+
+        def api(url, token=None, data=None, content_type=None):
+            if url.endswith('/token'):
+                return {'access_token': 'fake'}
+            if 'generateIds' in url:
+                return {'ids': ['file']}
+            if '/upload/' in url:
+                self.assertIn(b'level3', data)
+                self.assertIn(b'Quarterly_Report_Slides_Q1_FY_27.pptx', data)
+                uploads.append(data)
+                return file
+            if '/permissions?' in url:
+                if '/file/' not in url:
+                    return {'permissions': [{'role': 'owner'}]}
+                if data:
+                    emails.append(parse_qs(urlsplit(url).query)['emailMessage'][0])
+                    grants.append(data)
+                    return {'id': 'grant'}
+                return {'permissions': grants}
+            if '/file?' in url:
+                return file
+            if data:
+                folders[data['name']] = ('level' + str(len(folders)+1), data['parents'][0])
+                return {'id': folders[data['name']][0]}
+            q = parse_qs(urlsplit(url).query)['q'][0]
+            return {'files': [{'id': fid} for name, (fid, parent) in folders.items()
+                              if f"name='{name}'" in q and f"'{parent}' in parents" in q]}
+
+        with patch.dict(os.environ, env), patch.object(self.web.app, 'instance_path', self.tmp.name), patch.object(drive, '_request', side_effect=api):
+            form = dict(quarter="Q1 FY'27")
+            self.assertIn('id="publishSlides"', self.client.get('/analytics', query_string=form).text)
+            self.assertNotIn('id="publishSlides"', self.client.get('/analytics?quarter=FULL_FY_2027').text)
+            for bad in ('FULL_FY_2027', "Q2 FY'99", ''):
+                self.assertEqual(self.client.post('/api/publications/preview', data=dict(quarter=bad)).status_code, 400)
+            preview = self.client.post('/api/publications/preview', data=form).json
+            self.assertEqual(preview['destination'], 'Quarterly Reports / FY2027 / Q1')
+            form.update(expected=preview['key'], recipient='viewer@example.test')
+            for _ in range(2):
+                response = self.client.post('/api/publish_slides', data=form)
+                self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(list(folders), ['Quarterly Reports', 'FY2027', 'Q1'])
+            self.assertEqual([v[1] for v in folders.values()], ['root', 'level1', 'level2'])
+            self.assertEqual((len(uploads), len(emails)), (1, 1))
+            self.assertIn('Reporting Quarter: Q1 FY27', emails[0])
+            self.assertTrue(self.client.get('/api/publications').json['reports'][0]['quarterly'])
+            self.assertIn('Organize 0 published files', self.client.get('/publications/archive').text)
+            self.assertEqual(self.client.post('/api/publications/verify', data={'key': preview['key']}).status_code, 200)
+            with self.connection() as db:
+                db.execute("UPDATE access_users SET role='manager' WHERE username='test.owner'")
+            for route in ('/api/publications/preview', '/api/publish_slides'):
+                self.assertEqual(self.client.post(route, data=form).status_code, 403)
+
     def test_publish_slides_permissions_and_retry(self):
         import os
         from urllib.error import HTTPError
@@ -429,6 +491,8 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
                 db.execute('INSERT INTO reports VALUES (?, ?, 0)', (key, json.dumps(dict(state, **changes))))
         with drive.store(self.tmp.name) as db, db:
             rows = {r['key']: json.loads(r['state']) for r in db.execute('SELECT * FROM reports')}
+            with patch.object(self.web.app, 'instance_path', self.tmp.name):
+                self.assertIn('Verified manually', self.client.get('/publications/archive').text)
             self.assertEqual(rows['batch']['events'].pop()['status'], 'Verified manually')
             self.assertEqual(rows['batch'], dict(state, version=2))
             self.assertEqual([e['status'] for e in rows['extra']['events'][2:]], ['Verified manually'] * 2)
