@@ -418,18 +418,21 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
         import json
         import slide_publish as drive
         event = dict(email='viewer@example.test', status='Unconfirmed')
-        state = dict(month='November 2024', archive=True, link='unchanged', version=1,
+        state = dict(month='November 2024', archive=True, filename='report.pptx', link='unchanged', version=1,
                      published='30 December 2026 12:00 UTC', events=[event])
         with drive.store(self.tmp.name) as db, db:
-            db.execute("DELETE FROM migrations WHERE name='archive-through-202610'")
-            for key, changes in [('batch', {}), ('normal', dict(archive=False)),
-                                 ('later', dict(version=2)), ('outside', dict(month='November 2026'))]:
+            db.execute("DELETE FROM migrations WHERE name='archive-owner-202610'")
+            for key, changes in [('older', {}), ('batch', dict(version=2)), ('station', dict(station='SA')),
+                                 ('outside', dict(month='November 2026')),
+                                 ('extra', dict(month='December 2024', archive=False,
+                                                events=[event, dict(event, email='second@example.test')]))]:
                 db.execute('INSERT INTO reports VALUES (?, ?, 0)', (key, json.dumps(dict(state, **changes))))
         with drive.store(self.tmp.name) as db, db:
             rows = {r['key']: json.loads(r['state']) for r in db.execute('SELECT * FROM reports')}
             self.assertEqual(rows['batch']['events'].pop()['status'], 'Verified manually')
-            self.assertEqual(rows['batch'], state)
-            for key in ('normal', 'later', 'outside'):
+            self.assertEqual(rows['batch'], dict(state, version=2))
+            self.assertEqual([e['status'] for e in rows['extra']['events'][2:]], ['Verified manually'] * 2)
+            for key in ('station', 'older', 'outside'):
                 self.assertEqual(rows[key]['events'], [event])
             db.execute("UPDATE reports SET state=? WHERE key='batch'", (json.dumps(state),))
         with drive.store(self.tmp.name) as db:

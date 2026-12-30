@@ -192,7 +192,7 @@ def store(instance):
                             db.execute('INSERT OR IGNORE INTO recipients(name,email,enabled,selected) VALUES(?,?,1,1)',
                                        (name, email))
                     db.execute("INSERT OR IGNORE INTO migrations VALUES ('recipients')")
-            if not db.execute("SELECT 1 FROM migrations WHERE name='archive-through-202610'").fetchone():
+            if not db.execute("SELECT 1 FROM migrations WHERE name='archive-owner-202610'").fetchone():
                 _acknowledge_archive(db)
         yield db
 
@@ -251,21 +251,26 @@ def _record(state, email, status, actor):
 
 
 def _acknowledge_archive(db):
-    """Owner handles Drive permissions for this original silent batch only."""
-    if not db.execute("INSERT OR IGNORE INTO migrations VALUES ('archive-through-202610')").rowcount:
+    """Acknowledge the displayed historical reports once, preserving every earlier event."""
+    if not db.execute("INSERT OR IGNORE INTO migrations VALUES ('archive-owner-202610')").rowcount:
         return
-    for row in db.execute('SELECT key,state FROM reports WHERE busy_until <= ?', (time.time(),)).fetchall():
-        state = json.loads(row['state'])
-        if not (state.get('archive') and state.get('link') and not state.get('station')
-                and state.get('version') == 1 and state.get('month')):
+    seen = set()
+    for report in history(db, {}):
+        month = report['month']
+        if report['station'] or not report['filename'] or month in seen:
             continue
-        period = datetime.strptime(state['month'], '%B %Y')
+        seen.add(month)
+        period = datetime.strptime(month, '%B %Y')
         if not datetime(2024, 11, 1) <= period < datetime(2026, 11, 1):
             continue
-        latest = {e['email']: e['status'] for e in state.get('events', [])}
-        if len(latest) == 1 and next(iter(latest.values())) in ('Failed', 'Unconfirmed', 'Pending'):
-            _record(state, next(iter(latest)), 'Verified manually', 'Owner acknowledgement')
-            db.execute('UPDATE reports SET state=? WHERE key=?', (json.dumps(state), row['key']))
+        pending = [e['email'] for e in report['recipients'] if e['status'] in ('Failed', 'Unconfirmed', 'Pending')]
+        if not pending:
+            continue
+        key = report['key']
+        state = json.loads(db.execute('SELECT state FROM reports WHERE key=?', (key,)).fetchone()[0])
+        for email in pending:
+            _record(state, email, 'Verified manually', 'Owner acknowledgement')
+        db.execute('UPDATE reports SET state=? WHERE key=?', (json.dumps(state), key))
 
 
 def _import_previous(db, rows, settings):
