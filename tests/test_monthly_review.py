@@ -294,7 +294,8 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
                     self.assertIn(file['webViewLink'], message)
                     if data['emailAddress'] == 'second@example.test' and 'mail' in failures:
                         failures.remove('mail')
-                        raise HTTPError(url, 403, 'sharing failed', {}, None)
+                        raise HTTPError(url, 403, 'sharing failed', {}, io.BytesIO(
+                            b'{"error":{"errors":[{"reason":"invalidSharingRequest"}],"message":"A notification is required for second@example.test"}}'))
                     self.assertEqual(data['role'], 'reader')
                     shared.append(data)
                     return {'id': 'confirmed'}
@@ -324,7 +325,10 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
             key = self.client.post('/api/publications/preview', data={'period': '2026-11'}).json['key']
             self.assertEqual(publish().status_code, 502)
             self.assertFalse(any('sendNotificationEmail' in url for url in calls))
-            self.assertTrue(publish().json['partial'])
+            problem = publish().json
+            self.assertTrue(problem['partial'])
+            self.assertIn('requires an invitation', problem['message'])
+            self.assertNotIn('second@example.test', problem['message'])
             report = self.client.get('/api/publications').json['reports'][0]
             self.assertEqual(report['version'], 1)
             self.assertEqual(report['publisher'], 'test.owner')

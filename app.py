@@ -2912,7 +2912,23 @@ def github_deploy():
     repo_dir = os.path.dirname(os.path.abspath(__file__))
     try:
         subprocess.run(["git", "-C", repo_dir, "pull", "--ff-only", "origin", "main"],
-                       check=True, timeout=45, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+                       check=True, timeout=45, capture_output=True, text=True,
+                       env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except subprocess.CalledProcessError as exc:
+        # Keep remote URLs and credentials out of the GitHub delivery response.
+        problem = (exc.stderr or "").lower()
+        for label, hints in (
+            ("Local edits", ("would be overwritten", "unstaged changes")),
+            ("Remote authentication", ("authentication failed", "could not read username", "repository not found")),
+            ("Network access", ("resolve host", "proxy", "unable to access", "connection timed out")),
+            ("Storage", ("no space", "quota exceeded")),
+            ("Git lock", ("cannot lock", "index.lock")),
+            ("Diverged checkout", ("not possible to fast-forward",)),
+            ("Checkout permissions", ("permission denied", "dubious ownership")),
+        ):
+            if any(hint in problem for hint in hints):
+                return f"Git fast-forward failed. {label}.", 500
+        return f"Git fast-forward failed with exit {exc.returncode}.", 500
     except (OSError, subprocess.SubprocessError):
         return "Git fast-forward failed. Check the server checkout.", 500
 

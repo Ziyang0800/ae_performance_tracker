@@ -328,6 +328,27 @@ def verify_access(instance, key, actor):
                     message='Drive permissions checked. No invitations sent.'), 200
 
 
+def _sharing_error(error):
+    # Do not expose Google's raw response, recipient addresses or request URL.
+    try:
+        payload = json.loads(error.read(16384))['error']
+        reason = payload['errors'][0]['reason']
+        message = payload.get('message', '').lower()
+    except (ValueError, KeyError, TypeError, IndexError, OSError, AttributeError):
+        reason = message = ''
+    if 'google account' in message or 'non-google' in message:
+        return 'Drive flagged a Google account requirement. Check whether the recipient uses this address with Google.'
+    if 'notification' in message or 'send an email' in message or 'send email' in message:
+        return 'Google requires an invitation for this address. Silent sharing was not completed.'
+    if reason in ('sharingRateLimitExceeded', 'userRateLimitExceeded', 'rateLimitExceeded') or error.code == 429:
+        return 'Google temporarily limited sharing. Retry later.'
+    if reason == 'domainPolicy':
+        return 'Google Workspace policy restricts this sharing request.'
+    if not re.fullmatch('[a-zA-Z]{1,60}', str(reason)):
+        reason = 'sharing request rejected'
+    return f'Drive returned HTTP {error.code} ({reason}).'
+
+
 def publish(instance, *, actor, emails, deck=None, filename=None, month=None, station='', key=None, expected=None, silent=False):
     try:
         settings = _settings()
@@ -421,6 +442,7 @@ def publish(instance, *, actor, emails, deck=None, filename=None, month=None, st
             query = ('sendNotificationEmail=false&supportsAllDrives=true' if silent else
                      urlencode(dict(sendNotificationEmail='true', supportsAllDrives='true', emailMessage=body)))
             failed = invited = 0
+            issue = 'Check access before retrying.'
             for address in sorted(recipients):
                 if address in existing:
                     if previous.get(address) not in ('Shared', 'Existing access', 'Verified'):
@@ -434,6 +456,7 @@ def publish(instance, *, actor, emails, deck=None, filename=None, month=None, st
                     _record(state, address, 'Shared', actor)
                     invited += 1
                 except HTTPError as error:
+                    issue = _sharing_error(error)
                     _record(state, address, 'Failed' if 400 <= error.code < 500 else 'Unconfirmed', actor)
                     failed += 1
                 except (OSError, ValueError):
@@ -441,7 +464,7 @@ def publish(instance, *, actor, emails, deck=None, filename=None, month=None, st
                     failed += 1
                 save()
             if failed:
-                message = f'Unconfirmed shares: {failed}. Check the addresses and retry.'
+                message = f'Unconfirmed shares: {failed}. {issue}'
             elif silent:
                 message = 'Archived with viewer access. No invitations requested.'
             elif invited:

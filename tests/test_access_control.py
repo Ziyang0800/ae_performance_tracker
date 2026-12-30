@@ -379,6 +379,13 @@ class AccessTests(unittest.TestCase):
             response=self.client.post('/api/github-deploy',data=body,content_type='application/json',headers={'X-Hub-Signature-256':signature,'X-GitHub-Event':'push'})
             self.assertEqual(response.status_code,200)
             run.assert_called_once()
+            import subprocess
+            run.side_effect = subprocess.CalledProcessError(1, 'git', stderr='local changes would be overwritten: confidential')
+            failure = self.client.post('/api/github-deploy',data=body,content_type='application/json',
+                headers={'X-Hub-Signature-256':signature,'X-GitHub-Event':'push'})
+            self.assertEqual(failure.status_code, 500)
+            self.assertIn('Local edits', failure.text)
+            self.assertNotIn('confidential', failure.text)
 
     def test_secure_cookie_and_no_open_redirect(self):
         self.web.app.config['SESSION_COOKIE_SECURE']=True
