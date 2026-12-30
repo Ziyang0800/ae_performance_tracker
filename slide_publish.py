@@ -199,8 +199,9 @@ def store(instance):
                             db.execute('INSERT OR IGNORE INTO recipients(name,email,enabled,selected) VALUES(?,?,1,1)',
                                        (name, email))
                     db.execute("INSERT OR IGNORE INTO migrations VALUES ('recipients')")
-            if not db.execute("SELECT 1 FROM migrations WHERE name='archive-owner-202610'").fetchone():
-                _acknowledge_archive(db)
+            for migration in ('archive-owner-202610', 'archive-manual-access'):
+                if not db.execute('SELECT 1 FROM migrations WHERE name=?', (migration,)).fetchone():
+                    _acknowledge_archive(db, migration)
         yield db
 
 
@@ -257,9 +258,9 @@ def _record(state, email, status, actor):
     state.setdefault('events', []).append(dict(email=email, status=status, actor=actor, at=_now()))
 
 
-def _acknowledge_archive(db):
+def _acknowledge_archive(db, migration):
     """Acknowledge the displayed historical reports once, preserving every earlier event."""
-    if not db.execute("INSERT OR IGNORE INTO migrations VALUES ('archive-owner-202610')").rowcount:
+    if not db.execute('INSERT OR IGNORE INTO migrations VALUES (?)', (migration,)).rowcount:
         return
     seen = set()
     for report in history(db, {}):
@@ -270,7 +271,12 @@ def _acknowledge_archive(db):
         period = datetime.strptime(month, '%B %Y')
         if not datetime(2024, 11, 1) <= period < datetime(2026, 11, 1):
             continue
-        pending = [e['email'] for e in report['recipients'] if e['status'] in ('Failed', 'Unconfirmed', 'Pending')]
+        statuses = ('Failed', 'Unconfirmed', 'Pending')
+        if migration == 'archive-manual-access':
+            if month not in ('November 2024', 'October 2026'):
+                continue
+            statuses = ('No direct access',)
+        pending = [e['email'] for e in report['recipients'] if e['status'] in statuses]
         if not pending:
             continue
         key = report['key']
