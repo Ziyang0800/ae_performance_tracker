@@ -1825,26 +1825,38 @@ def export_quarterly_pptx():
     )
 
 
-@app.route("/export_pptx", strict_slashes=False)
-def export_pptx():
-    conn = get_reporting_db()
-    req_period = request.args.get("period", session.get("report_period", "2026-08"))
+def _monthly_slides(period, station):
     try:
-        when = date.fromisoformat(req_period + "-01")
-        y, m = when.year, when.month
+        when = date.fromisoformat(period + "-01")
     except ValueError:
-        conn.close()
         abort(400, "Choose a valid reporting month.")
-    station = request.args.get("station", "")
+    conn = get_reporting_db()
     try:
-        ppt_stream = generate_monthly_deck(conn, y, m, station=station)
-        if ppt_stream is None:
+        stream = generate_monthly_deck(conn, when.year, when.month, station=station)
+        if stream is None:
             abort(404, "No assessed slides for this station and month.")
     finally:
         conn.close()
-    return send_file(ppt_stream, as_attachment=True,
-                     download_name=f"Cal_Lab_Output_Tracking_{calendar.month_abbr[m]}_{y}{station_suffix(station)}.pptx",
+    filename = f"Cal_Lab_Output_Tracking_{calendar.month_abbr[when.month]}_{when.year}{station_suffix(station)}.pptx"
+    return stream, filename, when
+
+
+@app.route("/export_pptx", strict_slashes=False)
+def export_pptx():
+    period = request.args.get("period", session.get("report_period", "2026-08"))
+    stream, filename, _ = _monthly_slides(period, request.args.get("station", ""))
+    return send_file(stream, as_attachment=True, download_name=filename,
                      mimetype="application/vnd.openxmlformats-officedocument.presentationml.presentation")
+
+
+@app.post("/api/publish_slides")
+def publish_slides():
+    if g.access_user['role'] != 'owner':
+        abort(403)
+    from slide_publish import publish
+    station = request.form.get('station', '')
+    stream, filename, when = _monthly_slides(request.form.get('period', ''), station)
+    return publish(app.instance_path, stream.getvalue(), filename, when.strftime('%B %Y'), station)
 
 
 @app.route("/history", strict_slashes=False)

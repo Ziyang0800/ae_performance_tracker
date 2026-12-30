@@ -261,6 +261,95 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
         self.assertIn('≥3.7', cells)
         self.assertNotIn('Old heading', cells)
 
+    def test_publish_slides_permissions_and_retry(self):
+        import os
+        from urllib.error import HTTPError
+        import slide_publish as publisher
+
+        from urllib.parse import parse_qs, urlsplit
+        env = {f'GOOGLE_{key}': 'mock'
+               for key in ('CLIENT_ID', 'CLIENT_SECRET', 'REFRESH_TOKEN')}
+        env.update(DRIVE_FOLDER_ID='folder', SLIDE_RECIPIENTS='reader@example.test,second@example.test')
+        file = dict(id='reserved', webViewLink='https://drive.google.com/file/d/reserved/view',
+                    parents=['folder'], trashed=False, mimeType=publisher.PPTX)
+        calls = []
+        shared = []
+        failures = ['upload', 'mail']
+
+        def api(url, token=None, data=None, content_type=None):
+            calls.append(url)
+            if url.endswith('/token'):
+                return {'access_token': 'fake'}
+            if '/permissions?' in url:
+                if data:
+                    query = parse_qs(urlsplit(url).query)
+                    self.assertEqual(query['sendNotificationEmail'], ['true'])
+                    message = query['emailMessage'][0]
+                    self.assertIn('Cal Lab NKW Performance Review', message)
+                    self.assertIn('November 2026', message)
+                    self.assertIn(file['webViewLink'], message)
+                    if data['emailAddress'] == 'second@example.test' and 'mail' in failures:
+                        failures.remove('mail')
+                        raise HTTPError(url, 403, 'sharing failed', {}, None)
+                    self.assertEqual(data['role'], 'reader')
+                    shared.append(data)
+                return {'permissions': shared}
+            if 'generateIds' in url:
+                return {'ids': ['reserved']}
+            if '/upload/' in url:
+                self.assertIn(b'PK', data)
+                if 'upload' in failures:
+                    failures.remove('upload')
+                    raise HTTPError(url, 503, 'upload failed', {}, None)
+                return file
+            self.assertIn('/reserved?', url)
+            if not shared:
+                raise HTTPError(url, 404, 'not yet uploaded', {}, None)
+            return file
+
+        def publish():
+            return self.client.post('/api/publish_slides', data={'period': '2026-11'})
+
+        with patch.dict(os.environ, env), patch.object(self.web.app, 'instance_path', self.tmp.name), \
+                patch.object(publisher, '_request', side_effect=api):
+            self.assertIn('id="publishSlides"', self.client.get('/?period=2026-11').text)
+            self.assertEqual(publish().status_code, 502)
+            self.assertFalse(any('sendNotificationEmail' in url for url in calls))
+            self.assertTrue(publish().json['partial'])
+            self.assertEqual(publish().json['link'], file['webViewLink'])
+            self.assertIn('Already published', publish().json['message'])
+            self.assertEqual(sum('/upload/' in url for url in calls), 2)
+            self.assertEqual(sum('sendNotificationEmail' in url for url in calls), 3)
+            self.assertEqual([p['emailAddress'] for p in shared], ['reader@example.test', 'second@example.test'])
+            with self.connection() as db:
+                db.execute("UPDATE access_users SET role='manager' WHERE username='test.owner'")
+            self.assertEqual(publish().status_code, 403)
+            self.assertNotIn('id="publishSlides"', self.client.get('/?period=2026-11').text)
+            for route in ('export_pptx', 'export_excel'):
+                response = self.client.get('/' + route + '?period=2026-11')
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(response.data.startswith(b'PK'))
+
+    def test_daily_slide_formatting(self):
+        import monthly_layout as layout
+        from pptx.util import Pt
+        deck = Presentation()
+        slide = deck.slides.add_slide(deck.slide_layouts[6])
+        table = slide.shapes.add_table(6, 8, 0, 0, Pt(500), Pt(120)).table
+        for c, raw in enumerate(('8.1', '8.5', '9.6', '0', '', 'PH'), 2):
+            table.cell(0, c).text = 'SUN' if c == 7 else 'MON'
+            table.cell(2, c).text = raw
+            table.cell(3, c).text = '' if c == 4 else '0'
+        layout._style_table(table, 'STATION DETAIL', lambda _: False, set())
+        self.assertEqual([table.cell(2, c).text for c in range(2, 8)], ['8','9','10','0','','PH'])
+        self.assertEqual(table.cell(0, 7).fill.fore_color.rgb, layout.PH_HEADER)
+        for c in range(2, 8):
+            font = table.cell(3, c).text_frame.paragraphs[0].font
+            self.assertEqual(font.bold, c in (2, 3))
+            self.assertEqual(font.color.rgb == layout.ZERO, c in (2, 3))
+        for cell in table.rows[4].cells:
+            self.assertEqual(cell._tc.xpath('./a:tcPr/a:lnT/@w'), [str(Pt(1.5))])
+
     def test_report_export_menus_and_search_shortcut(self):
         for path in ('/', '/analytics', '/history?mode=engineer&target=1', '/incentives'):
             html = self.client.get(path).text
@@ -278,7 +367,7 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
         self.assertIn('Station output',html)
         self.assertIn('1/1 AE (',html)
         self.assertNotIn('Another AE',html)
-        self.assertIn('Station slides',html)
+        self.assertIn('Export Slides',html)
         self.assertIn('Station output',self.client.get('/').text)
         self.assertIn('Signal Analyzer',self.client.get('/incentives').text)
         self.assertNotIn('Another AE',self.client.get('/incentives').text)

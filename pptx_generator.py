@@ -515,6 +515,8 @@ def generate_monthly_deck(conn, year, month, station=''):
     prev_user_cal_map = dict(zip(df_cal_prev["cal_by_clean"], df_cal_prev["units"])) if not df_cal_prev.empty else {}
 
     df_att_cur = pd.read_sql("SELECT formal_name, day, raw_status, capped_hours FROM attendance WHERE year = ? AND month = ?", conn, params=[year, month])
+    holidays = {int(row.day) for row in df_att_cur.itertuples()
+                if str(row.raw_status).strip().upper() == "PH"}
     if not df_att_cur.empty:
         df_att_cur["clean_name"] = df_att_cur["formal_name"].apply(normalize_str)
 
@@ -639,14 +641,12 @@ def generate_monthly_deck(conn, year, month, station=''):
             format_cell_native(c_day_master, monthly.HEADER, "DAY", font_size=9, bold=True, text_color=WHITE_TEXT)
             for d in range(1, num_days + 1):
                 cur_d = date(year, month, d)
-                h_color = monthly.VIOLET if any(ae_daily_matrix[name]["hours"][d - 1] == "PH" for name in ae_contribution) else (monthly.ACCENT if cur_d.weekday() >= 5 else monthly.HEADER)
-                format_cell_native(tbl.cell(0, d + 1), h_color, cur_d.strftime("%a")[:3].upper(), font_size=9, bold=True, text_color=WHITE_TEXT)
+                format_cell_native(tbl.cell(0, d + 1), monthly.SECONDARY, cur_d.strftime("%a")[:3].upper(), font_size=9, bold=True, text_color=WHITE_TEXT)
 
             c_date_master = tbl.cell(1, 0); c_date_master.merge(tbl.cell(1, 1))
             format_cell_native(c_date_master, monthly.HEADER, "DATE", font_size=9, bold=True, text_color=WHITE_TEXT)
             for d in range(1, num_days + 1):
-                h_color = monthly.VIOLET if any(ae_daily_matrix[name]["hours"][d - 1] == "PH" for name in ae_contribution) else (monthly.ACCENT if date(year, month, d).weekday() >= 5 else monthly.HEADER)
-                format_cell_native(tbl.cell(1, d + 1), h_color, f"{d:02d}", font_size=9, bold=True, text_color=WHITE_TEXT)
+                format_cell_native(tbl.cell(1, d + 1), monthly.SECONDARY, f"{d:02d}", font_size=9, bold=True, text_color=WHITE_TEXT)
 
             people = {}
             curr_row = 2
@@ -655,8 +655,6 @@ def generate_monthly_deck(conn, year, month, station=''):
                 people[disp_name] = ae_contribution[disp_name]
                 matrix, is_odd_person = ae_daily_matrix[disp_name], (person_idx % 2 == 0)
                 w_bg = monthly.BLACK if is_odd_person else monthly.SHADE
-                wknd_bg = monthly.PASS
-                ph_bg = monthly.FAIL
 
                 c_name_master = tbl.cell(curr_row, 0)
                 c_name_master.merge(tbl.cell(curr_row + 1, 0))
@@ -665,19 +663,17 @@ def generate_monthly_deck(conn, year, month, station=''):
 
                 for d in range(1, num_days + 1):
                     val = matrix["hours"][d - 1]
-                    cell_bg = ph_bg if val == "PH" else (wknd_bg if date(year, month, d).weekday() >= 5 else w_bg)
-                    disp_val = "" if (date(year, month, d).weekday() >= 5 and val in ["NW", "-", "0", ""]) else val
-                    t_color = monthly.RED if val in ["ADV", "MC", "AL", "PL", "CP", "UPL"] else monthly.WHITE
-                    format_cell_native(tbl.cell(curr_row, d + 1), cell_bg, disp_val, font_size=8, bold=(val in ["ADV", "MC", "AL", "PL", "CP", "UPL"]), text_color=t_color)
+                    cell_bg = monthly.attendance_fill(val, is_working_day_status)
+                    disp_val = "" if val in ("None", "nan") or (date(year, month, d).weekday() >= 5 and val == "-") else val
+                    format_cell_native(tbl.cell(curr_row, d + 1), cell_bg, disp_val, font_size=8, bold=(val in ["ADV", "MC", "AL", "PL", "CP", "UPL"]), text_color=monthly.INK)
 
                 output_row = curr_row + 1
                 format_cell_native(tbl.cell(output_row, 1), w_bg, "Output", font_size=8, bold=True, text_color=monthly.WHITE)
                 for d in range(1, num_days + 1):
                     out_val, h_val, is_work = matrix["output"][d - 1], matrix["hours"][d - 1], matrix["is_working"][d - 1]
-                    cell_bg = ph_bg if h_val == "PH" else (wknd_bg if date(year, month, d).weekday() >= 5 else w_bg)
+                    cell_bg = monthly.attendance_fill(h_val, is_working_day_status)
                     disp_val = ("" if out_val == 0 else str(out_val)) if not is_work else str(out_val)
-                    t_color = monthly.RED if (is_work and out_val == 0) else monthly.WHITE
-                    format_cell_native(tbl.cell(output_row, d + 1), cell_bg, disp_val, font_size=8, bold=(is_work and out_val == 0), text_color=t_color)
+                    format_cell_native(tbl.cell(output_row, d + 1), cell_bg, disp_val, font_size=8, bold=(is_work and out_val == 0), text_color=monthly.INK)
                 curr_row += rows_per_person
 
             monthly.station_charts(slide, max(3.18, 1.85 + tbl_height), num_days, people,
@@ -688,7 +684,7 @@ def generate_monthly_deck(conn, year, month, station=''):
         if not summary_slide_data:
             return None
         output_stream = io.BytesIO()
-        _save_report(prs, output_stream)
+        _save_report(prs, output_stream, holidays=holidays)
         output_stream.seek(0)
         return output_stream
 
@@ -836,7 +832,7 @@ def generate_monthly_deck(conn, year, month, station=''):
                                    col == 0, monthly.WHITE, PP_ALIGN.LEFT if col == 5 else PP_ALIGN.CENTER)
 
     output_stream = io.BytesIO()
-    _save_report(prs, output_stream)
+    _save_report(prs, output_stream, holidays=holidays)
     output_stream.seek(0)
     return output_stream
 
@@ -860,7 +856,7 @@ def _get_quarter_months(q_key):
     return [(fy, 8), (fy, 9), (fy, 10)]
 
 
-def _solid_chart(chart):
+def _solid_chart(chart, background="191919"):
     # ChartSpace and PlotArea are separate backgrounds. Neither may inherit the viewer theme.
     for parent in (chart._element, chart._element.chart.plotArea):
         props = parent.find(qn('c:spPr'))
@@ -873,17 +869,26 @@ def _solid_chart(chart):
                 parent.append(props)
         for fill in props.xpath('./a:noFill | ./a:solidFill | ./a:gradFill'):
             props.remove(fill)
-        props.insert(0, parse_xml(f'<a:solidFill {nsdecls("a")}><a:srgbClr val="191919"/></a:solidFill>'))
+        props.insert(0, parse_xml(f'<a:solidFill {nsdecls("a")}><a:srgbClr val="{background}"/></a:solidFill>'))
     chart.font.color.rgb = WHITE_TEXT
     if chart.has_legend:
         chart.legend.font.color.rgb = WHITE_TEXT
         chart.legend.font.size = Pt(11)
 
 
-def _save_report(prs, stream, *, quarterly=False):
+def _save_report(prs, stream, *, quarterly=False, holidays=frozenset()):
     black = RGBColor(0, 0, 0)
+    if not quarterly:
+        monthly.style_theme(prs)
     for index, slide in enumerate(prs.slides):
         slide.background.fill.solid()
+        if not quarterly:
+            monthly.style_slide(slide, is_working_day_status, holidays)
+            for shape in slide.shapes:
+                if shape.has_chart:
+                    _solid_chart(shape.chart, monthly.PANEL)
+                    monthly.style_chart(shape.chart)
+            continue
         slide.background.fill.fore_color.rgb = black
         for shape in slide.shapes:
             if shape.has_chart:

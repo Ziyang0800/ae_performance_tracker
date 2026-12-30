@@ -1,13 +1,20 @@
 """Presentation styling for the monthly report. All amounts come from the report engine."""
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
+import re
 
 from pptx import Presentation
+from pptx.enum.shapes import MSO_SHAPE
+from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+from pptx.oxml import parse_xml
+from lxml import etree
+from pptx.oxml.ns import nsdecls, qn
 
 from pptx.chart.data import CategoryChartData, XyChartData
 from pptx.dml.color import RGBColor
 from pptx.enum.chart import (XL_CHART_TYPE, XL_DATA_LABEL_POSITION, XL_LEGEND_POSITION,
                              XL_MARKER_STYLE, XL_TICK_LABEL_POSITION, XL_TICK_MARK)
-from pptx.enum.dml import MSO_LINE
+from pptx.enum.dml import MSO_FILL, MSO_LINE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Pt
 
@@ -17,7 +24,20 @@ WHITE, ACCENT, CYAN, MUTED, RULE, SHADE, BLACK, PASS, FAIL, RED, GOLD, VIOLET, H
     RGBColor.from_string(code) for code in (
         'FFFFFF', 'E90029', '63B1BC', 'D6D7D8', '505154', '272727', '191919',
         '103B30', '52202A', 'FF6177', 'F2A900', '9B26B6', '363636'))
-SERIES = (ACCENT, CYAN, GOLD, VIOLET, RGBColor.from_string('009245'), MUTED)
+# The quarterly report still uses the original black template colours above.
+BACKGROUND, PANEL, SECONDARY, BORDER, INK, LABEL, BRAND, AQUA, MINT, CORAL, AMBER, BLUE, PURPLE = (
+    RGBColor.from_string(code) for code in (
+        '0D1117', '19232D', '222F3B', '40505D', 'F5F7FA', 'B7C4CE', 'F2354F',
+        '56C6D5', 'A9F1D7', 'F5A6B0', 'F3BD57', '6C9CE3', 'C58AD9'))
+WORK, OFF, LEAVE, MEDICAL, HOLIDAY, TOTAL, MISSED = (
+    RGBColor.from_string(code) for code in (
+        '1F6B57', '2C3944', '513C49', '654A30', '654A30', '173F41', '442B39'))
+DAY_HEADER, WEEKEND_HEADER, PH_HEADER, BAND, ZERO, SEPARATOR = (
+    RGBColor.from_string(code) for code in (
+        '285A73', '46576B', '8A652D', '243340', 'FF5A65', '607D8B'))
+TITLE = 'Cal Lab NKW Performance Review'
+SERIES = (AQUA, BLUE, AMBER, PURPLE, BRAND, MINT)
+FONT = 'Aptos'
 
 
 def presentation():
@@ -45,7 +65,7 @@ def label(slide, x, y, w, h, value, size=14, color=WHITE, bold=False, align=PP_A
     frame.word_wrap = True
     p = frame.paragraphs[0]
     p.text, p.alignment = str(value), align
-    p.font.name, p.font.size, p.font.bold, p.font.color.rgb = 'Arial', Pt(size), bold, color
+    p.font.name, p.font.size, p.font.bold, p.font.color.rgb = FONT, Pt(size), bold, color
 
 
 def page(prs, period, section, title, subtitle=None):
@@ -63,7 +83,7 @@ def page(prs, period, section, title, subtitle=None):
 def cover(prs, station, month, year, quarter):
     slide = prs.slides.add_slide(prs.slide_layouts[1])
     add_pentrac(slide, 11.36, .27, 1.14)
-    label(slide, .91, 3.63, 9.05, 1.55, f'{station or "Cal Lab"} performance review',
+    label(slide, .91, 3.63, 9.05, 1.55, TITLE,
           44 if not station else 34 if len(station) < 20 else 28, WHITE, True)
     label(slide, .93, 5.22, 6.0, .55, f'{month} {year}    /    {quarter}', 21, RED, True)
     label(slide, .93, 5.8, 2.0, .4, 'Pentrac Itron', 16, WHITE)
@@ -122,7 +142,7 @@ def station_charts(slide, top, days, people, matrix, previous, current, prev_lab
                         [prev_label, cur_label], [('Output', [previous, current])], labels=True)
         point = chart.series[0].points[0]
         point.format.fill.solid()
-        point.format.fill.fore_color.rgb = RULE
+        point.format.fill.fore_color.rgb = BLUE
         chart.value_axis.maximum_scale = max(1, previous, current) * 1.35
     else:
         label(slide, 8.86, top, 4.1, .32, 'Output by AE', 16, WHITE, True)
@@ -160,7 +180,7 @@ def station_comparison(prs, period, records, target):
         bar.value_axis.minimum_scale, bar.value_axis.maximum_scale = 0, max_units * 1.22
         bar.category_axis.tick_labels.font.size = Pt(13)
         bar.series[0].format.fill.solid()
-        bar.series[0].format.fill.fore_color.rgb = ACCENT
+        bar.series[0].format.fill.fore_color.rgb = BLUE
         bar.plots[0].has_data_labels = True
         labels = bar.plots[0].data_labels
         labels.position = XL_DATA_LABEL_POSITION.OUTSIDE_END
@@ -225,4 +245,244 @@ def quality(prs, period, months, rates, coc, reports, other):
     label(slide, .43, 4.16, 4.25, .32, 'Mistakes by type', 16, WHITE, True)
     columns(slide, (.4, 4.46, 12.5, 2.41), months,
             [('COC issue', coc), ('Measurement report', reports), ('Other', other)],
-            colors=(ACCENT, GOLD, CYAN), legend=True)
+            colors=(AQUA, AMBER, PURPLE), legend=True)
+
+
+def style_theme(prs):
+    part = prs.slide_master.part.part_related_by(RT.THEME)
+    theme = parse_xml(part.blob)
+    for latin in theme.iter(qn('a:latin')):
+        latin.set('typeface', FONT)
+    scheme = next(theme.iter(qn('a:clrScheme')))
+    for role, color in zip(('dk1', 'lt1', 'dk2', 'lt2', 'accent1', 'accent2', 'accent3',
+                            'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'),
+                           (BACKGROUND, INK, PANEL, LABEL, *SERIES, AQUA, PURPLE)):
+        node = scheme.find(qn('a:' + role))
+        node[0] = parse_xml(f'<a:srgbClr {nsdecls("a")} val="{color}"/>')
+    part.blob = etree.tostring(theme, encoding='UTF-8', xml_declaration=True, standalone=True)
+
+
+def _fill(fill, color):
+    fill.solid()
+    fill.fore_color.rgb = color
+
+
+def _type(frame, color):
+    for paragraph in frame.paragraphs:
+        for item in (paragraph, *paragraph.runs):
+            item.font.name = FONT
+            item.font.color.rgb = color
+
+
+def _panel(slide, name, x, y, w, h, accent=None):
+    """Insert editable backgrounds behind content, retaining the original reading order."""
+    def add(kind, left, top, width, height, color):
+        shape = slide.shapes.add_shape(kind, left, top, width, height)
+        shape.name = name
+        _fill(shape.fill, color)
+        shape.shadow.inherit = False
+        slide.shapes._spTree.insert(2, shape._element)
+        return shape
+
+    if accent:
+        strip = add(MSO_SHAPE.RECTANGLE, x + Inches(.035), y + Inches(.11),
+                    Inches(.04), h - Inches(.22), accent)
+        strip.line.fill.background()
+    panel = add(MSO_SHAPE.ROUNDED_RECTANGLE, x, y, w, h, PANEL)
+    panel.adjustments[0] = .035
+    panel.line.color.rgb, panel.line.width = BORDER, Pt(.65)
+
+
+def _card(slide, group, left, color):
+    x, y = Inches(left), Inches(1.31)
+    _panel(slide, 'KPI panel', x, y, Inches(4.02), Inches(1.76), color)
+    for box, ink in zip(group, (LABEL, INK, color)):
+        box.left, box.width = x + Inches(.21), Inches(3.73)
+        _fill(box.fill, PANEL)
+        _type(box.text_frame, ink)
+
+
+def attendance_fill(code, working):
+    status = code.strip().upper().split('-')[0]
+    return {'AL': LEAVE, 'MC': MEDICAL, 'PH': HOLIDAY}.get(status, WORK if working(code) else OFF)
+
+
+def _delta_color(value):
+    change = value.strip().strip('()')
+    if len(change) > 1 and change[0] in '+-':
+        return MINT if change[0] == '+' else CORAL
+    return INK
+
+
+def _run(paragraph, text, color, bold):
+    run = paragraph.add_run()
+    run.text = text
+    run.font.name, run.font.bold, run.font.color.rgb = FONT, bold, color
+
+
+def _staff_changes(frame):
+    for p in frame.paragraphs:
+        keyword, _, names = p.text.partition(' ')
+        if keyword in ('Joined', 'Departed'):
+            p.clear()
+            props = p._p.get_or_add_pPr()
+            props.insert_element_before(parse_xml(
+                f'<a:tabLst {nsdecls("a")}><a:tab pos="{Inches(.93)}" algn="l"/></a:tabLst>'),
+                'a:defRPr', 'a:extLst')
+            _run(p, keyword, MINT if keyword == 'Joined' else CORAL, True)
+            _run(p, '\t' + names.lstrip(), INK, False)
+
+
+def _station_summary(box):
+    _fill(box.fill, SECONDARY)
+    box.text_frame.margin_left = Inches(.09)
+    p = box.text_frame.paragraphs[0]
+    parts = re.split(r'(Station output|Station P\.I\.|\([^)]*\)|Compared with .+|\d+(?:\.\d+)?)', p.text)
+    p.clear()
+    for part in filter(None, parts):
+        emphasis = part.startswith(('Station ', '(')) or part[0].isdigit()
+        _run(p, part, _delta_color(part) if emphasis else LABEL, emphasis)
+
+
+def _style_table(table, section, working, holidays):
+    # Suppress PowerPoint's inherited bright grid and leave explicit cell borders in control.
+    style = table._tbl.tblPr.find(qn('a:tableStyleId'))
+    if style is not None:
+        style.text = '{2D5ABB26-0587-4C30-8999-92F81FD0307C}'
+    daily = section.startswith('STATION DETAIL')
+    summary = section == 'EXECUTIVE SUMMARY'
+    if daily:
+        weekends = {c for c in range(2, len(table.columns)) if table.cell(0, c).text in ('SAT', 'SUN')}
+        # Keep the unrounded value for the output row, including fractional shifts.
+        hours = {(r, c): table.cell(r, c).text.strip()
+                 for r in range(2, len(table.rows), 2) for c in range(2, len(table.columns))}
+        holidays = holidays | {c - 1 for (_, c), raw in hours.items() if raw.upper() == 'PH'}
+    for r, row in enumerate(table.rows):
+        for c, cell in enumerate(row.cells):
+            bg, fg = (PANEL if r % 2 else SECONDARY), INK
+            bold = None
+            if r < 2 and daily:
+                bg = PH_HEADER if c - 1 in holidays else WEEKEND_HEADER if c in weekends else DAY_HEADER
+                fg, bold = WHITE, True
+            elif (section == 'OPERATIONS' and r < 2) or (section.startswith('APPENDIX') and not r):
+                bg, fg, bold = DAY_HEADER, WHITE, True
+            elif not r:
+                bg = SECONDARY
+            elif daily:
+                bg = PANEL if (r - 2) // 2 % 2 == 0 else BAND
+                if c >= 2:
+                    raw = hours[r - r % 2, c]
+                    number = Decimal(raw) if re.fullmatch(r'[+-]?(?:\d+\.?\d*|\.\d+)', raw) else None
+                    if c - 1 in holidays:
+                        bg = HOLIDAY
+                    elif c in weekends:
+                        bg = OFF
+                    if number is None and raw.upper() not in ('', '-', 'PH'):
+                        bg = attendance_fill(raw, working)
+                    if r % 2:
+                        bold = number is not None and number > 0 and cell.text.strip() == '0'
+                        if bold:
+                            fg = ZERO
+                    elif number is not None:
+                        cell.text_frame.paragraphs[0].text = str(number.quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+            elif summary:
+                if table.cell(r, 0).text == 'Total':
+                    bg = TOTAL
+                if c in (2, 4):
+                    fg = _delta_color(cell.text)
+            elif section in ('OPERATIONS', 'STAFFING') and cell.fill.type == MSO_FILL.SOLID:
+                original = cell.fill.fore_color.rgb
+                if original in (PASS, TOTAL):
+                    bg, fg = TOTAL, MINT
+                elif original in (FAIL, MISSED):
+                    bg, fg = MISSED, CORAL
+            _fill(cell.fill, bg)
+            _type(cell.text_frame, fg)
+            if bold is not None:
+                for paragraph in cell.text_frame.paragraphs:
+                    paragraph.font.bold = bold
+            if section == 'STAFFING' and r and c == 4:
+                _staff_changes(cell.text_frame)
+            props = cell._tc.get_or_add_tcPr()
+            for edge in ('B', 'T', 'R', 'L'):
+                old = props.find(qn('a:ln' + edge))
+                if old is not None:
+                    props.remove(old)
+                divider = daily and ((edge == 'T' and r >= 4 and r % 2 == 0) or
+                                     (edge == 'B' and 3 <= r < len(table.rows) - 1 and r % 2 == 1))
+                width, color = (Pt(1.5), SEPARATOR) if divider else (6350, BORDER)
+                props.insert(0, parse_xml(
+                    f'<a:ln{edge} {nsdecls("a")} w="{width}"><a:solidFill>'
+                    f'<a:srgbClr val="{color}"/></a:solidFill></a:ln{edge}>'))
+
+
+def style_chart(chart):
+    chart.font.name, chart.font.color.rgb = FONT, LABEL
+    if chart.has_legend:
+        chart.legend.font.name, chart.legend.font.color.rgb = FONT, LABEL
+        chart.legend.include_in_layout = False
+    for axis in (chart.category_axis, chart.value_axis):
+        axis.tick_labels.font.name, axis.tick_labels.font.color.rgb = FONT, LABEL
+        if axis.has_major_gridlines:
+            axis.major_gridlines.format.line.color.rgb = BORDER
+            axis.major_gridlines.format.line.width = Pt(.55)
+    for node in chart._element.xpath('.//c:dLbls//a:srgbClr'):
+        node.set('val', str(INK))
+    for node in chart._element.xpath('.//a:latin'):
+        node.set('typeface', FONT)
+    # Map native point overrides too, so an existing report can be restyled in place.
+    mapping = {ACCENT: AQUA, CYAN: BLUE, GOLD: AMBER, VIOLET: PURPLE,
+               RGBColor.from_string('009245'): BRAND, RULE: BLUE, MUTED: MINT}
+    if chart.chart_type == XL_CHART_TYPE.BAR_CLUSTERED and not chart._element.xpath('.//c:dPt'):
+        mapping[ACCENT] = BLUE
+    if chart.chart_type == XL_CHART_TYPE.XY_SCATTER:
+        mapping[CYAN] = AQUA
+    if chart.chart_type == XL_CHART_TYPE.COLUMN_STACKED and chart.series[0].name == 'COC issue':
+        mapping[CYAN] = PURPLE
+    for node in chart._element.xpath('.//c:ser//a:srgbClr'):
+        original = RGBColor.from_string(node.get('val'))
+        if original in mapping:
+            node.set('val', str(mapping[original]))
+
+
+def style_slide(slide, working, holidays=frozenset()):
+    """Apply monthly styling to both the generator and a previously exported report."""
+    _fill(slide.background.fill, BACKGROUND)
+    labels = [s for s in slide.shapes if s.has_text_frame and s.text]
+    section = labels[0].text
+    cover_slide = slide.slide_layout.name == 'Monthly cover'
+    if cover_slide:
+        labels[0].text_frame.paragraphs[0].text = TITLE
+        # Tint only the large wave artwork in the master, keeping the original logos.
+        for pic in slide.slide_layout.shapes:
+            if pic.width > Inches(12):
+                for blip in pic._element.xpath('.//a:blip'):
+                    if blip.find(qn('a:duotone')) is None:
+                        blip.insert(0, parse_xml(f'<a:duotone {nsdecls("a")}><a:srgbClr val="{BACKGROUND}"/>'
+                                                 f'<a:srgbClr val="6293AF"/></a:duotone>'))
+    for i, box in enumerate(labels):
+        ink = (INK, BRAND, LABEL)[i] if cover_slide else (BRAND, LABEL, INK, LABEL, LABEL)[min(i, 4)]
+        _type(box.text_frame, ink)
+        _fill(box.fill, PANEL if cover_slide else BACKGROUND)
+        if section.startswith("STATION DETAIL") and box.text.startswith("Station output"):
+            _station_summary(box)
+    if section == 'EXECUTIVE SUMMARY':
+        cards = {'Units calibrated': (.4, AQUA), 'Average station P.I.': (4.64, AMBER),
+                 'Acceptance rate': (8.88, MINT)}
+        for i, box in enumerate(labels):
+            if box.text in cards:
+                _card(slide, labels[i:i+3], *cards[box.text])
+    for shape in list(slide.shapes):
+        if shape.has_table:
+            _style_table(shape.table, section, working, holidays)
+        if shape.has_chart:
+            title = min((s for s in labels if s.top < shape.top and abs(s.left-shape.left) < Inches(.4)),
+                        key=lambda s: shape.top - s.top)
+            x, y, w = shape.left, title.top - Inches(.045), shape.width
+            bottom = shape.top + shape.height
+            _panel(slide, 'Chart panel', x, y, w, bottom - y, None)
+            shape.left, shape.width = x + Inches(.07), w - Inches(.14)
+            shape.height -= Inches(.07)
+            title.left, title.width = x + Inches(.15), w - Inches(.3)
+            _fill(title.fill, PANEL)
+            _type(title.text_frame, INK)
