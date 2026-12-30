@@ -414,6 +414,26 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
                 self.assertEqual([v['version'] for v in versions], [2, 1])
                 self.assertEqual(versions[1]['link'], original['link'])
 
+    def test_archive_acknowledgement_is_scoped_and_once_only(self):
+        import json
+        import slide_publish as drive
+        event = dict(email='viewer@example.test', status='Unconfirmed')
+        state = dict(month='November 2024', archive=True, link='unchanged', version=1,
+                     published='30 December 2026 12:00 UTC', events=[event])
+        with drive.store(self.tmp.name) as db, db:
+            db.execute("DELETE FROM migrations WHERE name='archive-20261230'")
+            for key, changes in [('batch', {}), ('normal', dict(archive=False)), ('later', dict(version=2))]:
+                db.execute('INSERT INTO reports VALUES (?, ?, 0)', (key, json.dumps(dict(state, **changes))))
+        with drive.store(self.tmp.name) as db, db:
+            rows = {r['key']: json.loads(r['state']) for r in db.execute('SELECT * FROM reports')}
+            self.assertEqual(rows['batch']['events'].pop()['status'], 'Verified manually')
+            self.assertEqual(rows['batch'], state)
+            for key in ('normal', 'later'):
+                self.assertEqual(rows[key]['events'], [event])
+            db.execute("UPDATE reports SET state=? WHERE key='batch'", (json.dumps(state),))
+        with drive.store(self.tmp.name) as db:
+            self.assertEqual(json.loads(db.execute("SELECT state FROM reports WHERE key='batch'").fetchone()[0]), state)
+
     def test_calendar_archive_silent_resume_and_move(self):
         import os
         from urllib.parse import parse_qs, urlsplit
@@ -459,10 +479,10 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
         with patch.dict(os.environ, env), patch.object(self.web.app,'instance_path',self.tmp.name), \
                 patch.object(drive,'_request',side_effect=api):
             html = self.client.get(path).text
-            self.assertIn('January 2024', html)
-            self.assertNotIn('December 2023', html)
+            self.assertIn('November 2024', html)
+            self.assertNotIn('October 2024', html)
             form = dict(action='archive',period='2026-11',recipient='viewer@example.test')
-            self.assertEqual(self.client.post(path,data=dict(form,period='2023-12')).status_code,400)
+            self.assertEqual(self.client.post(path,data=dict(form,period='2024-10')).status_code,400)
             with patch('publication_archive._check',return_value='Review needed'):
                 self.assertEqual(self.client.post(path,data=form).json['status'],'Review needed')
                 self.assertFalse(uploads)

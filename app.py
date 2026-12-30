@@ -32,7 +32,7 @@ from parser import ingest_attendance, ingest_calibrations, find_attendance_heade
 from monthly_layout import lab_pi_target
 import slide_publish
 import publication_archive
-from pptx_generator import generate_monthly_deck, generate_quarterly_deck
+from pptx_generator import generate_monthly_deck, generate_quarterly_deck, quarter_months_for_key
 from display_settings import show_working_hours
 import openpyxl
 from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
@@ -1437,16 +1437,17 @@ def analytics():
     timeline, fiscal_quarters_map = [], {}
     for r in periods_db:
         cal_y, m = int(r["yr"]), int(r["mo"])
-        q_label, fiscal_yr, full_fy_label = get_keysight_fiscal_info(cal_y, m)
-        q_key = f"{q_label} FY'{str(fiscal_yr)[-2:]}"
+        q_label, fiscal_yr, q_key = get_keysight_fiscal_info(cal_y, m)
         if q_key not in fiscal_quarters_map:
-            fiscal_quarters_map[q_key] = {"key": q_key, "label": q_key.replace("'",""), "fiscal_yr": fiscal_yr,
+            (sy, start), _, (ey, end) = quarter_months_for_key(q_key)
+            span = f"{calendar.month_abbr[start]} {sy}\u2013{calendar.month_abbr[end]} {ey}"
+            fiscal_quarters_map[q_key] = {"key": q_key, "label": q_key.replace("'", "") + "  " + span, "fiscal_yr": fiscal_yr,
                                           "q_num": int(q_label.replace("Q", ""))}
 
         timeline.append({
             "cal_year": cal_y, "fiscal_year": fiscal_yr, "month_num": m,
             "month_name": calendar.month_abbr[m], "label": f"{calendar.month_abbr[m]} '{str(cal_y)[-2:]}",
-            "quarter": q_label, "fiscal_year_label": full_fy_label
+            "quarter": q_label, "fiscal_year_label": f"FY'{str(fiscal_yr)[-2:]}"
         })
 
     available_quarters = list(fiscal_quarters_map.values())
@@ -1697,9 +1698,8 @@ def export_quarterly_data():
         fiscal_quarters_map[q_key] = True
         fiscal_quarters_map[f"FULL_FY_{fiscal_yr}"] = True
 
-    valid_export_keys = set(fiscal_quarters_map.keys())
-    selected_quarter = req_quarter if (req_quarter and req_quarter in valid_export_keys) else \
-    list(fiscal_quarters_map.keys())[-1]
+    latest_quarter = get_keysight_fiscal_info(int(periods_db[-1]["yr"]), int(periods_db[-1]["mo"]))[2]
+    selected_quarter = req_quarter if req_quarter in fiscal_quarters_map else latest_quarter
     quarterly_group_data, overall_row, raw_calibrations_rows, raw_labor_rows, excluded_models, _ = calculate_quarterly_engine(conn,
                                                                                                                 selected_quarter)
     display_hours = show_working_hours(conn)

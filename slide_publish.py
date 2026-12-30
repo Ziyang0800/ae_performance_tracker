@@ -192,6 +192,8 @@ def store(instance):
                             db.execute('INSERT OR IGNORE INTO recipients(name,email,enabled,selected) VALUES(?,?,1,1)',
                                        (name, email))
                     db.execute("INSERT OR IGNORE INTO migrations VALUES ('recipients')")
+            if not db.execute("SELECT 1 FROM migrations WHERE name='archive-20261230'").fetchone():
+                _acknowledge_archive(db)
         yield db
 
 
@@ -246,6 +248,25 @@ def _verified_link(info, folder, file_id):
 
 def _record(state, email, status, actor):
     state.setdefault('events', []).append(dict(email=email, status=status, actor=actor, at=_now()))
+
+
+def _acknowledge_archive(db):
+    """Owner handles Drive permissions for this original silent batch only."""
+    if not db.execute("INSERT OR IGNORE INTO migrations VALUES ('archive-20261230')").rowcount:
+        return
+    months = {'November 2024', 'May 2025', 'June 2025', 'July 2025', 'August 2025',
+              'September 2025', 'October 2025', 'January 2026', 'February 2026',
+              'April 2026', 'May 2026', 'October 2026'}
+    for row in db.execute('SELECT key,state FROM reports WHERE busy_until <= ?', (time.time(),)).fetchall():
+        state = json.loads(row['state'])
+        if not (state.get('archive') and state.get('link') and not state.get('station')
+                and state.get('version') == 1 and state.get('month') in months
+                and state.get('published', '').startswith('30 December 2026 ')):
+            continue
+        latest = {e['email']: e['status'] for e in state.get('events', [])}
+        if len(latest) == 1 and next(iter(latest.values())) in ('Failed', 'Unconfirmed', 'Pending'):
+            _record(state, next(iter(latest)), 'Verified manually', 'Owner acknowledgement')
+            db.execute('UPDATE reports SET state=? WHERE key=?', (json.dumps(state), row['key']))
 
 
 def _import_previous(db, rows, settings):
@@ -430,7 +451,7 @@ def publish(instance, *, actor, emails, deck=None, filename=None, month=None, st
             stage = 'Drive sharing'
             previous = {e['email']: e['status'] for e in state.get('events', [])}
             for email in sorted(recipients):
-                if previous.get(email) not in ('Shared', 'Existing access', 'Verified'):
+                if previous.get(email) not in ('Shared', 'Existing access', 'Verified', 'Verified manually'):
                     _record(state, email, 'Pending', actor)
             save()
             existing = _private_access(token, file_id)
@@ -445,7 +466,7 @@ def publish(instance, *, actor, emails, deck=None, filename=None, month=None, st
             issue = 'Check access before retrying.'
             for address in sorted(recipients):
                 if address in existing:
-                    if previous.get(address) not in ('Shared', 'Existing access', 'Verified'):
+                    if previous.get(address) not in ('Shared', 'Existing access', 'Verified', 'Verified manually'):
                         _record(state, address, 'Existing access', actor)
                     continue
                 try:

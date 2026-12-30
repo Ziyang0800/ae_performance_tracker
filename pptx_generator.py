@@ -172,6 +172,7 @@ def set_slide_background(slide, prs, image_filename, fallback_rgb):
     resolved_path = get_image_path(image_filename)
     if resolved_path and os.path.exists(resolved_path):
         slide.shapes.add_picture(resolved_path, 0, 0, prs.slide_width, prs.slide_height)
+        monthly.add_pentrac(slide, .44, .35, .93)
     else:
         bg = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, prs.slide_width, prs.slide_height)
         bg.fill.solid()
@@ -840,7 +841,7 @@ def generate_monthly_deck(conn, year, month, station=''):
 # =============================================================================
 # QUARTERLY DECK HELPERS
 # =============================================================================
-def _get_quarter_months(q_key):
+def quarter_months_for_key(q_key):
     """Parses 'Q1 FY'26' -> [(2025, 11), (2025, 12), (2026, 1)]."""
     m = re.match(r"Q([1-4])\s+FY'(\d{2})", str(q_key).strip(), re.IGNORECASE)
     if not m:
@@ -856,7 +857,7 @@ def _get_quarter_months(q_key):
     return [(fy, 8), (fy, 9), (fy, 10)]
 
 
-def _solid_chart(chart, background="191919"):
+def _solid_chart(chart, background):
     # ChartSpace and PlotArea are separate backgrounds. Neither may inherit the viewer theme.
     for parent in (chart._element, chart._element.chart.plotArea):
         props = parent.find(qn('c:spPr'))
@@ -877,56 +878,63 @@ def _solid_chart(chart, background="191919"):
 
 
 def _save_report(prs, stream, *, quarterly=False, holidays=frozenset()):
-    black = RGBColor(0, 0, 0)
-    if not quarterly:
-        monthly.style_theme(prs)
+    monthly.style_theme(prs)
     for index, slide in enumerate(prs.slides):
-        slide.background.fill.solid()
-        if not quarterly:
+        if quarterly:
+            monthly._fill(slide.background.fill, monthly.BACKGROUND)
+        else:
             monthly.style_slide(slide, is_working_day_status, holidays)
-            for shape in slide.shapes:
-                if shape.has_chart:
-                    _solid_chart(shape.chart, monthly.PANEL)
-                    monthly.style_chart(shape.chart)
-            continue
-        slide.background.fill.fore_color.rgb = black
         for shape in slide.shapes:
             if shape.has_chart:
-                _solid_chart(shape.chart)
+                _solid_chart(shape.chart, monthly.PANEL)
+                monthly.style_chart(shape.chart)
+            elif not quarterly:
+                continue
             elif shape.has_table:
                 for i, row in enumerate(shape.table.rows):
                     for cell in row.cells:
-                        if cell.fill.type != MSO_FILL.SOLID:
-                            cell.fill.solid()
-                            cell.fill.fore_color.rgb = monthly.HEADER if not i else monthly.BLACK
-                        if quarterly:
-                            _quarterly_cell(cell, i)
-            elif shape.has_text_frame and shape.fill.type != MSO_FILL.SOLID:
-                shape.fill.solid()
-                shape.fill.fore_color.rgb = black if index else RGBColor(36, 36, 36)
+                        _quarterly_cell(cell, i)
+            elif shape.has_text_frame:
+                note = shape.fill.type == MSO_FILL.SOLID and shape.fill.fore_color.rgb == RGBColor(255, 242, 204)
+                monthly._fill(shape.fill, monthly.PANEL if note or not index else monthly.BACKGROUND)
+                for paragraph in shape.text_frame.paragraphs:
+                    font = paragraph.font
+                    ink = monthly.AMBER if note else monthly.INK
+                    if font.size and font.size.pt < 20 and not note:
+                        ink = monthly.LABEL
+                    for item in (paragraph, *paragraph.runs):
+                        item.font.name, item.font.color.rgb = monthly.FONT, ink
+            elif shape.width == prs.slide_width:
+                # Retain the original full-slide wave and watermark artwork.
+                for blip in shape._element.xpath('.//a:blip'):
+                    blip.insert(0, parse_xml(f'<a:duotone {nsdecls("a")}><a:srgbClr val="{monthly.BACKGROUND}"/>'
+                                             f'<a:srgbClr val="6293AF"/></a:duotone>'))
     prs.save(stream)
 
 
 def _quarterly_cell(cell, row):
-    # Preserve pass/fail and change directions while moving the legacy light tables to black.
-    original = cell.fill.fore_color.rgb
-    fill = monthly.SHADE if row % 2 else monthly.BLACK
+    original = cell.fill.fore_color.rgb if cell.fill.type == MSO_FILL.SOLID else None
+    fill = monthly.PANEL if row % 2 else monthly.SECONDARY
+    ink = monthly.INK
     if original == KPI_GREEN and row > 1:
-        fill = monthly.PASS
+        fill, ink = monthly.PASS, monthly.MINT
     elif original == KPI_RED:
-        fill = monthly.FAIL
+        fill, ink = monthly.FAIL, monthly.CORAL
     elif not row or original in (KPI_GREEN, PURPLE_HEADER, TEAL_HEADER, BLUE_HEADER, RGBColor(0, 176, 240),
                                   RGBColor(142, 169, 219), RGBColor(191, 144, 0)):
-        fill = monthly.HEADER
+        fill, ink = monthly.DAY_HEADER, monthly.WHITE
     elif original == LAVENDER_TARGET:
-        fill = RGBColor(52, 43, 70)
-    cell.fill.fore_color.rgb = fill
+        fill = monthly.BAND
+    monthly._fill(cell.fill, fill)
     for paragraph in cell.text_frame.paragraphs:
         color = paragraph.font.color
         original_text = color.rgb if color.type else None
-        color.rgb = {RGBColor(20, 115, 70): RGBColor(112, 230, 178),
-                     RGBColor(183, 48, 48): monthly.RED,
-                     KPI_GREEN: RGBColor(112, 230, 178), KPI_RED: monthly.RED}.get(original_text, WHITE_TEXT)
+        text = {RGBColor(20, 115, 70): monthly.MINT, RGBColor(183, 48, 48): monthly.CORAL,
+                KPI_GREEN: monthly.MINT, KPI_RED: monthly.CORAL}.get(original_text, ink)
+        for item in (paragraph, *paragraph.runs):
+            item.font.name, item.font.color.rgb = monthly.FONT, text
+            if fill == monthly.DAY_HEADER:
+                item.font.bold = True
 
 
 def _quarterly_chart(slide, x, width, title, data, *, stacked=False, maximum=None, percent=False):
@@ -936,7 +944,7 @@ def _quarterly_chart(slide, x, width, title, data, *, stacked=False, maximum=Non
     chart.has_title = True
     heading = chart.chart_title.text_frame.paragraphs[0]
     heading.text = title
-    heading.font.size, heading.font.bold, heading.font.color.rgb = Pt(14), True, WHITE_TEXT
+    heading.font.size, heading.font.bold, heading.font.color.rgb = Pt(14), True, monthly.INK
     chart.category_axis.tick_labels.font.size = Pt(10)
     chart.legend.position = XL_LEGEND_POSITION.BOTTOM
     chart.legend.include_in_layout = False
@@ -957,7 +965,7 @@ def _quarterly_chart(slide, x, width, title, data, *, stacked=False, maximum=Non
     for axis in bars.findall(qn('c:axId')):
         line.append(deepcopy(axis))
     bars.addnext(line)
-    for series, color in zip(chart.plots[0].series, (monthly.CYAN, RGBColor(74, 121, 194), monthly.ACCENT)):
+    for series, color in zip(chart.plots[0].series, (monthly.AQUA, monthly.BLUE, monthly.PURPLE)):
         series.format.fill.solid()
         series.format.fill.fore_color.rgb = color
     reference = chart.plots[1].series[0]
@@ -1062,7 +1070,7 @@ def _add_quarterly_comparison_slides(prs, conn, q_key, quarter_months, quarterly
     previous_by_name = {row['group_name']: row for row in previous_groups}
 
     adjacent = not previous_key or ((quarter_months[0][0] * 12 + quarter_months[0][1]) -
-                                    (_get_quarter_months(previous_key)[0][0] * 12 + _get_quarter_months(previous_key)[0][1]) == 3)
+                                    (quarter_months_for_key(previous_key)[0][0] * 12 + quarter_months_for_key(previous_key)[0][1]) == 3)
     today = date.today()
     covered_months = sum(bool(conn.execute('SELECT 1 FROM main.calibrations WHERE cal_year=? AND cal_month=? LIMIT 1', (y,m)).fetchone()) for y,m in quarter_months)
     period_status = ' (quarter to date)' if (today.year,today.month) in quarter_months else ' (partial data)' if covered_months < 3 else ''
@@ -1145,7 +1153,7 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
         return io.BytesIO()
 
     q_key = selected_quarter if selected_quarter in seen_q else fiscal_quarters[-1]
-    quarter_months = _get_quarter_months(q_key)
+    quarter_months = quarter_months_for_key(q_key)
     if not quarter_months:
         return io.BytesIO()
 

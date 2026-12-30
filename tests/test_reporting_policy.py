@@ -66,8 +66,14 @@ class ReportingPolicyTests(test_regressions.RegressionTests):
     def test_fractional_days_and_fiscal_quarters_are_preserved(self):
         result=self.dashboard_context()["summary"][0]
         self.assertEqual(result["pi"],3.2)  # 4 / (10 / 8), not 4 / rounded days.
-        for month in [8,9,10]:
-            self.assertEqual(self.web.get_keysight_fiscal_info(2026,month),("Q4",2026,"Q4 FY'26"))
+        from pptx_generator import quarter_months_for_key, get_keysight_fiscal_info
+        for q, months in enumerate(((11,12,1), (2,3,4), (5,6,7), (8,9,10)), 1):
+            key = f"Q{q} FY'26"
+            dates = [(2025 if m >= 11 else 2026, m) for m in months]
+            self.assertEqual(quarter_months_for_key(key), dates)
+            for year, month in dates:
+                for fiscal in (self.web.get_keysight_fiscal_info, get_keysight_fiscal_info):
+                    self.assertEqual(fiscal(year, month), (f"Q{q}", 2026, key))
 
     def test_unmapped_blank_and_outside_groups_are_disclosed(self):
         self.seed_models()

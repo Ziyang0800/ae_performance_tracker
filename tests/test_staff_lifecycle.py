@@ -208,7 +208,7 @@ class StaffLifecycleTests(test_regressions.RegressionTests):
         self.assertEqual(table.cell(overall_index,3).text.splitlines()[0].split()[0],f"{expected['tat']}%")
         self.assertEqual(table.cell(overall_index,4).text.splitlines()[0].split()[0],f"{expected['quality']:.1f}%")
         self.assertEqual(table.cell(overall_index,5).text.splitlines()[1],'-1 QoQ')
-        self.assertEqual(str(table.cell(overall_index,5).text_frame.paragraphs[1].font.color.rgb),'70E6B2')
+        self.assertEqual(str(table.cell(overall_index,5).text_frame.paragraphs[1].font.color.rgb),'A9F1D7')
         self.assertEqual(len(table.rows),len(analytics['quarterly_group_data'])+2)
         text=lambda slide:' '.join(shape.text for shape in slide.shapes if shape.has_text_frame)
         self.assertFalse(any(shape.name in ('Coverage note','Period coverage') for shape in slide.shapes))

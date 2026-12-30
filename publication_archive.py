@@ -13,7 +13,7 @@ from staff_lifecycle import QualityReviewRequired
 def _periods():
     today = datetime.now(drive.MYT)
     return [f'{year}-{month:02d}' for year in range(2024, today.year + 1)
-            for month in range(1, 13) if (year, month) < (today.year, today.month)]
+            for month in range(1, 13) if (2024, 11) <= (year, month) < (today.year, today.month)]
 
 
 def _check(period, get_db, monthly_context, checks):

@@ -24,7 +24,7 @@ WHITE, ACCENT, CYAN, MUTED, RULE, SHADE, BLACK, PASS, FAIL, RED, GOLD, VIOLET, H
     RGBColor.from_string(code) for code in (
         'FFFFFF', 'E90029', '63B1BC', 'D6D7D8', '505154', '272727', '191919',
         '103B30', '52202A', 'FF6177', 'F2A900', '9B26B6', '363636'))
-# The quarterly report still uses the original black template colours above.
+# Shared final palette for monthly and quarterly reports.
 BACKGROUND, PANEL, SECONDARY, BORDER, INK, LABEL, BRAND, AQUA, MINT, CORAL, AMBER, BLUE, PURPLE = (
     RGBColor.from_string(code) for code in (
         '0D1117', '19232D', '222F3B', '40505D', 'F5F7FA', 'B7C4CE', 'F2354F',
