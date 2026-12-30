@@ -2890,7 +2890,14 @@ def github_deploy():
     import hmac
     import subprocess
 
+    from pathlib import Path
+
     secret = os.environ.get("GITHUB_WEBHOOK_SECRET")
+    if secret is None:
+        try:
+            secret = (Path.home() / '.ae-deploy-secret').read_text(encoding='ascii').strip()
+        except (OSError, UnicodeError):
+            secret = None
     if not secret:
         return "Deployment webhook is not configured", 403
     if secret:
@@ -2903,9 +2910,10 @@ def github_deploy():
         return '', 204
     repo_dir = os.path.dirname(os.path.abspath(__file__))
     try:
-        subprocess.run(["git", "-C", repo_dir, "pull"], check=True)
-    except Exception as e:
-        return f"Git pull failed: {e}", 500
+        subprocess.run(["git", "-C", repo_dir, "pull", "--ff-only", "origin", "main"],
+                       check=True, timeout=45, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    except (OSError, subprocess.SubprocessError):
+        return "Git fast-forward failed. Check the server checkout.", 500
 
     if os.path.exists("/var/www/"):
         for f in os.listdir("/var/www/"):

@@ -372,6 +372,13 @@ class AccessTests(unittest.TestCase):
             response=self.client.post('/api/github-deploy',data=body,content_type='application/json',headers={'X-Hub-Signature-256':signature,'X-GitHub-Event':'push'})
             self.assertEqual(response.status_code,200)
             self.assertEqual(run.call_count,1)
+            self.assertEqual(run.call_args.args[0][-3:], ['--ff-only','origin','main'])
+        from pathlib import Path
+        with patch.dict('os.environ', {}, clear=True), patch.object(Path, 'home', return_value=Path('.')), \
+                patch.object(Path, 'read_text', return_value=secret), patch('subprocess.run') as run:
+            response=self.client.post('/api/github-deploy',data=body,content_type='application/json',headers={'X-Hub-Signature-256':signature,'X-GitHub-Event':'push'})
+            self.assertEqual(response.status_code,200)
+            run.assert_called_once()
 
     def test_secure_cookie_and_no_open_redirect(self):
         self.web.app.config['SESSION_COOKIE_SECURE']=True
