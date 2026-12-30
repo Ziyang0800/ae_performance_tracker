@@ -20,10 +20,12 @@ from pptx.util import Inches, Pt
 from pptx.dml.color import RGBColor
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 from pptx.enum.shapes import MSO_SHAPE
-from pptx.enum.dml import MSO_LINE
-from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION, XL_DATA_LABEL_POSITION, XL_TICK_LABEL_POSITION
+from copy import deepcopy
+from pptx.enum.dml import MSO_FILL, MSO_LINE
+from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION, XL_MARKER_STYLE
 from pptx.chart.data import CategoryChartData
 from pptx.oxml import parse_xml
+from pptx.oxml.ns import nsdecls, qn
 
 # =============================================================================
 # COLOR PALETTE DEFINITIONS (ORIGINAL PALETTE PRESERVED)
@@ -164,6 +166,9 @@ def get_image_path(filename):
 
 
 def set_slide_background(slide, prs, image_filename, fallback_rgb):
+    if image_filename == "Grey Wave.png":
+        monthly.add_pentrac(slide, .44, .35, .93)
+        return
     resolved_path = get_image_path(image_filename)
     if resolved_path and os.path.exists(resolved_path):
         slide.shapes.add_picture(resolved_path, 0, 0, prs.slide_width, prs.slide_height)
@@ -683,7 +688,7 @@ def generate_monthly_deck(conn, year, month, station=''):
         if not summary_slide_data:
             return None
         output_stream = io.BytesIO()
-        prs.save(output_stream)
+        _save_report(prs, output_stream)
         output_stream.seek(0)
         return output_stream
 
@@ -831,7 +836,7 @@ def generate_monthly_deck(conn, year, month, station=''):
                                    col == 0, monthly.WHITE, PP_ALIGN.LEFT if col == 5 else PP_ALIGN.CENTER)
 
     output_stream = io.BytesIO()
-    prs.save(output_stream)
+    _save_report(prs, output_stream)
     output_stream.seek(0)
     return output_stream
 
@@ -855,50 +860,106 @@ def _get_quarter_months(q_key):
     return [(fy, 8), (fy, 9), (fy, 10)]
 
 
-def _make_chart_transparent(line_chart):
-    """Strips chart and plotArea fill so a line chart can overlay a column chart."""
-    try:
-        sp_pr = line_chart._element.find('{http://schemas.openxmlformats.org/drawingml/2006/chart}spPr')
-        if sp_pr is None:
-            line_chart._element.insert(0, parse_xml('<c:spPr xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><a:noFill xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/></c:spPr>'))
-        else:
-            sp_pr.append(parse_xml('<a:noFill xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>'))
-        plot_area = line_chart._element.find('{http://schemas.openxmlformats.org/drawingml/2006/chart}plotArea')
-        if plot_area is not None:
-            pa_sp_pr = plot_area.find('{http://schemas.openxmlformats.org/drawingml/2006/chart}spPr')
-            if pa_sp_pr is None:
-                plot_area.insert(0, parse_xml('<c:spPr xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><a:noFill xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/></c:spPr>'))
+def _solid_chart(chart):
+    # ChartSpace and PlotArea are separate backgrounds. Neither may inherit the viewer theme.
+    for parent in (chart._element, chart._element.chart.plotArea):
+        props = parent.find(qn('c:spPr'))
+        if props is None:
+            props = parse_xml(f'<c:spPr {nsdecls("c")}/>')
+            following = parent.xpath('./c:txPr | ./c:externalData | ./c:printSettings | ./c:extLst')
+            if following:
+                following[0].addprevious(props)
             else:
-                pa_sp_pr.append(parse_xml('<a:noFill xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/>'))
-    except Exception:
-        pass
+                parent.append(props)
+        for fill in props.xpath('./a:noFill | ./a:solidFill | ./a:gradFill'):
+            props.remove(fill)
+        props.insert(0, parse_xml(f'<a:solidFill {nsdecls("a")}><a:srgbClr val="191919"/></a:solidFill>'))
+    chart.font.color.rgb = WHITE_TEXT
+    if chart.has_legend:
+        chart.legend.font.color.rgb = WHITE_TEXT
+        chart.legend.font.size = Pt(11)
 
 
-def _set_right_axis(line_chart, show_labels=True, min_scale=None, max_scale=None):
-    """Positions the overlay line chart's value axis on the right (or hides its labels)."""
-    val_ax = line_chart.value_axis
-    val_ax.has_major_gridlines = False
-    if min_scale is not None:
-        val_ax.minimum_scale = min_scale
-    if max_scale is not None:
-        val_ax.maximum_scale = max_scale
-    if show_labels:
-        val_ax.tick_labels.font.name = "Aptos"
-        val_ax.tick_labels.font.size = Pt(7.5)
-        try:
-            el = val_ax._element
-            ax_pos = el.find('{http://schemas.openxmlformats.org/drawingml/2006/chart}axPos')
-            if ax_pos is not None:
-                ax_pos.set('val', 'r')
-            crosses = el.find('{http://schemas.openxmlformats.org/drawingml/2006/chart}crosses')
-            if crosses is not None:
-                crosses.set('val', 'max')
-        except Exception:
-            pass
-    else:
-        val_ax.tick_label_position = XL_TICK_LABEL_POSITION.NONE
-        val_ax.format.line.fill.background()
-    line_chart.category_axis.visible = False
+def _save_report(prs, stream, *, quarterly=False):
+    black = RGBColor(0, 0, 0)
+    for index, slide in enumerate(prs.slides):
+        slide.background.fill.solid()
+        slide.background.fill.fore_color.rgb = black
+        for shape in slide.shapes:
+            if shape.has_chart:
+                _solid_chart(shape.chart)
+            elif shape.has_table:
+                for i, row in enumerate(shape.table.rows):
+                    for cell in row.cells:
+                        if cell.fill.type != MSO_FILL.SOLID:
+                            cell.fill.solid()
+                            cell.fill.fore_color.rgb = monthly.HEADER if not i else monthly.BLACK
+                        if quarterly:
+                            _quarterly_cell(cell, i)
+            elif shape.has_text_frame and shape.fill.type != MSO_FILL.SOLID:
+                shape.fill.solid()
+                shape.fill.fore_color.rgb = black if index else RGBColor(36, 36, 36)
+    prs.save(stream)
+
+
+def _quarterly_cell(cell, row):
+    # Preserve pass/fail and change directions while moving the legacy light tables to black.
+    original = cell.fill.fore_color.rgb
+    fill = monthly.SHADE if row % 2 else monthly.BLACK
+    if original == KPI_GREEN and row > 1:
+        fill = monthly.PASS
+    elif original == KPI_RED:
+        fill = monthly.FAIL
+    elif not row or original in (KPI_GREEN, PURPLE_HEADER, TEAL_HEADER, BLUE_HEADER, RGBColor(0, 176, 240),
+                                  RGBColor(142, 169, 219), RGBColor(191, 144, 0)):
+        fill = monthly.HEADER
+    elif original == LAVENDER_TARGET:
+        fill = RGBColor(52, 43, 70)
+    cell.fill.fore_color.rgb = fill
+    for paragraph in cell.text_frame.paragraphs:
+        color = paragraph.font.color
+        original_text = color.rgb if color.type else None
+        color.rgb = {RGBColor(20, 115, 70): RGBColor(112, 230, 178),
+                     RGBColor(183, 48, 48): monthly.RED,
+                     KPI_GREEN: RGBColor(112, 230, 178), KPI_RED: monthly.RED}.get(original_text, WHITE_TEXT)
+
+
+def _quarterly_chart(slide, x, width, title, data, *, stacked=False, maximum=None, percent=False):
+    """Keep the reference line and columns on one scale in one editable chart."""
+    kind = XL_CHART_TYPE.COLUMN_STACKED if stacked else XL_CHART_TYPE.COLUMN_CLUSTERED
+    chart = monthly.chart_at(slide, kind, (x, 1.15, width, 3.8), data, legend=True)
+    chart.has_title = True
+    heading = chart.chart_title.text_frame.paragraphs[0]
+    heading.text = title
+    heading.font.size, heading.font.bold, heading.font.color.rgb = Pt(14), True, WHITE_TEXT
+    chart.category_axis.tick_labels.font.size = Pt(10)
+    chart.legend.position = XL_LEGEND_POSITION.BOTTOM
+    chart.legend.include_in_layout = False
+    chart.value_axis.minimum_scale = 0
+    if maximum is not None:
+        chart.value_axis.maximum_scale = maximum
+    if percent:
+        chart.value_axis.tick_labels.number_format = '0"%"'
+    chart.value_axis.has_major_gridlines = True
+    chart.value_axis.major_gridlines.format.line.color.rgb = monthly.RULE
+    chart.plots[0].gap_width = 65
+
+    # python-pptx has no combination chart builder. Move the final series into a
+    # line plot, retaining the workbook links, data cache and both shared axis IDs.
+    bars = chart._element.chart.plotArea.find(qn('c:barChart'))
+    line = parse_xml(f'<c:lineChart {nsdecls("c")}><c:grouping val="standard"/></c:lineChart>')
+    line.append(bars.findall(qn('c:ser'))[-1])
+    for axis in bars.findall(qn('c:axId')):
+        line.append(deepcopy(axis))
+    bars.addnext(line)
+    for series, color in zip(chart.plots[0].series, (monthly.CYAN, RGBColor(74, 121, 194), monthly.ACCENT)):
+        series.format.fill.solid()
+        series.format.fill.fore_color.rgb = color
+    reference = chart.plots[1].series[0]
+    reference.marker.style = XL_MARKER_STYLE.NONE
+    reference.format.line.color.rgb = monthly.GOLD
+    reference.format.line.width = Pt(2.5)
+    reference.format.line.dash_style = MSO_LINE.DASH
 
 
 def _filter_df_for_kpi_metric(df_c, kpi_key):
@@ -1405,8 +1466,9 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
             "m_tats": m_tats, "quarter_tat": quarter_tat
         }
 
+    # Keep the complete group names in the aligned tables below the plots.
+    chart_groups = [g if len(g) <= 18 else "Legacy + others" for g in target_groups]
     rows_t1 = 2 + len(target_groups)
-    dash_purple = RGBColor(102, 51, 153)
 
     # -------------------------------------------------------------------------
     # SLIDE 6: OUTPUT & TAT PERFORMANCE OF <Q_KEY>
@@ -1419,51 +1481,13 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
     p6.font.name, p6.font.bold, p6.font.size, p6.font.color.rgb = "Arial", True, Pt(26), CORAL_TITLE
 
     # --- LEFT: OUTPUT STACKED BAR + DASHED AVERAGE LINE ---
-    c_out_x, c_out_y, c_out_w, c_out_h = Inches(0.4), Inches(1.15), Inches(6.0), Inches(3.8)
-    card_out = slide6.shapes.add_shape(MSO_SHAPE.RECTANGLE, c_out_x, c_out_y, c_out_w, c_out_h)
-    card_out.fill.solid(); card_out.fill.fore_color.rgb, card_out.line.color.rgb = RGBColor(255, 255, 255), RGBColor(210, 210, 210)
-
     data_out = CategoryChartData()
-    data_out.categories = target_groups
+    data_out.categories = chart_groups
     for m_i, m_name in enumerate(month_abbrs):
         data_out.add_series(m_name, [group_stats[g]["m_vols"][m_i] for g in target_groups])
 
-    ch_out = slide6.shapes.add_chart(
-        XL_CHART_TYPE.COLUMN_STACKED, c_out_x + Inches(0.1), c_out_y + Inches(0.08), c_out_w - Inches(0.2), c_out_h - Inches(0.45), data_out
-    ).chart
-    ch_out.has_title = True; ch_out.chart_title.text_frame.text = f"OUTPUT OF {q_key}"
-    p_to = ch_out.chart_title.text_frame.paragraphs[0]
-    p_to.font.name, p_to.font.bold, p_to.font.size, p_to.font.color.rgb = "Aptos", True, Pt(14), RGBColor(60, 60, 60)
-
-    teal_palette = [RGBColor(153, 230, 230), RGBColor(0, 139, 139), RGBColor(0, 64, 64)]
-    for s_idx, s in enumerate(ch_out.series):
-        s.format.fill.solid(); s.format.fill.fore_color.rgb = teal_palette[s_idx % len(teal_palette)]
-        s.has_data_labels = True
-        s.data_labels.font.name, s.data_labels.font.size = "Aptos", Pt(7)
-    ch_out.has_legend = False
-    ch_out.category_axis.tick_labels.font.name, ch_out.category_axis.tick_labels.font.size = "Aptos", Pt(7)
-    ch_out.value_axis.tick_labels.font.name, ch_out.value_axis.tick_labels.font.size = "Aptos", Pt(7)
-
-    data_out_line = CategoryChartData()
-    data_out_line.categories = target_groups
-    data_out_line.add_series("AVERAGE", [group_stats[g]["avg_mo_vol"] for g in target_groups])
-    ch_out_line = slide6.shapes.add_chart(
-        XL_CHART_TYPE.LINE, c_out_x + Inches(0.1), c_out_y + Inches(0.08), c_out_w - Inches(0.2), c_out_h - Inches(0.45), data_out_line
-    ).chart
-    ch_out_line.has_title = False; ch_out_line.has_legend = False
-    _make_chart_transparent(ch_out_line)
-    _set_right_axis(ch_out_line, show_labels=True)
-    s_out_avg = ch_out_line.series[0]
-    s_out_avg.format.line.color.rgb, s_out_avg.format.line.width, s_out_avg.format.line.dash_style = dash_purple, Pt(1.75), MSO_LINE.DASH_DOT
-    s_out_avg.has_data_labels = True
-    s_out_avg.data_labels.position = XL_DATA_LABEL_POSITION.ABOVE
-    s_out_avg.data_labels.font.name, s_out_avg.data_labels.font.size = "Aptos", Pt(7)
-
-    leg_out = slide6.shapes.add_textbox(c_out_x, c_out_y + c_out_h - Inches(0.36), c_out_w, Inches(0.32))
-    p_lo = leg_out.text_frame.paragraphs[0]; p_lo.alignment = PP_ALIGN.CENTER
-    for m_i, m_name in enumerate(month_abbrs):
-        rl = p_lo.add_run(); rl.text = f"■ {m_name}    "; rl.font.bold, rl.font.size, rl.font.color.rgb = True, Pt(7.5), teal_palette[m_i % len(teal_palette)]
-    rl_avg = p_lo.add_run(); rl_avg.text = "— · — AVERAGE"; rl_avg.font.bold, rl_avg.font.size, rl_avg.font.color.rgb = True, Pt(7.5), dash_purple
+    data_out.add_series("AVERAGE", [group_stats[g]["avg_mo_vol"] for g in target_groups])
+    _quarterly_chart(slide6, .4, 6, f"OUTPUT OF {q_key}", data_out, stacked=True)
 
     # Output Table
     tbl_o = slide6.shapes.add_table(rows_t1, 6, Inches(0.4), Inches(5.15), Inches(6.0), Inches(1.9)).table
@@ -1489,52 +1513,13 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
         format_cell_native(tbl_o.cell(r_i, 5), RGBColor(180, 225, 228), str(group_stats[grp]["avg_mo_vol"]), font_size=9.5, bold=True, text_color=TEXT_BLACK)
 
     # --- RIGHT: TAT CLUSTERED BAR + DASHED 90% TARGET LINE ---
-    c_tat_x, c_tat_y, c_tat_w, c_tat_h = Inches(6.9), Inches(1.15), Inches(6.0), Inches(3.8)
-    card_tat = slide6.shapes.add_shape(MSO_SHAPE.RECTANGLE, c_tat_x, c_tat_y, c_tat_w, c_tat_h)
-    card_tat.fill.solid(); card_tat.fill.fore_color.rgb, card_tat.line.color.rgb = RGBColor(255, 255, 255), RGBColor(210, 210, 210)
-
     data_tat = CategoryChartData()
-    data_tat.categories = target_groups
+    data_tat.categories = chart_groups
     for m_i, m_name in enumerate(month_abbrs):
         data_tat.add_series(m_name, [group_stats[g]["m_tats"][m_i] for g in target_groups])
 
-    ch_tat = slide6.shapes.add_chart(
-        XL_CHART_TYPE.COLUMN_CLUSTERED, c_tat_x + Inches(0.1), c_tat_y + Inches(0.08), c_tat_w - Inches(0.2), c_tat_h - Inches(0.45), data_tat
-    ).chart
-    ch_tat.has_title = True; ch_tat.chart_title.text_frame.text = f"TURNAROUND TIME OF {q_key}"
-    p_tt = ch_tat.chart_title.text_frame.paragraphs[0]
-    p_tt.font.name, p_tt.font.bold, p_tt.font.size, p_tt.font.color.rgb = "Aptos", True, Pt(14), RGBColor(60, 60, 60)
-
-    green_palette = [RGBColor(152, 228, 176), RGBColor(0, 176, 80), RGBColor(0, 104, 55)]
-    for s_idx, s in enumerate(ch_tat.series):
-        s.format.fill.solid(); s.format.fill.fore_color.rgb = green_palette[s_idx % len(green_palette)]
-        s.has_data_labels = True
-        s.data_labels.number_format = '0"%"'
-        s.data_labels.font.name, s.data_labels.font.size = "Aptos", Pt(7)
-    ch_tat.has_legend = False
-    ch_tat.category_axis.tick_labels.font.name, ch_tat.category_axis.tick_labels.font.size = "Aptos", Pt(7)
-    ch_tat.value_axis.minimum_scale = 0
-    ch_tat.value_axis.maximum_scale = 120
-    ch_tat.value_axis.tick_labels.number_format = '0"%"'
-    ch_tat.value_axis.tick_labels.font.name, ch_tat.value_axis.tick_labels.font.size = "Aptos", Pt(7)
-
-    data_tat_line = CategoryChartData()
-    data_tat_line.categories = target_groups
-    data_tat_line.add_series("Target", [90] * len(target_groups))
-    ch_tat_line = slide6.shapes.add_chart(
-        XL_CHART_TYPE.LINE, c_tat_x + Inches(0.1), c_tat_y + Inches(0.08), c_tat_w - Inches(0.2), c_tat_h - Inches(0.45), data_tat_line
-    ).chart
-    ch_tat_line.has_title = False; ch_tat_line.has_legend = False
-    _make_chart_transparent(ch_tat_line)
-    _set_right_axis(ch_tat_line, show_labels=False, min_scale=0, max_scale=120)
-    s_tat_tgt = ch_tat_line.series[0]
-    s_tat_tgt.format.line.color.rgb, s_tat_tgt.format.line.width, s_tat_tgt.format.line.dash_style = dash_purple, Pt(1.75), MSO_LINE.DASH_DOT
-
-    leg_tat = slide6.shapes.add_textbox(c_tat_x, c_tat_y + c_tat_h - Inches(0.36), c_tat_w, Inches(0.32))
-    p_lt = leg_tat.text_frame.paragraphs[0]; p_lt.alignment = PP_ALIGN.CENTER
-    for m_i, m_name in enumerate(month_abbrs):
-        rl = p_lt.add_run(); rl.text = f"■ {m_name}    "; rl.font.bold, rl.font.size, rl.font.color.rgb = True, Pt(7.5), green_palette[m_i % len(green_palette)]
-    rl_tgt = p_lt.add_run(); rl_tgt.text = "— · — Target (90%)"; rl_tgt.font.bold, rl_tgt.font.size, rl_tgt.font.color.rgb = True, Pt(7.5), dash_purple
+    data_tat.add_series("Target (90%)", [90] * len(target_groups))
+    _quarterly_chart(slide6, 6.9, 6, f"TURNAROUND TIME OF {q_key}", data_tat, maximum=100, percent=True)
 
     # TAT Table
     tbl_t = slide6.shapes.add_table(rows_t1, 5, Inches(6.9), Inches(5.15), Inches(6.0), Inches(1.9)).table
@@ -1567,55 +1552,16 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
     p7.text = f"PRODUCTIVITY INDEX {q_key}"
     p7.font.name, p7.font.bold, p7.font.size, p7.font.color.rgb = "Arial", True, Pt(26), CORAL_TITLE
 
-    c1_x, c1_y, c1_w, c1_h = Inches(2.2), Inches(1.15), Inches(8.9), Inches(3.8)
-    card7 = slide7.shapes.add_shape(MSO_SHAPE.RECTANGLE, c1_x, c1_y, c1_w, c1_h)
-    card7.fill.solid(); card7.fill.fore_color.rgb, card7.line.color.rgb = RGBColor(255, 255, 255), RGBColor(210, 210, 210)
-
     all_pi_vals = [v for g in target_groups for v in group_stats[g]["m_pis"]] + [group_stats[g]["quarter_pi"] for g in target_groups]
     max_pi_scale = max(5.0, float(int(max(all_pi_vals) + 1.0))) if all_pi_vals else 5.0
 
     data_c7 = CategoryChartData()
-    data_c7.categories = target_groups
+    data_c7.categories = chart_groups
     for m_i, m_name in enumerate(month_abbrs):
         data_c7.add_series(m_name, [group_stats[g]["m_pis"][m_i] for g in target_groups])
 
-    ch7 = slide7.shapes.add_chart(
-        XL_CHART_TYPE.COLUMN_CLUSTERED, c1_x + Inches(0.12), c1_y + Inches(0.08), c1_w - Inches(0.24), c1_h - Inches(0.45), data_c7
-    ).chart
-    ch7.has_title = True; ch7.chart_title.text_frame.text = f"PRODUCTIVITY INDEX OF {q_key}"
-    ch7.chart_title.text_frame.paragraphs[0].font.name, ch7.chart_title.text_frame.paragraphs[0].font.size, ch7.chart_title.text_frame.paragraphs[0].font.bold = "Aptos", Pt(16), True
-
-    blue_palette = [RGBColor(160, 200, 240), RGBColor(46, 117, 182), RGBColor(24, 43, 73)]
-    for s_idx, s in enumerate(ch7.series):
-        s.format.fill.solid(); s.format.fill.fore_color.rgb = blue_palette[s_idx % len(blue_palette)]
-        s.has_data_labels = True
-        s.data_labels.font.name, s.data_labels.font.size = "Aptos", Pt(7.5)
-    ch7.has_legend = False
-    ch7.category_axis.tick_labels.font.name, ch7.category_axis.tick_labels.font.size = "Aptos", Pt(8)
-    ch7.value_axis.minimum_scale = 0.0
-    ch7.value_axis.maximum_scale = max_pi_scale
-    ch7.value_axis.tick_labels.font.name, ch7.value_axis.tick_labels.font.size = "Aptos", Pt(8)
-
-    data_pi_line = CategoryChartData()
-    data_pi_line.categories = target_groups
-    data_pi_line.add_series("AVERAGE", [group_stats[g]["quarter_pi"] for g in target_groups])
-    ch7_line = slide7.shapes.add_chart(
-        XL_CHART_TYPE.LINE, c1_x + Inches(0.12), c1_y + Inches(0.08), c1_w - Inches(0.24), c1_h - Inches(0.45), data_pi_line
-    ).chart
-    ch7_line.has_title = False; ch7_line.has_legend = False
-    _make_chart_transparent(ch7_line)
-    _set_right_axis(ch7_line, show_labels=False, min_scale=0.0, max_scale=max_pi_scale)
-    s_pi_avg = ch7_line.series[0]
-    s_pi_avg.format.line.color.rgb, s_pi_avg.format.line.width, s_pi_avg.format.line.dash_style = dash_purple, Pt(1.75), MSO_LINE.DASH_DOT
-    s_pi_avg.has_data_labels = True
-    s_pi_avg.data_labels.position = XL_DATA_LABEL_POSITION.RIGHT
-    s_pi_avg.data_labels.font.name, s_pi_avg.data_labels.font.size = "Aptos", Pt(8)
-
-    leg_pi = slide7.shapes.add_textbox(c1_x, c1_y + c1_h - Inches(0.36), c1_w, Inches(0.32))
-    p_lpi = leg_pi.text_frame.paragraphs[0]; p_lpi.alignment = PP_ALIGN.CENTER
-    for m_i, m_name in enumerate(month_abbrs):
-        rl = p_lpi.add_run(); rl.text = f"■ {m_name}    "; rl.font.bold, rl.font.size, rl.font.color.rgb = True, Pt(8), blue_palette[m_i % len(blue_palette)]
-    rl_pavg = p_lpi.add_run(); rl_pavg.text = "— · — AVERAGE"; rl_pavg.font.bold, rl_pavg.font.size, rl_pavg.font.color.rgb = True, Pt(8), dash_purple
+    data_c7.add_series("AVERAGE", [group_stats[g]["quarter_pi"] for g in target_groups])
+    _quarterly_chart(slide7, 1.5, 10.33, f"PRODUCTIVITY INDEX OF {q_key}", data_c7, maximum=max_pi_scale)
 
     tbl7 = slide7.shapes.add_table(rows_t1, 5, Inches(2.2), Inches(5.15), Inches(8.9), Inches(1.9)).table
     set_native_table_grid_style(tbl7)
@@ -1905,7 +1851,7 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
         curr_y = 1.75
         for blk_title, blk_rows in paged_blocks:
             # Paginate if block won't fit on current slide
-            est_h = 0.35 + (len(blk_rows) + 3) * 0.28 + 0.25
+            est_h = 0.35 + (len(blk_rows) + 3) * 0.33 + 0.25
             if curr_y > 1.8 and curr_y + est_h > 7.2:
                 slide_c = prs.slides.add_slide(blank_layout)
                 set_slide_background(slide_c, prs, "Grey Wave.png", BG_COLOR)
@@ -1945,7 +1891,7 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
                     format_cell_native(tbl_c.cell(r_i, pi_columns - 1), bg, rw["just"], font_size=7.5, text_color=KPI_RED if rw["is_red"] else TEXT_BLACK, align=PP_ALIGN.LEFT, margin_left=0.06)
             else:
                 n_rows = 3 + len(blk_rows)
-                t_h = 0.28 * n_rows
+                t_h = 0.33 * n_rows
                 tbl_c = slide_c.shapes.add_table(n_rows, 12, Inches(0.25), Inches(curr_y), Inches(12.83), Inches(t_h)).table
                 set_native_table_grid_style(tbl_c)
                 c_ws = [Inches(1.85), Inches(1.10), Inches(0.55), Inches(0.52), Inches(0.58), Inches(0.55), Inches(0.52), Inches(0.58), Inches(0.55), Inches(0.52), Inches(0.58), Inches(4.93)]
@@ -1970,24 +1916,24 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
                 format_cell_native(c_ju, light_blue_hdr, f"JUSTIFICATION FOR MISSED {s_title}", font_size=7.5, bold=True, text_color=TEXT_BLACK)
 
                 for blk_col in [2, 5, 8]:
-                    format_cell_native(tbl_c.cell(2, blk_col), sub_blue_hdr if blk_col == 2 else light_blue_hdr, "CRD", font_size=7, bold=True, text_color=TEXT_BLACK)
-                    format_cell_native(tbl_c.cell(2, blk_col + 1), sub_blue_hdr if blk_col == 2 else light_blue_hdr, "MEET", font_size=7, bold=True, text_color=TEXT_BLACK)
-                    format_cell_native(tbl_c.cell(2, blk_col + 2), sub_blue_hdr if blk_col == 2 else light_blue_hdr, "MISSED", font_size=7, bold=True, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(2, blk_col), sub_blue_hdr if blk_col == 2 else light_blue_hdr, "CRD", font_size=8.5, bold=True, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(2, blk_col + 1), sub_blue_hdr if blk_col == 2 else light_blue_hdr, "MEET", font_size=8.5, bold=True, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(2, blk_col + 2), sub_blue_hdr if blk_col == 2 else light_blue_hdr, "MISSED", font_size=8.5, bold=True, text_color=TEXT_BLACK)
 
                 for r_i, rw in enumerate(blk_rows, start=3):
                     bg = WHITE_TEXT if r_i % 2 == 1 else row_alt_blue
-                    format_cell_native(tbl_c.cell(r_i, 0), bg, rw["ae"], font_size=7, text_color=TEXT_BLACK)
-                    format_cell_native(tbl_c.cell(r_i, 1), bg, rw["station"], font_size=7, text_color=TEXT_BLACK)
-                    format_cell_native(tbl_c.cell(r_i, 2), RGBColor(217, 225, 242), rw["m_pct"], font_size=7, bold=True, text_color=TEXT_BLACK)
-                    format_cell_native(tbl_c.cell(r_i, 3), RGBColor(217, 225, 242), rw["m_met"], font_size=7, text_color=TEXT_BLACK)
-                    format_cell_native(tbl_c.cell(r_i, 4), RGBColor(217, 225, 242), rw["m_mis"], font_size=7, text_color=TEXT_BLACK)
-                    format_cell_native(tbl_c.cell(r_i, 5), bg, rw["c1_pct"], font_size=7, text_color=KPI_GREEN if rw["c1_ok"] else KPI_RED)
-                    format_cell_native(tbl_c.cell(r_i, 6), bg, rw["c1_met"], font_size=7, text_color=TEXT_BLACK)
-                    format_cell_native(tbl_c.cell(r_i, 7), bg, rw["c1_mis"], font_size=7, text_color=TEXT_BLACK)
-                    format_cell_native(tbl_c.cell(r_i, 8), bg, rw["c2_pct"], font_size=7, text_color=KPI_GREEN if rw["c2_ok"] else KPI_RED)
-                    format_cell_native(tbl_c.cell(r_i, 9), bg, rw["c2_met"], font_size=7, text_color=TEXT_BLACK)
-                    format_cell_native(tbl_c.cell(r_i, 10), bg, rw["c2_mis"], font_size=7, text_color=TEXT_BLACK)
-                    format_cell_native(tbl_c.cell(r_i, 11), bg, rw["just"], font_size=6.8, text_color=KPI_RED if rw["is_red"] else TEXT_BLACK, align=PP_ALIGN.LEFT, margin_left=0.05)
+                    format_cell_native(tbl_c.cell(r_i, 0), bg, rw["ae"], font_size=8.5, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 1), bg, rw["station"], font_size=8.5, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 2), RGBColor(217, 225, 242), rw["m_pct"], font_size=8.5, bold=True, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 3), RGBColor(217, 225, 242), rw["m_met"], font_size=8.5, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 4), RGBColor(217, 225, 242), rw["m_mis"], font_size=8.5, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 5), bg, rw["c1_pct"], font_size=8.5, text_color=KPI_GREEN if rw["c1_ok"] else KPI_RED)
+                    format_cell_native(tbl_c.cell(r_i, 6), bg, rw["c1_met"], font_size=8.5, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 7), bg, rw["c1_mis"], font_size=8.5, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 8), bg, rw["c2_pct"], font_size=8.5, text_color=KPI_GREEN if rw["c2_ok"] else KPI_RED)
+                    format_cell_native(tbl_c.cell(r_i, 9), bg, rw["c2_met"], font_size=8.5, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 10), bg, rw["c2_mis"], font_size=8.5, text_color=TEXT_BLACK)
+                    format_cell_native(tbl_c.cell(r_i, 11), bg, rw["just"], font_size=8.5, text_color=KPI_RED if rw["is_red"] else TEXT_BLACK, align=PP_ALIGN.LEFT, margin_left=0.05)
 
             curr_y += t_h + 0.25
 
@@ -2026,6 +1972,6 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
         prs.slides._sldIdLst.append(entry)
 
     output_stream = io.BytesIO()
-    prs.save(output_stream)
+    _save_report(prs, output_stream, quarterly=True)
     output_stream.seek(0)
     return output_stream

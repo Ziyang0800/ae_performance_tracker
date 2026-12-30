@@ -15,8 +15,8 @@ from pptx.util import Inches, Pt
 ROOT = Path(__file__).resolve().parent
 WHITE, ACCENT, CYAN, MUTED, RULE, SHADE, BLACK, PASS, FAIL, RED, GOLD, VIOLET, HEADER = (
     RGBColor.from_string(code) for code in (
-        'FFFFFF', 'E90029', '63B1BC', 'D6D7D8', '505154', '232426', '101112',
-        '103B30', '52202A', 'FF6177', 'F2A900', '9B26B6', '393A3D'))
+        'FFFFFF', 'E90029', '63B1BC', 'D6D7D8', '505154', '272727', '191919',
+        '103B30', '52202A', 'FF6177', 'F2A900', '9B26B6', '363636'))
 SERIES = (ACCENT, CYAN, GOLD, VIOLET, RGBColor.from_string('009245'), MUTED)
 
 
@@ -24,7 +24,7 @@ def presentation():
     return Presentation(str(ROOT / 'templates' / 'monthly_black.pptx'))
 
 
-def _pentrac(slide, x, y, width):
+def add_pentrac(slide, x, y, width):
     # PowerPoint crops the original Grey Wave artwork to its unmodified 96 x 57 logo.
     image = slide.shapes.add_picture(str(ROOT / 'Grey Wave.png'), Inches(x), Inches(y),
                                      Inches(width), Inches(width * 57 / 96))
@@ -50,7 +50,7 @@ def label(slide, x, y, w, h, value, size=14, color=WHITE, bold=False, align=PP_A
 
 def page(prs, period, section, title, subtitle=None):
     slide = prs.slides.add_slide(prs.slide_layouts[0])
-    _pentrac(slide, .43, .34, 1.16)
+    add_pentrac(slide, .43, .34, 1.16)
     label(slide, 1.8, .25, 6.65, .26, section.upper(), 12, RED, True)
     label(slide, 8.6, .25, 4.3, .26, period, 12, MUTED, True, PP_ALIGN.RIGHT)
     label(slide, 1.8, .55, 11.14, .53, title, 24 if len(title) < 54 else 19, WHITE, True)
@@ -62,11 +62,11 @@ def page(prs, period, section, title, subtitle=None):
 
 def cover(prs, station, month, year, quarter):
     slide = prs.slides.add_slide(prs.slide_layouts[1])
-    _pentrac(slide, 11.36, .27, 1.14)
-    label(slide, .91, 3.63, 11.75, 1.55, f'{station or "Cal Lab"} performance review',
-          46 if len(station) < 16 else 34, WHITE, True)
-    label(slide, .93, 5.35, 11.4, .55, f'{month} {year}    /    {quarter}', 21, RED, True)
-    label(slide, .93, 5.98, 11, .4, 'Pentrac Itron', 16, WHITE)
+    add_pentrac(slide, 11.36, .27, 1.14)
+    label(slide, .91, 3.63, 9.05, 1.55, f'{station or "Cal Lab"} performance review',
+          44 if not station else 34 if len(station) < 20 else 28, WHITE, True)
+    label(slide, .93, 5.22, 6.0, .55, f'{month} {year}    /    {quarter}', 21, RED, True)
+    label(slide, .93, 5.8, 2.0, .4, 'Pentrac Itron', 16, WHITE)
 
 
 def chart_at(slide, kind, box, data, *, legend=False):
@@ -115,7 +115,7 @@ def station_charts(slide, top, days, people, matrix, previous, current, prev_lab
     chart = columns(slide, (.27, top + .38, 8.28, height - .38),
                     [f'{day:02d}' for day in range(1, days + 1)],
                     [(name, matrix[name]['output']) for name in people], legend=len(people) > 1)
-    chart.category_axis.tick_labels.font.size = Pt(9)
+    chart.category_axis.tick_labels.font.size = Pt(10)
     if len(people) == 1:
         label(slide, 8.86, top, 4.1, .32, 'Output by month', 16, WHITE, True)
         chart = columns(slide, (8.75, top + .38, 4.25, height - .38),
@@ -213,7 +213,7 @@ def quality(prs, period, months, rates, coc, reports, other):
     chart.value_axis.maximum_scale = 100
     chart.value_axis.tick_labels.number_format = '0"%"'
     chart.series[0].format.line.color.rgb = ACCENT
-    chart.series[0].format.line.width = Pt(2.5)
+    chart.series[0].format.line.width = Pt(3)
     chart.series[0].marker.style = XL_MARKER_STYLE.CIRCLE
     chart.series[0].marker.size = 6
     chart.series[0].marker.format.fill.solid()

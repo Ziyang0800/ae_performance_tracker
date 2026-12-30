@@ -156,6 +156,32 @@ class DisplaySettingsTests(test_regressions.RegressionTests):
             for name in hidden.sheetnames:
                 self.assertEqual(list(shown[name].values),list(hidden[name].values))
 
+    def test_solid_report_backgrounds_and_native_quarterly_charts(self):
+        from pptx.enum.dml import MSO_FILL
+        for route in ("/export_pptx?period=2026-11", "/export_quarterly_pptx?quarter=Q1%20FY%2727"):
+            _, deck = self.pptx(route)
+            charts = []
+            for slide in deck.slides:
+                self.assertEqual(slide.background.fill.type, MSO_FILL.SOLID)
+                for shape in slide.shapes:
+                    if shape.has_text_frame:
+                        self.assertEqual(shape.fill.type, MSO_FILL.SOLID)
+                    if shape.has_table:
+                        for cell in shape.table.iter_cells():
+                            self.assertEqual(cell.fill.type, MSO_FILL.SOLID)
+                    if shape.has_chart:
+                        chart = shape.chart
+                        charts.append(chart)
+                        for path in ('./c:spPr', './c:chart/c:plotArea/c:spPr'):
+                            self.assertTrue(chart._element.xpath(path + '/a:solidFill/a:srgbClr'))
+                            self.assertFalse(chart._element.xpath(path + '/a:noFill'))
+                            self.assertFalse(chart._element.xpath(path + '//a:alpha'))
+            self.assertTrue(charts)
+            if 'quarterly' in route:
+                self.assertEqual(len(charts), 3)
+                for chart in charts:
+                    self.assertEqual([len(plot.series) for plot in chart.plots], [3, 1])
+
     def test_monthly_and_quarterly_pptx_ignore_dashboard_visibility(self):
         with self.connection() as conn:
             conn.execute("UPDATE kpi_configs SET target_value=99 WHERE kpi_key='pi'")
