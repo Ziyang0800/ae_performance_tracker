@@ -58,6 +58,16 @@ class IncentiveTargetTests(unittest.TestCase):
         self.assertEqual(scoped.active['M2'].value,monthly[-1]['total'])
         self.assertEqual(scoped['Monthly results']['A2'].value,'2026-11')
 
+    def test_long_heatmap_displays_every_month_once_in_full_width_sections(self):
+        page=self.client.get('/incentives?start=2025-11&end=2027-01').text
+        self.assertEqual(page.count('class="table mb-0 award-map"'),2)
+        self.assertIn('Nov 2025 – Oct 2026',page)
+        self.assertIn('Nov 2026 – Jan 2027',page)
+        self.assertEqual(page.count('Full range total'),2)
+        for month in ('2026-10','2026-11'):
+            self.assertEqual(page.count(f'data-open-award="1-{month}"'),1)
+        self.assertEqual(self.client.get('/incentives?year=2026').text.count('class="table mb-0 award-map"'),1)
+
     def test_confirmed_and_pending_components_have_both_annual_filters(self):
         with patch('incentives.awards',return_value=awards(None,95,3,2)):
             page=self.client.get('/incentives?year=2026').text

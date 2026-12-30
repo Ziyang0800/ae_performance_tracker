@@ -89,17 +89,22 @@
 </div>
 {% if not monthly %}
 <div data-award-panel="map" hidden>
+    {% for months in axis|batch(12) %}
+    {% if axis|length > 12 %}
+    <h2 class="h6 mt-4 mb-2">{{ month_names[months[0][5:]|int] }} {{ months[0][:4] }}{% if months|length > 1 %} – {{ month_names[months[-1][5:]|int] }} {{ months[-1][:4] }}{% endif %}</h2>
+    {% endif %}
     <div class="card award-scroll">
     <table class="table mb-0 award-map">
-        <thead><tr><th>AE · RM</th>{% for m in axis %}<th>{{ month_names[m[5:]|int] }}<small>{{ m[:4] }}</small></th>{% endfor %}<th>Total</th></tr></thead>
+        <thead><tr><th>AE · RM</th>{% for m in months %}<th>{{ month_names[m[5:]|int] }}<small>{{ m[:4] }}</small></th>{% endfor %}<th>{{ 'Full range total' if axis|length > 12 else 'Total' }}</th></tr></thead>
         <tbody>{% for p in people %}
         <tr data-related="{{ p.engineer_id }}"><th>{{ p.name }}</th>
-        {% for m in axis %}{% set r=p.by_month.get(m) %}
+        {% for m in months %}{% set r=p.by_month.get(m) %}
         <td>{% if r %}<button type="button" class="heat heat-{{ 'pending' if r.pending else r.total }}" data-open-award="{{ r.engineer_id }}-{{ m }}" title="{{ p.name }} · {{ m }} · {{ r.reason }}" aria-label="{{ p.name }} {{ m }} {{ money(r.total) }} {{ r.reason }}">{{ r.total }}{{ '*' if r.pending }}</button>{% else %}—{% endif %}</td>
         {% endfor %}<td class="fw-bold">{{ p.total }}</td></tr>
         {% endfor %}</tbody>
     </table>
     </div>
+    {% endfor %}
     <p class="small text-muted mt-2">Select an amount for its KPI breakdown. * Pending component · — No row for this AE and month. {% if expected>120 %}Only months with data are shown.{% endif %}</p>
 </div>
 {% endif %}

@@ -72,7 +72,6 @@ body:not([data-page="team"]) .card.shadow-sm { box-shadow: 0 2px 8px #17355906 !
 .table { font-variant-numeric: tabular-nums; }
 .report-table-scroll { max-height: min(65vh, 760px); overflow: auto; }
 .report-table-scroll thead { position: sticky; top: 0; z-index: 5; background: #f4f7fa; }
-.report-table-scroll .table-matrix thead th:first-child { z-index: 6; }
 .section-heading { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin: 28px 0 18px; scroll-margin-top: calc(var(--app-header-height) + 115px); }
 .section-heading h2 { color: var(--workspace-ink); font-size: 1.25rem; font-weight: 650; letter-spacing: -.025em; margin: 0 0 5px; }
 .section-heading .page-eyebrow { margin-bottom: 5px; }
@@ -233,16 +232,11 @@ body[data-page=history] [data-panel][hidden] {display:block!important} }
 .award-rules {max-width:580px; font-size:.87rem; color:#3d5979}
 .award-rules summary {text-align:right; color:#195593; font-weight:600}
 .award-rules p {font-size:.83rem; margin-bottom:6px}
-.award-scroll {overflow:auto; max-height:calc(100vh - 195px); display:block}
+.award-scroll {display:block}
 .award-scroll .incentive-table {font-size:.88rem; font-variant-numeric:tabular-nums}
 .award-scroll .incentive-table :is(td,th) {padding:10px 9px; vertical-align:middle}
 .award-scroll .incentive-table :is(td,th):first-child {min-width:145px; max-width:210px}
 .award-scroll .incentive-table :is(td,th):last-child {min-width:110px; text-align:center}
-.award-scroll .incentive-table>thead>tr>th {position:sticky; top:0; z-index:3}
-.award-scroll .incentive-table>*>tr>:is(:first-child,:last-child):not([colspan]) {position:sticky; z-index:2}
-.award-scroll .incentive-table>*>tr>:first-child {left:0}
-.award-scroll .incentive-table>*>tr>:last-child {right:0}
-.award-scroll .incentive-table>thead>tr>th:is(:first-child,:last-child) {z-index:4}
 .award-scroll .incentive-table td.award-breakdown {max-width:none; padding:12px; background:#eaf2fd}
 .award-breakdown>div {font-weight:650; padding:0 0 9px; text-align:left}
 .award-scroll .incentive-table td.award-total {color:#085f53; font-weight:700; background:#effaf6; white-space:nowrap}
@@ -299,9 +293,7 @@ body[data-page=incentive_report] .award-find {margin:9px 0;gap:10px}
 body[data-page=incentive_report] .award-scroll .incentive-table>*>tr>:not([colspan]) {padding:7px 8px;line-height:1.25}
 .award-map {text-align:center;font-variant-numeric:tabular-nums;font-size:.85rem;vertical-align:middle}
 .award-map th {background:#f2f6fb;color:#204060}
-.award-map tr th:first-child {position:sticky;left:0;min-width:166px;text-align:left;z-index:1}
-.award-map thead th {position:sticky;top:0;z-index:2}
-.award-map thead tr th:first-child {z-index:3}
+.award-map tr th:first-child {min-width:166px;text-align:left}
 .award-map thead small {display:block;color:#53667b}
 .award-map tbody td {padding:5px;min-width:56px;color:#556579}
 .heat {border:0;border-radius:6px;width:100%;padding:7px 3px;line-height:1.3;font-weight:650}
@@ -329,6 +321,34 @@ body[data-page=incentive_report] .award-scroll .incentive-table>*>tr>:not([colsp
 .close-checks input[type=checkbox] {width:17px;height:17px;flex-shrink:0;margin-top:3px;accent-color:#145fad}
 .overview-stations :is(th,td):not(:first-child) {text-align:center;font-variant-numeric:tabular-nums}
 .overview-stations thead th {background:#f2f6fb;color:#214564}
+/* One page scroll for tabbed reports. Keep both rows of the daily header together. */
+[data-panel] .table-responsive {overflow:visible}
+@media screen {
+    :is([data-panel],[data-award-panel]) {
+        --table-top:calc(var(--app-header-height) + var(--report-toolbar-height, 60px) + 12px);
+    }
+    :is([data-panel],[data-award-panel]) .table:not(.award-breakdown .table) > thead {
+        position:sticky; top:var(--table-top); z-index:5;
+        background:#f2f6fb; box-shadow:0 2px 3px #17355918;
+    }
+    :is([data-panel],[data-award-panel]) tbody tr[id],
+    #careerLedgerTable tr[id], [data-panel] td[tabindex] {scroll-margin-top:calc(var(--table-top) + 70px)}
+    [data-panel="daily"] .table-matrix {table-layout:fixed}
+    [data-panel="daily"] .table-matrix :is(th,td) {padding-inline:1px; min-width:0}
+    [data-panel="daily"] .table-matrix th[rowspan]:first-child {width:clamp(164px,16vw,305px)}
+    [data-panel="daily"] .table-matrix th[rowspan]:nth-child(2) {width:54px}
+    [data-panel="daily"] .table-matrix th[rowspan]:nth-child(3) {width:38px}
+    [data-panel="daily"] .table-matrix td[rowspan] {padding-inline:7px; overflow-wrap:anywhere}
+    .award-map thead th:last-child {width:90px}
+    .award-map th:first-child, .incentive-table td:first-child {overflow-wrap:anywhere}
+}
+@media screen and (max-width: 1440px) {
+    [data-panel] .table:not(.table-matrix) > :not(caption) > tr > *,
+    body[data-page=incentive_report] .award-scroll .incentive-table > * > tr > :not([colspan]),
+    .award-scroll .award-breakdown .table > * > tr > *,
+    .award-map thead th {padding-inline:6px}
+    [data-panel="daily"] .table-matrix td:not([rowspan]) {font-size:.74rem}
+}
 @media print {
     .quick-trigger,.dashboard-tabs,#quickFind,.review-tabs,.award-find {display:none!important}
     body[data-page=dashboard] section[data-panel][hidden] {display:block!important}

@@ -107,8 +107,18 @@
         });
     });
 
-    // Give horizontal data tables a keyboard-accessible scroll surface.
+    // Tabbed reports use the page scrollbar. Allow for wrapped filters on smaller laptops.
+    const toolbar = document.querySelector('.desktop-toolbar');
+    if (toolbar && document.querySelector('[data-panel], [data-award-panel]')) {
+        const measure = () => document.documentElement.style.setProperty(
+            '--report-toolbar-height', `${Math.ceil(toolbar.getBoundingClientRect().height)}px`);
+        measure();
+        new ResizeObserver(measure).observe(toolbar);
+    }
+
+    // Only scrollable containers need an additional keyboard stop.
     document.querySelectorAll('.table-responsive').forEach(container => {
+        if (container.closest('[data-panel]')) return;
         container.tabIndex = 0;
         container.setAttribute('role', 'region');
         const table = container.querySelector('table');

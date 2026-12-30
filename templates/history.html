@@ -1,13 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
 <style>
-    .sticky-table-header th {
-        position: sticky;
-        top: 0;
-        background-color: #f8f9fa !important;
-        z-index: 2;
-        box-shadow: 0 1px 2px rgba(0,0,0,0.08);
-    }
     .badge-soft-green { background-color: #d1e7dd; color: #0f5132; font-weight: bold; border: 1px solid #badbcc; }
     .badge-soft-amber { background-color: #fff3cd; color: #664d03; font-weight: bold; border: 1px solid #ffecb5; }
     .badge-soft-red   { background-color: #f8d7da; color: #842029; font-weight: bold; border: 1px solid #f5c2c7; }
@@ -32,9 +25,6 @@
         .table-responsive {
             max-height: none !important;
             overflow: visible !important;
-        }
-        .sticky-table-header th {
-            position: static !important;
         }
         .collapse {
             display: block !important;
@@ -281,9 +271,9 @@
         <small class="text-muted" id="ledgerRowCount">{{ ledger|length }} month(s) on record</small>
     </div>
 
-    <div class="table-responsive" style="max-height: 520px; overflow-y: auto;">
+    <div class="table-responsive">
         <table class="table table-hover align-middle mb-0 text-center" id="careerLedgerTable" style="font-size: 0.83rem;">
-            <thead class="sticky-table-header">
+            <thead class="table-light">
                 <tr>
                     <th class="text-start">Month</th>
                     <th>Station</th>
