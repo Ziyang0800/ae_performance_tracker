@@ -1810,7 +1810,7 @@ def export_quarterly_pptx():
     )
 
 
-def _quarterly_slides(quarter, *, publishing=False):
+def _quarterly_slides(quarter, *, publishing=False, legacy_preview=None):
     with closing(get_reporting_db()) as conn:
         rows = conn.execute("""SELECT DISTINCT cal_year, cal_month FROM main.calibrations
             WHERE cal_year IS NOT NULL AND cal_month IS NOT NULL ORDER BY cal_year, cal_month""")
@@ -1821,16 +1821,16 @@ def _quarterly_slides(quarter, *, publishing=False):
             if not available:
                 return None
             quarter = next(reversed(available))
-        stream = generate_quarterly_deck(conn, quarter, calculate_quarterly_engine)
+        stream = generate_quarterly_deck(conn, quarter, calculate_quarterly_engine, legacy_preview=legacy_preview)
     clean_q = re.sub(r'[^a-zA-Z0-9_]', '_', quarter)
     return stream, f"Quarterly_Report_Slides_{clean_q}.pptx", quarter.replace("'", "")
 
 
-def _publication_slides(period, station, quarter):
+def _publication_slides(period, station, quarter, *, legacy_preview=None):
     if quarter is not None:
         if station or period:
             abort(400, "Quarterly reports cover all stations.")
-        return _quarterly_slides(quarter, publishing=True)
+        return _quarterly_slides(quarter, publishing=True, legacy_preview=legacy_preview)
     stream, filename, when = _monthly_slides(period, station)
     return stream, filename, when.strftime('%B %Y')
 
@@ -1882,8 +1882,14 @@ def publication_preview():
     folder = slide_publish._settings()['DRIVE_FOLDER_ID'].strip()
 
     def fingerprint():
-        stream, filename, label = _publication_slides(period, station, quarter)
-        return dict(key=slide_publish._report_key(folder, filename, station, stream.getvalue()),
+        baseline = slide_publish.archive_baseline(app.instance_path, quarter)
+        legacy = io.BytesIO() if baseline and not baseline['layout_key'] else None
+        stream, filename, label = _publication_slides(period, station, quarter, legacy_preview=legacy)
+        key = slide_publish._report_key(folder, filename, station, stream.getvalue())
+        if baseline:
+            previous = slide_publish._report_key(folder, filename, station, legacy.getvalue()) if legacy else None
+            key = slide_publish.match_archive_layout(app.instance_path, baseline, key, previous)
+        return dict(key=key,
                     filename=filename, month=label, destination=' / '.join(slide_publish.folder_names(label)))
 
     with closing(get_db()) as reader:

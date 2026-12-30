@@ -174,6 +174,30 @@ def _report_key(folder, filename, station, deck):
     return digest.hexdigest()
 
 
+def archive_baseline(instance, quarter):
+    """Only the original FY25/26 silent batch predates the quarterly layout change."""
+    if not quarter or not re.fullmatch(r"Q[1-4] FY'2[56]", quarter):
+        return None
+    with store(instance) as db:
+        latest = next((r for r in history(db, {}) if r['month'] == quarter.replace("'", "")), None)
+        if not latest or not latest['archive'] or latest['version'] != 1:
+            return None
+        return db.execute('SELECT key,layout_key FROM reports LEFT JOIN quarter_layout_6543cbf USING(key) '
+                          'WHERE key=?', (latest['key'],)).fetchone()
+
+
+def match_archive_layout(instance, baseline, current, previous):
+    # Neither the stored report key nor the Drive file is changed. Never move this baseline again.
+    if baseline['layout_key'] is not None:
+        return baseline['key'] if current == baseline['layout_key'] else current
+    if previous != baseline['key'] or current == previous:
+        return current
+    with store(instance) as db, db:
+        db.execute('INSERT OR IGNORE INTO quarter_layout_6543cbf VALUES (?,?)', (previous, current))
+        saved = db.execute('SELECT layout_key FROM quarter_layout_6543cbf WHERE key=?', (previous,)).fetchone()
+        return previous if saved[0] == current else current
+
+
 @contextmanager
 def store(instance):
     """Keep publishing state independent of the reporting database."""
@@ -185,6 +209,7 @@ def store(instance):
             db.execute("""CREATE TABLE IF NOT EXISTS recipients (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
                 email TEXT UNIQUE COLLATE NOCASE NOT NULL, enabled INTEGER, selected INTEGER)""")
+            db.execute('CREATE TABLE IF NOT EXISTS quarter_layout_6543cbf (key TEXT PRIMARY KEY, layout_key TEXT NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY)')
             if not db.execute("SELECT 1 FROM migrations WHERE name='recipients'").fetchone():
                 try:

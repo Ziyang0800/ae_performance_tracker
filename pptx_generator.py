@@ -1066,7 +1066,7 @@ def _add_quarterly_comparison_slides(prs, conn, q_key, quarter_months, quarterly
             period_keys.append(key)
     index = period_keys.index(q_key)
     previous_key = period_keys[index - 1] if index > 0 else None
-    groups, overall, *_ = quarterly_engine(conn, q_key)
+    groups, overall, _, _, exclusions, _ = quarterly_engine(conn, q_key)
     previous_groups, previous_overall = [], {}
     if previous_key:
         previous_groups, previous_overall, *_ = quarterly_engine(conn, previous_key)
@@ -1130,10 +1130,10 @@ def _add_quarterly_comparison_slides(prs, conn, q_key, quarter_months, quarterly
             if change:
                 improving = change < 0 if key == 'errors' else change > 0
                 p.font.color.rgb = RGBColor(20, 115, 70) if improving else RGBColor(183, 48, 48)
-    return [slide]
+    return [slide], exclusions
 
 
-def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
+def generate_quarterly_deck(conn, selected_quarter, quarterly_engine, *, legacy_preview=None):
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
@@ -1908,13 +1908,7 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
 
             curr_y += t_h + 0.25
 
-    if len(prs.slides) > before_justifications:
-        fn_box = slide8.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.45), Inches(6.72), Inches(9.3), Inches(0.38))
-        fn_box.fill.solid(); fn_box.fill.fore_color.rgb = RGBColor(255, 242, 204)
-        fn_box.line.color.rgb = RGBColor(192, 0, 0); fn_box.line.width = Pt(1.0)
-        p_fn = fn_box.text_frame.paragraphs[0]
-        p_fn.text = "The following slides explain missed TAT targets."
-        p_fn.font.name, p_fn.font.size, p_fn.font.color.rgb = "Arial", Pt(11), RGBColor(192, 0, 0)
+    fn_box = _tat_note(slide8) if len(prs.slides) > before_justifications else None
 
     # -------------------------------------------------------------------------
     # FINAL SLIDE: THANK YOU
@@ -1934,7 +1928,9 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
 
     # Keep the Analytics reading order while retaining every existing report exhibit.
     original_slides = list(prs.slides)
-    comparisons = _add_quarterly_comparison_slides(prs, conn, q_key, quarter_months, quarterly_engine)
+    comparisons, exclusions = _add_quarterly_comparison_slides(prs, conn, q_key, quarter_months, quarterly_engine)
+    if legacy_preview is not None:
+        original_ids = [entry.rId for entry in prs.slides._sldIdLst]
     fixed = {slide.slide_id for slide in [slide1, slide2, slide3, slide4, slide5, slide_end]}
     details = [slide for slide in original_slides if slide.slide_id not in fixed]
     ordered = [slide1, slide2, slide5] + details + comparisons + [slide3, slide4]
@@ -1948,5 +1944,59 @@ def generate_quarterly_deck(conn, selected_quarter, quarterly_engine):
 
     output_stream = io.BytesIO()
     _save_report(prs, output_stream, quarterly=True)
+    if legacy_preview is not None:
+        # Only the comparison copy uses the pre-6543cbf layout. The export is already final.
+        _legacy_quarter_preview(prs, original_ids, t_box1, tf2, slide8, fn_box, exclusions, legacy_preview)
     output_stream.seek(0)
     return output_stream
+
+
+def _tat_note(slide8):
+    fn_box = slide8.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.45), Inches(6.72), Inches(9.3), Inches(0.38))
+    fn_box.fill.solid(); fn_box.fill.fore_color.rgb = RGBColor(255, 242, 204)
+    fn_box.line.color.rgb = RGBColor(192, 0, 0); fn_box.line.width = Pt(1.0)
+    p_fn = fn_box.text_frame.paragraphs[0]
+    p_fn.text = "The following slides explain missed TAT targets."
+    p_fn.font.name, p_fn.font.size, p_fn.font.color.rgb = "Arial", Pt(11), RGBColor(192, 0, 0)
+    return fn_box
+
+
+def _legacy_quarter_preview(prs, original_ids, title, outline, scorecard, note, excluded, stream):
+    """Restore just the former template elements for an exact archive fingerprint."""
+    monthly._fill(title.fill, monthly.PANEL)
+    outline.paragraphs[-1].runs[0].text = "4. Appendix: resources and coverage"
+    if note is None:
+        note = _tat_note(scorecard)
+        monthly._fill(note.fill, monthly.PANEL)
+        monthly._type(note.text_frame, monthly.AMBER)
+    note.text_frame.paragraphs[0].runs[0].text = "* TAT justifications follow. Productivity remains in the KPI summary."
+    blank_layout = prs.slide_layouts[6]
+    if excluded["calibrations"] or excluded["rejections"]:
+        exclusion_slide = prs.slides.add_slide(blank_layout)
+        set_slide_background(exclusion_slide, prs, "Grey Wave.png", BG_COLOR)
+        title = exclusion_slide.shapes.add_textbox(Inches(1.6), Inches(0.35), Inches(11.1), Inches(0.8))
+        title.text_frame.text = "SEGMENT REPORT COVERAGE"
+        title.text_frame.paragraphs[0].font.name = monthly.FONT
+        title.text_frame.paragraphs[0].font.size = Pt(26)
+        title.text_frame.paragraphs[0].font.color.rgb = monthly.INK
+        note = exclusion_slide.shapes.add_textbox(Inches(0.5), Inches(1.5), Inches(12), Inches(4.5))
+        note.text_frame.word_wrap = True
+        note.text_frame.text = (
+            f"{excluded['calibrations']} calibration units and {excluded['rejections']} rejection records "
+            "excluded from segment metrics because "
+            "their Model ID is blank, unmapped, or assigned to a group outside this report.\n\n"
+            "Monthly lab/staff output remains unchanged. Existing proportional labor allocation "
+            "is retained. Map the models and regenerate the report to include them.\n\n"
+            "See the quarterly Excel audit for the model-level exclusion breakdown."
+        )
+        for paragraph in note.text_frame.paragraphs:
+            paragraph.font.size = Pt(18)
+            paragraph.font.color.rgb = monthly.LABEL
+        monthly._fill(exclusion_slide.background.fill, monthly.BACKGROUND)
+        for shape in (title, note):
+            monthly._fill(shape.fill, monthly.BACKGROUND)
+            monthly._type(shape.text_frame, monthly.INK if shape is title else monthly.LABEL)
+        # The former coverage slide was created sixth, then displayed in the appendix.
+        original_ids.insert(5, prs.slides._sldIdLst[-1].rId)
+        prs.part.rename_slide_parts(original_ids)
+    prs.save(stream)

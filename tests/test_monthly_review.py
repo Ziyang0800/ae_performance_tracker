@@ -261,6 +261,39 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
         self.assertIn('≥3.7', cells)
         self.assertNotIn('Old heading', cells)
 
+    def test_quarterly_layout_acknowledgement(self):
+        import json
+        import slide_publish as drive
+
+        quarter = "Q1 FY'25"
+        with self.connection() as db:
+            db.execute("INSERT INTO calibrations(cal_by,cal_day,cal_month,cal_year,category,mos) VALUES('test.ae',1,11,2024,'CRD_ETE',1)")
+        legacy = io.BytesIO()
+        stream, filename, label = self.web._quarterly_slides(quarter, legacy_preview=legacy)
+        key = drive._report_key('root', filename, '', legacy.getvalue())
+        current = drive._report_key('root', filename, '', stream.getvalue())
+        self.assertNotEqual(key, current)
+        state = dict(month=label, filename=filename, link='unchanged', archive=True, version=1,
+                     published='30 December 2026 21:00 UTC')
+        instance = self.tmp.name
+        with patch.object(self.web.app, 'instance_path', instance), patch.object(drive, '_settings', return_value={'DRIVE_FOLDER_ID':'root', 'SLIDE_RECIPIENTS':''}), patch.object(drive, '_request', side_effect=AssertionError):
+            with drive.store(instance) as db, db:
+                db.execute('INSERT INTO reports VALUES (?,?,0)', (key, json.dumps(state)))
+            self.assertIsNone(drive.archive_baseline(instance, "Q1 FY'27"))
+            self.assertIsNone(drive.archive_baseline(instance, None))
+            baseline = drive.archive_baseline(instance, quarter)
+            self.assertEqual(drive.match_archive_layout(instance, baseline, 'edited', 'different'), 'edited')
+            self.assertIsNone(drive.archive_baseline(instance, quarter)['layout_key'])
+            preview = self.client.post('/api/publications/preview', data={'quarter':quarter}).json
+            self.assertEqual(preview['key'], key)
+            saved = drive.archive_baseline(instance, quarter)
+            self.assertEqual(saved['layout_key'], current)
+            self.assertEqual(drive.match_archive_layout(instance, saved, current, None), key)
+            self.assertEqual(drive.match_archive_layout(instance, saved, 'new-data', None), 'new-data')
+            self.assertEqual(drive.match_archive_layout(instance, baseline, 'later-change', key), 'later-change')
+            with drive.store(instance) as db:
+                self.assertEqual(json.loads(db.execute('SELECT state FROM reports WHERE key=?', (key,)).fetchone()[0]), state)
+
     def test_silent_quarterly_archive(self):
         import os
         import slide_publish as drive
