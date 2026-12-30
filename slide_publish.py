@@ -330,7 +330,7 @@ def history(db, settings, *, migrate=False):
         events = state.get('events', [])
         latest = {event['email']: event for event in events}
         records.append(dict(key=row['key'], link=state['link'], filename=filename,
-                            quarterly=state.get('month', '').startswith('Q'),
+                            quarterly=state.get('month', '').startswith('Q'), manual_grants=state.get('manual_grants', 0),
                             published=published.astimezone(MYT).strftime('%d %b %Y, %H:%M MYT'),
                             publisher=state.get('publisher', 'Not recorded'), version=counts[filename] if filename else None,
                             station=state.get('station', ''), month=state.get('month', 'Previous publication'),
@@ -503,6 +503,11 @@ def publish(instance, *, actor, emails, deck=None, filename=None, month=None, st
                     _record(state, address, 'Unconfirmed', actor)
                     failed += 1
                 save()
+            # Only this initial backfill has owner-managed permissions. Keep the Drive events.
+            if silent and not historical and re.fullmatch(r'Q[1-4] FY2[56]', month):
+                for address in sorted(recipients):
+                    _record(state, address, 'Verified manually', actor)
+                state['manual_grants'] = failed
             if failed:
                 message = f'Unconfirmed shares: {failed}. {issue}'
             elif silent:

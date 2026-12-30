@@ -261,6 +261,55 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
         self.assertIn('≥3.7', cells)
         self.assertNotIn('Old heading', cells)
 
+    def test_silent_quarterly_archive(self):
+        import os
+        import slide_publish as drive
+
+        path = '/publications/archive/quarters'
+        form = dict(period='2025-Q1', action='archive', recipient='viewer@example.test')
+        env = {f'GOOGLE_{k}': 'mock' for k in ('CLIENT_ID', 'CLIENT_SECRET', 'REFRESH_TOKEN')}
+        env.update(DRIVE_FOLDER_ID='root', SLIDE_RECIPIENTS=form['recipient'])
+        file = dict(id='published', webViewLink='https://drive.google.com/file/d/published/view',
+                    parents=['folder'], trashed=False, mimeType=drive.PPTX)
+        calls = []
+
+        def api(url, token=None, data=None, content_type=None):
+            calls.append(url)
+            if url.endswith('/token'):
+                return {'access_token': 'fake'}
+            if 'generateIds' in url:
+                return {'ids': ['published']}
+            if '/upload/' in url:
+                return file
+            if '/permissions?' in url:
+                if data:
+                    self.assertIn('sendNotificationEmail=false', url)
+                    raise OSError('unconfirmed')
+                return {'permissions': [] if '/published/' in url else [{'role': 'owner'}]}
+            return {'files': [{'id': 'folder'}]}
+
+        with patch.dict(os.environ, env), patch.object(self.web.app, 'instance_path', self.tmp.name), patch.object(drive, '_request', side_effect=api):
+            self.assertEqual(self.client.get(path).text.count('data-period="20'), 8)
+            for period in ('2024-Q4', '2027-Q1'):
+                self.assertEqual(self.client.post(path, data=dict(form, period=period)).status_code, 400)
+            self.assertEqual(self.client.post(path, data=form).json['status'], 'Missing inputs')
+            self.assertFalse(calls)
+            with self.connection() as db:
+                for y, m in [(2024, 11), (2024, 12), (2025, 1)]:
+                    db.execute("INSERT INTO attendance(formal_name,day,month,year,raw_status,capped_hours) VALUES('Test AE',1,?,?,'8',8)", (m,y))
+                    db.execute("INSERT INTO calibrations(cal_by,cal_day,cal_month,cal_year,category,mos) VALUES('test.ae',1,?,?,'CRD_NEW',1)", (m,y))
+            self.assertTrue(self.client.post(path, data=form).json['partial'])
+            self.assertEqual(self.client.post(path, data=form).json['status'], 'Published')
+            self.assertEqual(sum('/upload/' in url for url in calls), 1)
+            self.assertEqual(sum('sendNotificationEmail=false' in url for url in calls), 1)
+            html = self.client.get(path).text
+            self.assertIn('Verified manually', html)
+            self.assertIn('1 unconfirmed at upload', html)
+            with self.connection() as db:
+                db.execute("UPDATE access_users SET role='manager' WHERE username='test.owner'")
+            self.assertEqual(self.client.post(path, data=form).status_code, 403)
+            self.assertEqual(self.client.get(path).status_code, 403)
+
     def test_quarterly_publication(self):
         import os
         from urllib.parse import parse_qs, urlsplit

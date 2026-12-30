@@ -1,4 +1,4 @@
-"""Owner-only calendar archive. Each request works on at most one monthly presentation."""
+"""Owner-only archive. Each request handles at most one presentation."""
 from contextlib import closing
 from datetime import datetime
 
@@ -42,7 +42,54 @@ def _existing(records, month):
     return next((r for r in records if r['month'] == month and not r['station']), None)
 
 
-def register(app, get_db, monthly_context, checks, slides):
+def _quarter_ready(db, months):
+    return all(db.execute("""SELECT EXISTS(SELECT 1 FROM calibrations WHERE cal_year=? AND cal_month=?)
+                           AND EXISTS(SELECT 1 FROM attendance WHERE year=? AND month=?)""",
+                          (year, month, year, month)).fetchone()[0] for year, month in months)
+
+
+def register(app, get_db, monthly_context, checks, slides, quarterly_slides, quarter_months):
+    quarters = {f'{year}-Q{q}': f"Q{q} FY'{year % 100}" for year in (2025, 2026) for q in range(1, 5)}
+
+    @app.route('/publications/archive/quarters', methods=['GET', 'POST'])
+    def quarterly_archive():
+        if g.access_user['role'] != 'owner':
+            abort(403)
+        try:
+            with drive.store(app.instance_path) as db:
+                records = [r for r in drive.history(db, {}) if r['quarterly']]
+                contacts = [c for c in drive.contacts(db) if c['enabled']]
+            period = request.form.get('period')
+            if request.method == 'POST' and (period not in quarters or request.form.get('action') != 'archive'):
+                abort(400)
+            rows = []
+            with closing(get_db()) as db:
+                revision = report_cache.revision(db)
+                for code, key in quarters.items():
+                    if request.method == 'POST' and code != period:
+                        continue
+                    label = key.replace("'", "")
+                    old = _existing(records, label)
+                    status = 'Published' if old else 'Ready' if _quarter_ready(db, quarter_months(key)) else 'Missing inputs'
+                    rows.append(dict(period=code, label=label, report=old, status=status))
+            if request.method == 'GET':
+                return render_template('publication_archive.html', quarterly=True, rows=rows,
+                                       contacts=contacts, records=records)
+            if rows[0]['status'] != 'Ready':
+                return jsonify(status=rows[0]['status'])
+            stream, filename, label = quarterly_slides(quarters[period], publishing=True)
+            with closing(get_db()) as db:
+                if revision != report_cache.revision(db):
+                    raise drive.PublishError('Source data changed. Refresh and review this quarter.')
+            result, code = drive.publish(app.instance_path, actor=g.access_user['username'],
+                                         emails=request.form.getlist('recipient'), silent=True,
+                                         deck=stream.getvalue(), filename=filename, month=label)
+            if code != 200:
+                return jsonify(result), code
+            return jsonify(status='Check sharing' if result.get('partial') else 'Published', **result)
+        except (drive.PublishError, QualityReviewRequired) as exc:
+            return jsonify(message=str(exc)), 409
+
     @app.route('/publications/archive', methods=['GET', 'POST'])
     def publication_archive():
         if g.access_user['role'] != 'owner':

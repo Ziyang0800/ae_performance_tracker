@@ -8,6 +8,7 @@
 - A03, A04, A05 and incentive approval history remain deferred.
 
 ## Archive progress
+- Analytics > Export > Historical Quarterly Publishing covers Q1 FY25 through Q4 FY26 only. Check live rows before resuming. Silent viewer requests preserve failures in event history. Manual verification does not confirm actual Drive access. Normal publishing remains separate.
 - Dashboard > Export > Historical publishing starts November 2024 through the previous month. Review flagged months in Data Health. Never replace past versions.
 - All 25 months through November 2026 were published. The 24 historical uploads through October 2026 have a one-time owner acknowledgement in slide_publish.py. Verified manually means the owner handles permissions outside the app. It does not establish actual Drive access. Preserve event history and do not retry or notify without approval. Future sharing checks remain live.
 

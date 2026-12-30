@@ -2953,7 +2953,8 @@ def github_deploy():
     return "Code pulled and web app reloaded successfully!", 200
 
 
-publication_archive.register(app, get_db, monthly_dashboard_context, dashboard_checks, _monthly_slides)
+publication_archive.register(app, get_db, monthly_dashboard_context, dashboard_checks, _monthly_slides,
+                             _quarterly_slides, quarter_months_for_key)
 monthly_review.register(app, get_db, monthly_dashboard_context, dashboard_checks,
                         resolve_engineer_station, is_working_day_status)
 activity_log.register(app, get_db)

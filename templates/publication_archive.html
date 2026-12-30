@@ -1,16 +1,18 @@
 {% extends 'base.html' %}
 {% block content %}
+{% set unit = 'quarters' if quarterly else 'months' %}
 <div class="report-page-heading">
     <div class="page-eyebrow">Publication centre</div>
     <h1>Historical publishing</h1>
-    <p>Completed months from November 2024 · All stations · Calendar year and month folders</p>
+    {% if quarterly %}<p>Q1 FY25 through Q4 FY26 &middot; All stations &middot; Fiscal year and quarter folders</p>
+    {% else %}<p>Completed months from November 2024 · All stations · Calendar year and month folders</p>{% endif %}
 </div>
 <nav class="nav nav-tabs mb-3">
-    <a class="nav-link" href="{{ url_for('dashboard') }}#publications">Publication history</a>
+    <a class="nav-link" href="{{ url_for('analytics' if quarterly else 'dashboard') }}#publications">Publication history</a>
     <a class="nav-link active" aria-current="page">Historical publishing</a>
     <a class="nav-link" href="{{ url_for('access_manage',view='publishing') }}">Recipients</a>
 </nav>
-<div class="row g-3" id="archive">
+<div class="row g-3" id="archive" data-unit="{{ unit }}">
 <section class="col-lg-8">
 <div class="card p-3">
     <div class="d-flex gap-2 align-items-center flex-wrap mb-3">
@@ -19,14 +21,14 @@
             {% for row in rows %}{% if loop.changed(row.period[:4]) %}<option>{{ row.period[:4] }}</option>{% endif %}{% endfor %}
         </select>
         <select id="arcFilter" class="form-select form-select-sm w-auto" aria-label="Publication status">
-            <option>All months</option><option>Unpublished</option><option>Ready</option><option>Published</option><option>Review</option>
+            <option>All {{ unit }}</option><option>Unpublished</option><option>Ready</option><option>Published</option><option>Review</option>
         </select>
-        <button class="btn btn-sm btn-outline-primary ms-auto" id="arcSelect">Select ready months</button>
+        <button class="btn btn-sm btn-outline-primary ms-auto" id="arcSelect">Select ready {{ unit }}</button>
         <button class="btn btn-sm btn-light" id="arcClear">Clear</button>
     </div>
     <p class="small text-muted" id="arcCounts" role="status">Checking data readiness…</p>
     <table class="table align-middle mb-0">
-        <thead><tr><th aria-label="Select"></th><th>Reporting month</th><th>Status</th><th>Actions</th></tr></thead>
+        <thead><tr><th aria-label="Select"></th><th>Reporting {{ "quarter" if quarterly else "month" }}</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody>
         {% for row in rows %}
         <tr data-period="{{ row.period }}" data-state="{{ row.status }}">
@@ -39,6 +41,7 @@
                     <small class="text-danger">Check access</small>
                     {% elif row.status == 'Published' and 'Verified manually' in statuses %}
                     <small class="text-success" title="Drive permissions managed by the owner">Verified manually</small>
+                    {% if row.report.manual_grants %}<small class="d-block text-warning-emphasis">{{ row.report.manual_grants }} unconfirmed at upload</small>{% endif %}
                     {% elif statuses | unique | list == ['Verified'] %}
                     <small class="text-success">Verified by Drive</small>
                     {% endif %}
@@ -47,7 +50,7 @@
             <td class="small">
             {% if row.report %}<a href="{{ row.report.link }}" target="_blank" rel="noopener noreferrer">Open in Drive ↗</a>
             {% if row.status=='Check sharing' %}<button class="btn btn-link btn-sm" data-retry='{{ row.report.recipients | selectattr("status","in",["Pending","Unconfirmed","Failed"]) | map(attribute="email") | list | tojson }}'>Retry silently</button>{% endif %}
-            {% else %}<a href="{{ url_for('data_health',period=row.period) }}" class="arcReview">Review data</a>{% endif %}
+            {% elif not quarterly %}<a href="{{ url_for('data_health',period=row.period) }}" class="arcReview">Review data</a>{% endif %}
             </td>
         </tr>
         {% endfor %}
@@ -58,8 +61,8 @@
 <aside class="col-lg-4">
 <div class="card p-4 position-sticky" style="top:calc(var(--app-header-height) + 18px)">
     <div class="eyebrow text-success">Silent sharing</div>
-    <h2 class="h5 fw-bold mt-2">Archive monthly slides</h2>
-    <p class="small text-muted">Reports include working hours. Selected recipients get viewer access without a Drive invitation. Existing months are skipped.</p>
+    <h2 class="h5 fw-bold mt-2">Archive {{ "quarterly" if quarterly else "monthly" }} slides</h2>
+    <p class="small text-muted">Reports include working hours. Selected recipients get viewer access without a Drive invitation. Existing {{ unit }} are skipped.{% if quarterly %} The owner handles verification manually for this batch. Check history for unsuccessful grants.{% endif %}</p>
     <strong class="small mb-2">Recipients</strong>
     {% for contact in contacts %}
     <label class="form-check mb-2"><input class="form-check-input arcContact" type="checkbox" value="{{ contact.email }}" {{ 'checked' if contact.selected }}> {{ contact.name }} <span class="small text-muted text-break">{{ contact.email }}</span></label>
@@ -72,12 +75,12 @@
     <progress class="w-100 mt-3" id="arcProgress" hidden></progress>
     <div class="small mt-2" id="arcMessage" role="status"></div>
     <div class="small text-muted mt-2">Keep this tab open. If interrupted, reopen this page to resume. Pausing or cancelling takes effect after the current file.</div>
-    <hr>
+    {% if not quarterly %}<hr>
     <strong>Organize existing files</strong>
     <p class="small text-muted mt-2">Move previously published files into year and month folders. Check file IDs, links, contents and permissions without sending invitations.</p>
-    <button class="btn btn-outline-primary btn-sm" id="arcMove" data-keys='{{ records|map(attribute="key")|list|tojson }}' {{ 'disabled' if not records }}>Organize {{ records|length }} published files</button>
+    <button class="btn btn-outline-primary btn-sm" id="arcMove" data-keys='{{ records|map(attribute="key")|list|tojson }}' {{ 'disabled' if not records }}>Organize {{ records|length }} published files</button>{% endif %}
 </div>
 </aside>
 </div>
-<script defer src="{{ url_for('static',filename='archive.js') }}"></script>
+<script defer src="{{ url_for('static',filename='archive.js', v='quarters-1') }}"></script>
 {% endblock %}

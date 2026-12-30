@@ -4,7 +4,8 @@
     const contacts = [...document.querySelectorAll('.arcContact')];
     const selected = () => rows.filter(r => r.querySelector('input').checked);
     const addresses = () => contacts.filter(c => c.checked).map(c => c.value);
-    const storage = 'nkw.archive.selection';
+    const unit = document.getElementById('archive').dataset.unit;
+    const storage = unit === 'quarters' ? 'nkw.archive.quarters' : 'nkw.archive.selection';
     const restored = new Set(JSON.parse(localStorage.getItem(storage) || '[]'));
     let running = false, pause = false, cancel = false, scanning = true;
     const ready = row => ['Ready', 'Failed'].includes(row.dataset.state);
@@ -38,12 +39,12 @@
         }
         const visible = rows.filter(r => !r.hidden);
         const count = fn => visible.filter(fn).length;
-        $('Counts').textContent = visible.length + ' months · ' + count(published) + ' published · ' +
+        $('Counts').textContent = visible.length + ' ' + unit + ' · ' + count(published) + ' published · ' +
             count(ready) + ' ready · ' + count(review) + ' for review' + (scanning ? ' · Checking…' : '');
         $('Start').textContent = 'Review selection (' + selected().length + ')';
         $('Start').disabled = running || scanning || !selected().length || !addresses().length;
         $('Select').disabled = $('Clear').disabled = running || scanning;
-        $('Move').disabled = running || scanning || !JSON.parse($('Move').dataset.keys).length;
+        if ($('Move')) $('Move').disabled = running || scanning || !JSON.parse($('Move').dataset.keys).length;
         for (const input of [...contacts, ...document.querySelectorAll('[data-retry]')]) input.disabled = running || scanning;
         if (!scanning) localStorage.setItem(storage, JSON.stringify(selected().map(r => r.dataset.period)));
     }
@@ -112,7 +113,7 @@
     };
     $('Clear').onclick = () => { rows.forEach(r => r.querySelector('input').checked = false); render(); };
     $('Start').onclick = () => batch('archive', selected(), addresses());
-    $('Move').onclick = () => batch('organize', JSON.parse($('Move').dataset.keys));
+    if ($('Move')) $('Move').onclick = () => batch('organize', JSON.parse($('Move').dataset.keys));
     $('Pause').onclick = () => { pause = true; message('Pausing after this file…'); };
     $('Cancel').onclick = () => { cancel = true; message('Stopping after this file…'); };
     document.getElementById('archive').onchange = render;
@@ -125,12 +126,14 @@
             try {
                 const result = await post('check', {period:row.dataset.period});
                 row.dataset.state = result.status;
-                if (ready(row) && restored.has(row.dataset.period)) row.querySelector('input').checked = true;
             } catch { row.dataset.state = 'Check failed'; }
             render();
         }
+        for (const row of rows) {
+            if (ready(row) && restored.has(row.dataset.period)) row.querySelector('input').checked = true;
+        }
         scanning = false;
-        if (selected().length) message('Unfinished months restored. Confirm the recipients before resuming.');
+        if (selected().length) message('Unfinished ' + unit + ' restored. Confirm the recipients before resuming.');
         render();
     })();
 })();
