@@ -128,11 +128,20 @@
         if (!input.hidden) input.select();
         else list.querySelector('input')?.focus();
     });
-    document.querySelectorAll('.editable-cell').forEach(cell => {
-        cell.addEventListener('dblclick', () => openEditor(cell));
-        cell.addEventListener('keydown', event => {
-            if (event.key === 'Enter') openEditor(cell);
-        });
+    document.addEventListener('dblclick', event => {
+        if (event.target.matches('.editable-cell')) openEditor(event.target);
+    });
+    document.addEventListener('keydown', event => {
+        const cell = event.target;
+        if (!cell.matches('.editable-cell')) return;
+        if (event.key === 'Enter') openEditor(cell);
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        const next = event.key === 'ArrowLeft' ? cell.previousElementSibling : cell.nextElementSibling;
+        if (!next?.matches('.editable-cell')) return;
+        event.preventDefault();
+        cell.parentElement.querySelector('.editable-cell[tabindex="0"]').tabIndex = -1;
+        next.tabIndex = 0;
+        next.focus();
     });
     document.querySelectorAll('.review-count').forEach(cell => cell.addEventListener('click', () => openEditor(cell)));
     byId('editCellForm').addEventListener('submit', async event => {

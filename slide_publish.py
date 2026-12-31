@@ -164,6 +164,18 @@ def _upload(token, folder, file_id, filename, deck):
     return _request(url + '&fields=' + FIELDS, token, body, 'multipart/related; boundary=' + boundary)
 
 
+def content_key(deck):
+    """Compare visible slide text and chart values separately from the exact file key."""
+    digest = hashlib.sha256()
+    with ZipFile(io.BytesIO(deck)) as archive:
+        for name in sorted(archive.namelist()):
+            if name.startswith(('ppt/slides/slide', 'ppt/charts/chart')) and name.endswith('.xml'):
+                digest.update(name.encode())
+                for value in re.findall(rb'<(?:a:t|c:v)\b[^>]*>(.*?)</(?:a:t|c:v)>', archive.read(name), re.S):
+                    digest.update(value + b'\0')
+    return digest.hexdigest()
+
+
 def _report_key(folder, filename, station, deck):
     # Ignore ZIP timestamps and Office save metadata so repeated exports match.
     digest = hashlib.sha256(json.dumps([folder, filename, station]).encode())
@@ -354,7 +366,7 @@ def history(db, settings, *, migrate=False):
         published = datetime.strptime(state['published'], '%d %B %Y %H:%M UTC').replace(tzinfo=timezone.utc)
         events = state.get('events', [])
         latest = {event['email']: event for event in events}
-        records.append(dict(key=row['key'], link=state['link'], filename=filename,
+        records.append(dict(key=row['key'], content_key=state.get('content_key'), link=state['link'], filename=filename,
                             quarterly=state.get('month', '').startswith('Q'), manual_grants=state.get('manual_grants', 0),
                             published=published.astimezone(MYT).strftime('%d %b %Y, %H:%M MYT'),
                             publisher=state.get('publisher', 'Not recorded'), version=counts[filename] if filename else None,
@@ -485,7 +497,8 @@ def publish(instance, *, actor, emails, deck=None, filename=None, month=None, st
                 target = _parent(token, folder, info, state.get('month', month))
             state['link'] = _verified_link(info, target, file_id)
             if 'published' not in state:
-                state.update(version=1 + sum(r['filename'] == filename for r in history(db, settings)),
+                state.update(content_key=content_key(deck) if deck else None,
+                             version=1 + sum(r['filename'] == filename for r in history(db, settings)),
                              published=datetime.now(timezone.utc).strftime('%d %B %Y %H:%M UTC'),
                              publisher=actor, filename=filename, month=month, station=station, archive=silent)
             elif not historical and not state.get('filename'):

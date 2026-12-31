@@ -2,10 +2,10 @@
 
 ## Current state
 - Main deploys via signed webhook. Check git log -1, remote main, latest signed delivery and the authenticated site. See docs/DEPLOYMENT.md.
-- Analytics shows Keysight fiscal spans (Nov-Jan, Feb-Apr, May-Jul, Aug-Oct). FY ends in October. Quarterly slides share the monthly charcoal palette.
-- Owner quarterly publishing in Analytics uses Quarterly Reports / FY2027 / Q1 under the same restricted Drive root. History is separate from monthly publishing. Five focused checks passed with mocked Drive, including duplicate suppression and role checks.
-- Previous reporting checks passed, 56 KPI and incentive comparisons unchanged. Quarterly exports now use a no-fill cover textbox, omit the segment coverage slide and show the TAT note only when explanations follow. Q4 FY26 sample rendered 16 slides, 18 tables and 12 series unchanged. Leave previously published decks intact. Use isolated databases for tests.
-- A03, A04, A05 and incentive approval history remain deferred.
+- Keysight FY runs November through October. Analytics and Excel show N/A for unavailable TAT and comparisons. Dashboard TAT uses assessed AEs. Station history uses each month's target. Incentive FY and compare views sum existing monthly awards.
+- Dashboard loads daily records via panel=daily. Keep export/download links outside the navigation loader. In browser checks allow the daily request and Bootstrap modal transition to finish.
+- Owner Publications links to monthly and quarterly history, archives and recipients. Status uses metadata until clicked. Preview compares the original report key, with an optional slide-text/chart digest for new publications. Keep older reports and acknowledgements unchanged. Do not send live invitations in tests.
+- Quarterly slides keep the charcoal styling, no-fill cover and TAT note. A03, A04, A05 from the original backlog and incentive approval history remain deferred.
 
 ## Archive progress
 - FY25-26 quarterly V1 previews acknowledge the 6543cbf layout change once when the reconstructed previous layout matches the publication key. The separate quarter_layout_6543cbf mapping preserves the original source records. Keep later warnings and never republish to clear a badge.

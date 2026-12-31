@@ -58,6 +58,17 @@ class IncentiveTargetTests(unittest.TestCase):
         self.assertEqual(scoped.active['M2'].value,monthly[-1]['total'])
         self.assertEqual(scoped['Monthly results']['A2'].value,'2026-11')
 
+    def test_fiscal_year_boundary_and_previous_period(self):
+        for fy, period in ((2026, '2026-10'), (2027, '2026-11')):
+            response=self.client.get(f'/export_incentives?fy={fy}')
+            book=openpyxl.load_workbook(io.BytesIO(response.data))
+            self.assertEqual(book['Monthly results']['A2'].value,period)
+            self.assertEqual(book['AE summary']['M2'].value,self.rows(period)[0]['total'])
+        page=self.client.get('/incentives?fy=2027&compare=1')
+        self.assertIn('Previous 2025-11',page.text)
+        self.assertIn('Incomplete coverage',page.text)
+        self.assertEqual(self.client.get('/incentives?fy=bad').status_code,400)
+
     def test_long_heatmap_displays_every_month_once_in_full_width_sections(self):
         page=self.client.get('/incentives?start=2025-11&end=2027-01').text
         self.assertEqual(page.count('class="table mb-0 award-map"'),2)

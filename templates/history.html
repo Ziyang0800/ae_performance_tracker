@@ -161,7 +161,7 @@
         </div>
         <div class="col">
             <div class="bg-light p-3 rounded shadow-sm h-100">
-                <small class="text-muted fw-bold d-block mb-1">CAREER AVG P.I.</small>
+                <small class="text-muted fw-bold d-block mb-1">{{ 'AVG MONTHLY P.I.' if mode=='engineer' else 'AVG AE MONTHLY P.I.' }}</small>
                 <h3 class="fw-bold text-success mb-0">{{ lifetime.avg_pi }}</h3>
                 <small class="d-block" style="color: #495057;">units / equiv. day</small>
                 {% if mode == 'engineer' and lifetime.pi_diff is defined %}
@@ -173,7 +173,7 @@
         </div>
         <div class="col">
             <div class="bg-light p-3 rounded shadow-sm h-100">
-                <small class="text-muted fw-bold d-block mb-1">CAREER QUALITY</small>
+                <small class="text-muted fw-bold d-block mb-1">{{ 'CAREER QUALITY' if mode=='engineer' else 'STATION QUALITY' }}</small>
                 <h3 class="fw-bold {{ 'text-muted' if lifetime.avg_quality is none else 'text-success' if lifetime.avg_quality >= 98.0 else 'text-danger' }} mb-0">
                     {{ lifetime.avg_quality|quality_label }}
                 </h3>
@@ -187,7 +187,7 @@
         </div>
         <div class="col">
             <div class="bg-light p-3 rounded shadow-sm h-100">
-                <small class="text-muted fw-bold d-block mb-1">CAREER AVG TAT</small>
+                <small class="text-muted fw-bold d-block mb-1">{{ 'AVG MONTHLY TAT' if mode=='engineer' else 'AVG AE MONTHLY TAT' }}</small>
                 <h3 class="fw-bold text-info mb-0">{{ lifetime.avg_tat }}%</h3>
                 <small class="text-muted d-block">Target &ge; 90%</small>
                 <div id="tatTrajectoryBadge" class="mt-1"></div>
@@ -289,7 +289,7 @@
                     <th>NEW %</th>
                     <th>PSC_EXT %</th>
                     <th>PSC_INT %</th>
-                    <th class="table-info">Overall TAT</th>
+                    <th class="table-info">Weighted TAT<br><small>Units met / total</small></th>
                 </tr>
             </thead>
             <tbody>
@@ -361,14 +361,15 @@
                         {% endif %}
                     </td>
                     <td class="table-info fw-bold fs-6">
-                        {% if r.tat == 'N/A' or r.tat_num is none %}
+                        {% if r.adjusted %}<small class="d-block text-primary">Adjusted</small>{% endif %}
+                        {% if r.tat == 'N/A'  or r.tat_num is none %}
                             <span class="text-muted">N/A</span>
                         {% elif r.tat_num >= 90 %}
-                            <span class="badge badge-soft-green">{{ r.tat }}</span>
-                        {% elif r.tat_num >= 75 %}
-                            <span class="badge badge-soft-amber">{{ r.tat }}</span>
+                            <span class="badge badge-soft-green">{{ r.tat_num }}%</span><small class="d-block text-muted">{{ r.met_units }}/{{ r.tat_units }}</small>
+                        {% elif r.tat_num >= 80 %}
+                            <span class="badge badge-soft-amber">{{ r.tat_num }}%</span><small class="d-block text-muted">{{ r.met_units }}/{{ r.tat_units }}</small>
                         {% else %}
-                            <span class="badge badge-soft-red">{{ r.tat }}</span>
+                            <span class="badge badge-soft-red">{{ r.tat_num }}%</span><small class="d-block text-muted">{{ r.met_units }}/{{ r.tat_units }}</small>
                         {% endif %}
                     </td>
                 </tr>
@@ -466,7 +467,7 @@
                 </h5>
                 <div>
                     <span class="badge bg-primary fs-6 me-2">Station Total: {{ m.station_units }} units</span>
-                    <span class="badge {{ 'bg-success' if m.station_pi_met else 'bg-danger' }} fs-6">Station P.I.: {{ m.station_pi }}</span>
+                    <span class="badge {{ 'bg-success' if m.station_pi_met else 'bg-danger' }} fs-6">Station P.I.: {{ m.station_pi }} / {{ m.station_target }} target</span>
                 </div>
             </div>
             <div class="collapse {{ 'show' if loop.index <= 3 else '' }} mt-2" id="stationMonth_{{ loop.index }}">
@@ -482,7 +483,7 @@
                                 <th class="table-primary text-center">Actual P.I.</th>
                                 <th>Mistakes</th>
                                 <th>Quality %</th>
-                                <th class="table-info">Overall TAT</th>
+                                <th class="table-info">Weighted TAT<br><small>Units met / total</small></th>
                             </tr>
                         </thead>
                         <tbody>
@@ -501,14 +502,15 @@
                                     <span class="{{ 'text-muted' if p.quality is none else 'text-success' if p.quality >= 98.0 else 'text-danger' }}">{{ p.quality|quality_label }}</span>
                                 </td>
                                 <td class="table-info fw-bold">
+                                    {% if p.adjusted %}<small class="d-block text-primary">Adjusted</small>{% endif %}
                                     {% if p.tat == 'N/A' %}
                                         <span class="text-muted">N/A</span>
-                                    {% elif '(100%)' in p.tat or '(9' in p.tat %}
-                                        <span class="badge badge-soft-green">{{ p.tat }}</span>
-                                    {% elif '(8' in p.tat or '(7' in p.tat %}
-                                        <span class="badge badge-soft-amber">{{ p.tat }}</span>
+                                    {% elif p.tat_num >= 90 %}
+                                        <span class="badge badge-soft-green">{{ p.tat_num }}%</span><small class="d-block text-muted">{{ p.met_units }}/{{ p.tat_units }}</small>
+                                    {% elif p.tat_num >= 80 %}
+                                        <span class="badge badge-soft-amber">{{ p.tat_num }}%</span><small class="d-block text-muted">{{ p.met_units }}/{{ p.tat_units }}</small>
                                     {% else %}
-                                        <span class="badge badge-soft-red">{{ p.tat }}</span>
+                                        <span class="badge badge-soft-red">{{ p.tat_num }}%</span><small class="d-block text-muted">{{ p.met_units }}/{{ p.tat_units }}</small>
                                     {% endif %}
                                 </td>
                             </tr>

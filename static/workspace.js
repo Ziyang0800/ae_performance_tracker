@@ -73,15 +73,41 @@
 
     const filter = document.getElementById('filterDashboard');
     if (!filter) return;
-    const matrix = document.querySelector('.table-matrix tbody');
+    const daily = document.querySelector('[data-panel="daily"]');
     const pairs = [];
-    if (matrix) {
-        for (let i=0; i<matrix.rows.length; i+=2) {
-            const hours = matrix.rows[i];
-            pairs.push({hours, output:matrix.rows[i+1], person:hours.cells[0]});
+    let mode, requested = false;
+    async function loadDaily() {
+        if (!daily || daily.hidden || requested) return;
+        requested = true;
+        try {
+            const response = await fetch(daily.dataset.url, {redirect:'error'});
+            if (!response.ok) throw Error();
+            const html = await response.text();
+            const fragment = document.createElement('template');
+            fragment.innerHTML = html;
+            const matrix = fragment.content.querySelector('.table-matrix tbody');
+            if (!matrix) throw Error();
+            daily.replaceChildren(fragment.content);
+            for (let i=0; i<matrix.rows.length; i+=2) {
+                const hours = matrix.rows[i];
+                pairs.push({hours, output:matrix.rows[i+1], person:hours.cells[0]});
+            }
+            mode = document.getElementById('matrixRows');
+            if (mode) mode.onchange = apply;
+            apply();
+        } catch {
+            daily.textContent = 'Could not load daily records. ';
+            const retry = document.createElement('button');
+            retry.className = 'btn btn-sm btn-outline-primary';
+            retry.textContent = 'Retry';
+            retry.onclick = () => { requested = false; retry.disabled = true; loadDaily(); };
+            daily.append(retry);
         }
     }
-    const mode = document.getElementById('matrixRows');
+    if (daily) {
+        new MutationObserver(loadDaily).observe(daily, {attributes:true, attributeFilter:['hidden']});
+        loadDaily();
+    }
     function apply() {
         const term = filter.value.trim().toLowerCase();
         document.querySelectorAll('#piSummaryTable tbody tr, #tatTable tbody tr').forEach(row => {
@@ -98,7 +124,6 @@
         }
     }
     filter.oninput = apply;
-    if (mode) mode.onchange = apply;
     function panelChanged() {
         filter.hidden = ['#stations','#training'].includes(location.hash);
         if (filter.hidden) filter.value = '';

@@ -16,7 +16,7 @@
     <td>{{ '—' if r.rule=='MECH LAB fixed' else money(r.qt_award) }}</td>
     <td>{{ '—' if r.rule=='MECH LAB fixed' else money(r.pi_award) }}</td>
     <td>{{ money(r.fixed_award) if r.fixed_award else '—' }}</td>
-    <td><details><summary class="{{ 'text-warning-emphasis' if r.pending else 'text-success' if r.total else 'text-muted' }}">{{ 'Review' if r.pending else 'MECH fixed' if r.fixed_award else 'Eligible' if r.total else 'No award' }}</summary><small>{{ r.reason }}</small></details></td>
+    <td><details><summary class="{{ 'text-warning-emphasis' if r.pending else 'text-success' if r.total else 'text-muted' }}">{{ 'Review' if r.pending else 'MECH fixed' if r.fixed_award else 'Earned' if r.total else 'Ineligible' if r.reason.startswith('Not eligible') else 'No award' }}</summary><small>{{ r.reason }}</small></details></td>
     {{ award(r) }}
 </tr>
 {% endmacro %}
@@ -31,14 +31,16 @@
 <p>Standard output and mistakes use assessed counts. MECH LAB uses recorded totals. N/A means no assessed value. Pending components are excluded from confirmed amounts. These estimates recalculate when source records change.</p></details></div>
 <form class="desktop-toolbar award-form" method="get" aria-label="Incentive report controls">
     <label>Report<select name="scope" class="form-select form-select-sm">
-        {% for key,title in [('month','Monthly'),('year','Calendar year'),('range','Month range')] %}<option value="{{ key }}" {{ 'selected' if scope==key }}>{{ title }}</option>{% endfor %}
+        {% for key,title in [('month','Monthly'),('year','Calendar year'),('fiscal','Fiscal year'),('range','Month range')] %}<option value="{{ key }}" {{ 'selected' if scope==key }}>{{ title }}</option>{% endfor %}
     </select></label>
     <label data-scope="month">Reporting month<select name="period" class="form-select form-select-sm">{% for p in periods %}<option {{ 'selected' if p==period }}>{{ p }}</option>{% endfor %}</select></label>
     <label data-scope="year">Calendar year<select name="year" class="form-select form-select-sm">{% for y in years %}<option {{ 'selected' if y==year }}>{{ y }}</option>{% endfor %}</select></label>
+    <label data-scope="fiscal">Fiscal year<select name="fy" class="form-select form-select-sm">{% for y in fiscal_years %}<option value="{{ y }}" {{ 'selected' if y==fy }}>FY{{ y[-2:] }} · Nov {{ y|int - 1 }} to Oct {{ y }}</option>{% endfor %}</select></label>
     <label data-scope="range">From<input type="month" required name="start" class="form-control form-control-sm" value="{{ start }}"></label>
     <label data-scope="range">Through<input type="month" required name="end" class="form-control form-control-sm" value="{{ end }}"></label>
     <label>Station<select name="station" class="form-select form-select-sm"><option value="">All stations</option>{% for s in stations %}<option {{ 'selected' if s==station }}>{{ s }}</option>{% endfor %}</select></label>
     <button class="btn btn-primary btn-sm" type="submit">Apply filters</button>
+    <small id="applyNotice" hidden role="status">Apply filters to export</small>
     {% call export_menu("ms-auto") %}
         <a class="dropdown-item" href="{{ url_for('export_incentives',**params) }}">{{ icon('download') }} Export all</a>
         <a class="dropdown-item" id="exportShown" hidden>Export shown</a>
@@ -51,6 +53,14 @@
     <div><strong>{{ people|length }}</strong><small>AEs before search</small></div>
     <div><strong>{{ review_people }} {{ 'AE' if review_people==1 else 'AEs' }}</strong><small>{{ pending }} monthly {{ 'entry' if pending==1 else 'entries' }} to review</small></div>
     {% if not monthly %}<details><summary>{{ months|length }} of {{ expected }} months with data</summary>{{ months|join(' · ') or 'No source data' }}</details>{% endif %}
+</div>
+<div class="award-comparison">
+    {% if previous %}
+    <span>Previous {{ previous.start }} – {{ previous.end }} · {{ previous.count }}/{{ expected }} months ·
+    {% if previous.total is not none %}{{ money(previous.total) }} ({{ previous.pending }} pending){% if rows and previous.count==expected and months|length==expected %} · Change {{ 'RM {:+,}'.format(total-previous.total) }}{% else %} · Incomplete coverage{% endif %}{% else %}No comparable records{% endif %}</span>
+    {% else %}<a href="{{ url_for('incentive_report',compare=1,**params) }}">Compare previous period</a>{% endif %}
+    {% if not monthly %}<details><summary>Confirmed spending by month</summary>
+    <div class="spending-trend">{% for m in axis %}<div>{{ m }}<meter min="0" max="{{ peak }}" value="{{ trend.get(m,0) }}" aria-label="{{ m }} confirmed RM"></meter>{{ money(trend[m]) if m in trend else 'N/A' }}</div>{% endfor %}</div></details>{% endif %}
 </div>
 <div class="report-links" aria-label="Incentive views">
     <button type="button" data-award-view="summary" aria-pressed="true">Summary</button>
@@ -82,7 +92,7 @@
 </tr>
 <tr id="months-{{ p.engineer_id }}" hidden><td colspan="12" class="award-breakdown">
     <div>{{ p.formal_name }} · Monthly results</div>
-    <table class="table table-sm align-middle mb-0">{{ headings('Month') }}<tbody>{% for r in p.records %}{{ month_row(r,true) }}{% endfor %}</tbody></table>
+    <template><table class="table table-sm align-middle mb-0">{{ headings('Month') }}<tbody>{% for r in p.records %}{{ month_row(r,true) }}{% endfor %}</tbody></table></template>
 </td></tr>
 </tbody>
 {% endfor %}{% endif %}
@@ -122,5 +132,5 @@
     </table>{% else %}<strong class="text-success">No outstanding entries</strong>{% endif %}
 </section>
 {% if not monthly %}<p class="small text-muted mt-2">Each available monthly KPI has equal weight. Averages exclude N/A. Monthly awards follow the station and target in effect that month.</p>{% endif %}
-<script src="{{ url_for('static',filename='incentives.js',v=3) }}" defer></script>
+<script src="{{ url_for('static',filename='incentives.js',v=4) }}" defer></script>
 {% endblock %}

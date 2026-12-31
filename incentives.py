@@ -143,8 +143,8 @@ def summaries(rows):
 def register(app, get_db, monthly_context, resolve_station, working_day):
     def context():
         args=request.args
-        scope=args.get('scope', 'year' if 'year' in args else 'range' if 'start' in args or 'end' in args else 'month')
-        if scope not in ('month','year','range'):
+        scope=args.get('scope', 'fiscal' if 'fy' in args else 'year' if 'year' in args else 'range' if 'start' in args or 'end' in args else 'month')
+        if scope not in ('month','year','fiscal','range'):
             abort(400,'Choose a month, year or month range.')
         with closing(get_db()) as conn:
             periods=sorted({f'{int(y):04d}-{int(m):02d}' for y,m in conn.execute('SELECT year,month FROM attendance UNION SELECT cal_year,cal_month FROM calibrations') if y and m and 1<=int(m)<=12},reverse=True)
@@ -154,7 +154,14 @@ def register(app, get_db, monthly_context, resolve_station, working_day):
             year=period[:4]
             start=end=period
             label=when.strftime('%B %Y')
-            if scope=='year':
+            fy=str(when.year + (when.month>=11))
+            if scope=='fiscal':
+                fy=args.get('fy',fy)
+                if not re.fullmatch(r'[1-9][0-9]{3}',fy):
+                    abort(400,'Choose a valid fiscal year.')
+                start,end=f'{int(fy)-1:04d}-11',fy+'-10'
+                label=f'FY{fy[-2:]} ({start} to {end})'
+            elif scope=='year':
                 year=args.get('year',year)
                 start,end=year+'-01',year+'-12'
                 label='Calendar year '+year
@@ -175,8 +182,20 @@ def register(app, get_db, monthly_context, resolve_station, working_day):
                 return [dict(row,period=selected) for row in
                         report(conn,d.year,d.month,summary,resolve_station,working_day)]
 
+            def cached(selected):
+                return report_cache.calculate(conn, ('awards', selected), lambda: monthly_rows(selected))
+
             for selected in months:
-                rows.extend(report_cache.calculate(conn, ('awards', selected), lambda: monthly_rows(selected)))
+                rows.extend(cached(selected))
+            offset=first.year*12+first.month-1
+            previous=None
+            if request.endpoint=='incentive_report' and args.get('compare')=='1':
+                prior_start,prior_end=(f'{v//12:04d}-{v%12+1:02d}' for v in (offset-expected,offset-1))
+                prior=[m for m in periods if prior_start<=m<=prior_end]
+                prior_rows=[r for m in prior for r in cached(m) if not station or r['station']==station]
+                previous=dict(start=prior_start,end=prior_end,count=len(prior),
+                              total=sum(r['total'] for r in prior_rows) if prior_rows else None,
+                              pending=sum(r['pending'] for r in prior_rows))
         stations=list(dict.fromkeys(r['station'] for r in rows))
         if station and station not in stations:
             stations.append(station)
@@ -193,11 +212,15 @@ def register(app, get_db, monthly_context, resolve_station, working_day):
                 abort(400,'No results match this selection.')
         periods=sorted(set(periods+[period]),reverse=True)
         years=sorted({m[:4] for m in periods}|{year,str(date.today().year)},reverse=True)
-        params={'month':dict(period=period),'year':dict(year=year),'range':dict(start=start,end=end)}[scope]
+        params={'month':dict(period=period),'year':dict(year=year),'fiscal':dict(fy=fy),'range':dict(start=start,end=end)}[scope]
         # Preserve empty months within a year. Very long ranges show only months with source data.
-        offset=first.year*12+first.month-1
+        fiscal_years=sorted({str(int(m[:4])+(m[5:]>='11')) for m in periods}|{fy},reverse=True)
         axis=[f'{v//12:04d}-{v%12+1:02d}' for v in range(offset,offset+expected)] if expected<=120 else months
-        return dict(rows=rows,people=summaries(rows),scope=scope,axis=axis,month_names=calendar.month_abbr,
+        trend={}
+        for row in rows:
+            trend[row['period']]=trend.get(row['period'],0)+row['total']
+        return dict(fy=fy,fiscal_years=fiscal_years,previous=previous,trend=trend,peak=max(trend.values(),default=0) or 1,
+                    rows=rows,people=summaries(rows),scope=scope,axis=axis,month_names=calendar.month_abbr,
                     review_rows=[r for r in rows if r['pending']],
                     review_people=len({r['engineer_id'] for r in rows if r['pending']}),period=period,periods=periods,years=years,
                     year=year,start=start,end=end,months=months,expected=expected,stations=stations,station=station,

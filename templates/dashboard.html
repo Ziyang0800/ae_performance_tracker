@@ -33,9 +33,7 @@
     .tat-fail { color: #b02a37 !important; font-weight: bold; }
 </style>
 
-{% macro person_link(s) -%}
-<a class="ae-history-link d-inline-block" href="{{ url_for('history',mode='engineer',target=s.engineer_id,show_resigned=1,focus=selected_period,_anchor='month-' ~ selected_period) }}" title="Open performance history for {{ s.formal_name }}">{{ s.formal_name }}</a>
-{%- endmacro %}
+{% from 'person_link.html' import person_link with context %}
 {% macro delta(metric) -%}
 <div class="monthly-change">
     {% if changes.available %}
@@ -147,7 +145,7 @@
     <div class="col-3"><div class="card shadow-sm border-0 p-3 headline-kpi">
         <small class="kpi-label">{{ title }} ≥ {{ threshold }}%</small>
         <h2 class="fw-bold mb-0">{{ assessed|selectattr(key,'ge',threshold)|list|length }} / {{ assessed|length }} <small class="fs-6 kpi-unit">AEs</small></h2>
-        <small class="text-muted">With an assessed {{ title }} result</small>
+        <small class="text-muted">Assessed {{ title }} &middot; {{ summary|length - assessed|length }} N/A</small>
     </div></div>
     {% endfor %}
 </div>
@@ -279,13 +277,15 @@
 </section>
 <section data-panel="tat">
 <!-- CARD 2: TAT COMPLIANCE -->
-{% set tat_met_aes = summary | selectattr('overall_tat_val') | selectattr('overall_tat_val', 'ge', 90) | list | length %}
+{% set tat_assessed = summary|rejectattr('overall_tat_val','none')|list %}
+{% set tat_count = tat_assessed|length %}
+{% set tat_met_aes = tat_assessed|selectattr('overall_tat_val','ge',90)|list|length %}
 <div class="card shadow-sm mb-4 border-0">
     <div class="card-header card-header-emerald fw-bold d-flex justify-content-between align-items-center py-3">
         <div class="d-flex align-items-center gap-2">
             <span>Turn-Around Time (TAT) Compliance</span>
             <span class="badge bg-success-subtle text-success border ms-2">
-                {{ icon('chart') }} TAT Hit Rate: {{ tat_met_aes }}/{{ total_aes }} AE{{ "s" if total_aes != 1 }} ({{ "%.1f"|format(tat_met_aes / total_aes * 100) if total_aes > 0 else 0 }}%)
+                {{ icon('chart') }} TAT Hit Rate: {% if tat_count %}{{ tat_met_aes }}/{{ tat_count }} assessed ({{ "%.1f"|format(tat_met_aes / tat_count * 100) }}%){% else %}N/A{% endif %} &middot; {{ total_aes - tat_count }} N/A
             </span>
         </div>
         <span class="badge bg-danger">TAT Target &ge; 90%</span>
@@ -358,101 +358,8 @@
 </div>
 
 </section>
-<section data-panel="daily">
-<!-- CARD 3: DAILY MATRIX (STICKY FIRST COLUMN + DOUBLE-CLICK INLINE EDIT) -->
-<div class="card shadow-sm mb-4 border-0">
-    <div class="card-header card-header-slate fw-bold d-flex justify-content-between align-items-center py-3">
-        <div>
-            <span>Daily Output &amp; Attendance Logs</span>
-            {% if show_working_hours %}<select aria-label="Daily rows" class="matrix-choice" id="matrixRows"><option value="both">Both</option><option value="output">Output only</option><option value="attendance">Attendance only</option></select>{% endif %}
-            {% if can_edit %}<small class="fw-normal ms-2" style="opacity: 0.85;">Double-click {{ 'hours or output' if show_working_hours else 'output' }} or press Enter to review</small>{% endif %}
-        </div>
-        <small style="opacity: 0.9;">
-            <span class="badge" style="background-color: #FF6720; color: #fff;">Weekend</span>
-            <span class="badge ms-1" style="background-color: #F2A900; color: #000;">Public Holiday</span>
-            <span class="badge bg-light text-danger fw-bold ms-2">Red 0</span> = Worked days with 0 output
-        </small>
-    </div>
-    <div class="table-responsive">
-        <table class="table table-bordered table-matrix align-middle mb-0 text-center">
-            <thead>
-                <tr>
-                    <th rowspan="2" class="text-start align-middle bg-light text-dark">Engineer / Station</th>
-                    <th rowspan="2" class="align-middle bg-light text-dark">Type</th>
-                    <th rowspan="2" class="align-middle bg-light text-dark">Tot</th>
-                    {% for d in days_info %}
-                        <th class="{{ 'header-ph' if d.is_ph else ('header-weekend' if d.is_weekend else 'header-weekday') }}" style="font-size: 0.72rem;">
-                            {{ d.weekday }}
-                        </th>
-                    {% endfor %}
-                </tr>
-                <tr>
-                    {% for d in days_info %}
-                        <th class="{{ 'header-ph' if d.is_ph else ('header-weekend' if d.is_weekend else 'header-weekday') }}">
-                            {{ d.day_str }}
-                        </th>
-                    {% endfor %}
-                </tr>
-            </thead>
-            <tbody>
-                {% for s in summary %}
-                {% set is_odd_person = (loop.index is odd) %}
-                {% set row_bg = 'row-person-even' if is_odd_person else 'row-person-odd' %}
-                {% set wknd_bg = 'wknd-cell-odd' if is_odd_person else 'wknd-cell-even' %}
-                {% set ph_bg = 'ph-cell-odd' if is_odd_person else 'ph-cell-even' %}
-                
-                <tr data-station="{{ s.station }}">
-                    <td rowspan="2" class="text-start align-middle fw-bold {{ row_bg }}">
-                        {{ person_link(s) }}<br>
-                        <small class="text-muted">{{ s.station }}</small>
-                        {% if s.lifecycle_badge %}
-                            <br><span class="badge bg-{{ s.lifecycle_badge.class }}" style="font-size: 0.68rem;">{{ s.lifecycle_badge.text }}</span>
-                        {% endif %}
-                    </td>
-                    <td class="{{ row_bg }} fw-bold text-success">Hours</td>
-                    {% if show_working_hours %}
-                    <td class="fw-bold {{ row_bg }}">{{ s.total_hours_int }}</td>
-                    {% for att in s.daily_attendance %}
-                        {% set d_info = days_info[loop.index0] %}
-                        {% set cell_color = ph_bg if d_info.is_ph else (wknd_bg if d_info.is_weekend else row_bg) %}
-                        <td class="{{ cell_color }} {{ 'editable-cell' if can_edit }} {{ 'att-leave' if (att in ['AL', 'MC', 'PH', 'PL', 'CP', 'UPL']) else '' }}"
-                            data-type="hours"
-                            data-user="{{ s.username }}"
-                            data-formal="{{ s.formal_name }}"
-                            data-day="{{ d_info.day_num }}"
-                            data-val="{{ att }}"
-                            {% if can_edit %}title="Double-click to edit hours" tabindex="0"{% endif %}>
-                            {{ att }}
-                        </td>
-                    {% endfor %}
-                    {% else %}
-                    <td colspan="{{ days_info|length + 1 }}" class="{{ row_bg }} text-muted text-start ps-2">Hidden</td>
-                    {% endif %}
-                </tr>
-
-                <tr data-station="{{ s.station }}">
-                    <td class="{{ row_bg }} fw-bold text-primary">Output</td>
-                    <td class="fw-bold {{ row_bg }}">{{ s.total_units }}</td>
-                    {% for out in s.daily_output %}
-                        {% set d_info = days_info[loop.index0] %}
-                        {% set cell_color = ph_bg if d_info.is_ph else (wknd_bg if d_info.is_weekend else row_bg) %}
-                        <td class="{{ cell_color }} {{ 'editable-cell' if can_edit }} {{ 'text-danger fw-bold' if out.is_zero_work else ('text-dark fw-bold' if out.has_val else '') }}"
-                            data-type="output" data-eid="{{ s.engineer_id }}"
-                            data-user="{{ s.username }}"
-                            data-formal="{{ s.formal_name }}"
-                            data-day="{{ d_info.day_num }}"
-                            data-val="{{ out.val or '0' }}"
-                            {% if can_edit %}title="Double-click to review source units" tabindex="0"{% endif %}>
-                            {% if out.is_zero_work %}0{% elif out.has_val %}{{ out.val }}{% endif %}
-                        </td>
-                    {% endfor %}
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    </div>
-</div>
-
+<section data-panel="daily" data-url="{{ url_for('dashboard', period=selected_period, station=selected_station, panel='daily') }}">
+<div class="report-loading" role="status">Loading daily records…</div>
 </section>
 <!-- INLINE EDIT CELL MODAL -->
 {% if can_edit %}<div class="modal fade" id="editCellModal" data-year="{{ rep_year }}" data-month="{{ rep_month }}" aria-labelledby="editCellTitle" tabindex="-1" aria-hidden="true">
@@ -525,5 +432,5 @@
     }
 
 </script>
-{% if can_edit and not empty %}<script src="{{ url_for('static', filename='corrections.js') }}" defer></script>{% endif %}
+{% if can_edit and not empty %}<script src="{{ url_for('static', filename='corrections.js',v=2) }}" defer></script>{% endif %}
 {% endblock %}

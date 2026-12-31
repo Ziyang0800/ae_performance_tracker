@@ -100,11 +100,15 @@ class DisplaySettingsTests(test_regressions.RegressionTests):
 
     def test_dashboard_columns_rows_sorting_and_kpis(self):
         shown_html = self.client.get("/?period=2026-11").get_data(as_text=True)
+        self.assertNotIn('data-type="output"', shown_html)
+        shown_html += self.client.get("/?period=2026-11&panel=daily").get_data(as_text=True)
         shown = Tables(shown_html).get("piSummaryTable")
         self.assertIn("Working Hours", shown[0][5])
         self.assertIn('data-type="hours"', shown_html)
         self.set_display(False)
         hidden_html = self.client.get("/?period=2026-11").get_data(as_text=True)
+        self.assertNotIn('data-type="output"', hidden_html)
+        hidden_html += self.client.get("/?period=2026-11&panel=daily").get_data(as_text=True)
         hidden = Tables(hidden_html).get("piSummaryTable")
         self.assertEqual(hidden[0], [label.replace(" ⬍", "") if i in (5, 7) else label
                                      for i, label in enumerate(shown[0])])

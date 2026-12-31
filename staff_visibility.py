@@ -51,6 +51,7 @@ def employment_timeline(conn, people, today=None):
             if event['action']=='role':
                 note = f"{details['from_role']} → {details['to_role']} · {note}"
             events.append(dict(action=event['action'], date=event['effective_date'], order=event['id'], note=note,
+                               to_role=details.get('to_role'),
                                station=stations.get(details.get('station_id'), ''),
                                precision='month' if event['action'] in ('transfer', 'legacy_transfer') else 'day'))
         if not person['managed']:

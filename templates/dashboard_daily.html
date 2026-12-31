@@ -1,0 +1,94 @@
+{% from 'person_link.html' import person_link with context %}
+<!-- CARD 3: DAILY MATRIX (STICKY FIRST COLUMN + DOUBLE-CLICK INLINE EDIT) -->
+<div class="card shadow-sm mb-4 border-0">
+    <div class="card-header card-header-slate fw-bold d-flex justify-content-between align-items-center py-3">
+        <div>
+            <span>Daily Output &amp; Attendance Logs</span>
+            {% if show_working_hours %}<select aria-label="Daily rows" class="matrix-choice" id="matrixRows"><option value="both">Both</option><option value="output">Output only</option><option value="attendance">Attendance only</option></select>{% endif %}
+            {% if can_edit %}<small class="fw-normal ms-2" style="opacity: 0.85;">Double-click {{ 'hours or output' if show_working_hours else 'output' }} or press Enter to review. Use arrow keys to move between days.</small>{% endif %}
+        </div>
+        <small style="opacity: 0.9;">
+            <span class="badge" style="background-color: #FF6720; color: #fff;">Weekend</span>
+            <span class="badge ms-1" style="background-color: #F2A900; color: #000;">Public Holiday</span>
+            <span class="badge bg-light text-danger fw-bold ms-2">Red 0</span> = Worked days with 0 output
+        </small>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-bordered table-matrix align-middle mb-0 text-center">
+            <thead>
+                <tr>
+                    <th rowspan="2" class="text-start align-middle bg-light text-dark">Engineer / Station</th>
+                    <th rowspan="2" class="align-middle bg-light text-dark">Type</th>
+                    <th rowspan="2" class="align-middle bg-light text-dark">Tot</th>
+                    {% for d in days_info %}
+                        <th class="{{ 'header-ph' if d.is_ph else ('header-weekend' if d.is_weekend else 'header-weekday') }}" style="font-size: 0.72rem;">
+                            {{ d.weekday }}
+                        </th>
+                    {% endfor %}
+                </tr>
+                <tr>
+                    {% for d in days_info %}
+                        <th class="{{ 'header-ph' if d.is_ph else ('header-weekend' if d.is_weekend else 'header-weekday') }}">
+                            {{ d.day_str }}
+                        </th>
+                    {% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for s in summary %}
+                {% set is_odd_person = (loop.index is odd) %}
+                {% set row_bg = 'row-person-even' if is_odd_person else 'row-person-odd' %}
+                {% set wknd_bg = 'wknd-cell-odd' if is_odd_person else 'wknd-cell-even' %}
+                {% set ph_bg = 'ph-cell-odd' if is_odd_person else 'ph-cell-even' %}
+
+                <tr data-station="{{ s.station }}">
+                    <td rowspan="2" class="text-start align-middle fw-bold {{ row_bg }}">
+                        {{ person_link(s) }}<br>
+                        <small class="text-muted">{{ s.station }}</small>
+                        {% if s.lifecycle_badge %}
+                            <br><span class="badge bg-{{ s.lifecycle_badge.class }}" style="font-size: 0.68rem;">{{ s.lifecycle_badge.text }}</span>
+                        {% endif %}
+                    </td>
+                    <td class="{{ row_bg }} fw-bold text-success">Hours</td>
+                    {% if show_working_hours %}
+                    <td class="fw-bold {{ row_bg }}">{{ s.total_hours_int }}</td>
+                    {% for att in s.daily_attendance %}
+                        {% set d_info = days_info[loop.index0] %}
+                        {% set cell_color = ph_bg if d_info.is_ph else (wknd_bg if d_info.is_weekend else row_bg) %}
+                        <td class="{{ cell_color }} {{ 'editable-cell' if can_edit }} {{ 'att-leave' if (att in ['AL', 'MC', 'PH', 'PL', 'CP', 'UPL']) else '' }}"
+                            data-type="hours"
+                            data-user="{{ s.username }}"
+                            data-formal="{{ s.formal_name }}"
+                            data-day="{{ d_info.day_num }}"
+                            data-val="{{ att }}"
+                            {% if can_edit %}title="Double-click to edit hours" tabindex="{{ 0 if loop.first else -1 }}"{% endif %}>
+                            {{ att }}
+                        </td>
+                    {% endfor %}
+                    {% else %}
+                    <td colspan="{{ days_info|length + 1 }}" class="{{ row_bg }} text-muted text-start ps-2">Hidden</td>
+                    {% endif %}
+                </tr>
+
+                <tr data-station="{{ s.station }}">
+                    <td class="{{ row_bg }} fw-bold text-primary">Output</td>
+                    <td class="fw-bold {{ row_bg }}">{{ s.total_units }}</td>
+                    {% for out in s.daily_output %}
+                        {% set d_info = days_info[loop.index0] %}
+                        {% set cell_color = ph_bg if d_info.is_ph else (wknd_bg if d_info.is_weekend else row_bg) %}
+                        <td class="{{ cell_color }} {{ 'editable-cell' if can_edit }} {{ 'text-danger fw-bold' if out.is_zero_work else ('text-dark fw-bold' if out.has_val else '') }}"
+                            data-type="output" data-eid="{{ s.engineer_id }}"
+                            data-user="{{ s.username }}"
+                            data-formal="{{ s.formal_name }}"
+                            data-day="{{ d_info.day_num }}"
+                            data-val="{{ out.val or '0' }}"
+                            {% if can_edit %}title="Double-click to review source units" tabindex="{{ 0 if loop.first else -1 }}"{% endif %}>
+                            {% if out.is_zero_work %}0{% elif out.has_val %}{{ out.val }}{% endif %}
+                        </td>
+                    {% endfor %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>

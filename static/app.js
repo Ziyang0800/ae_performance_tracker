@@ -166,13 +166,29 @@
 
 (() => {
     const bar = document.getElementById('pageProgress');
-    let timer;
-    function loading() {
+    let timer, fallback;
+    function resetProgress() {
         clearTimeout(timer);
-        timer = setTimeout(() => { bar.hidden = false; }, 220);
+        clearTimeout(fallback);
+        bar.hidden = true;
     }
-    window.addEventListener('pageshow', () => { clearTimeout(timer); bar.hidden = true; });
-    window.addEventListener('beforeunload', loading);
+    function navigating(event, url, target) {
+        if (event.defaultPrevented || (target && target !== '_self') || url.origin !== location.origin ||
+            /\/(export|download)(_|\/|$)/.test(url.pathname)) return;
+        resetProgress();
+        timer = setTimeout(() => { bar.hidden = false; }, 220);
+        fallback = setTimeout(resetProgress, 30000);
+    }
+    window.addEventListener('click', e => {
+        const link = e.target.closest('a[href]');
+        if (!link || link.hasAttribute('download') || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        const url = new URL(link.href);
+        if (url.pathname === location.pathname && url.search === location.search && link.href.includes('#')) return;
+        navigating(e, url, link.target);
+    });
+    window.addEventListener('submit', e => navigating(e, new URL(e.submitter?.formAction && e.submitter.hasAttribute('formaction')
+        ? e.submitter.formAction : e.target.action), e.submitter?.formTarget || e.target.target));
+    window.addEventListener('pageshow', resetProgress);
     document.querySelectorAll('.desk-notice').forEach(el => {
         setTimeout(() => { if (!el.matches(':hover,:focus-within')) el.remove(); }, 6500);
     });
@@ -223,6 +239,7 @@
         const status = document.createElement('p');
         status.setAttribute('role','status');
         status.textContent = 'Loading charts…';
+        status.className = 'report-loading';
         trends.prepend(status);
         chartLoad = new Promise((resolve, reject) => {
             const script = document.createElement('script');
@@ -248,9 +265,14 @@
             defaults.color = '#526a83';
             defaults.borderColor = '#e3eaf1';
             window.startReportCharts();
-            status.remove();
+            status.className = '';
+            const charts = [...trends.querySelectorAll('canvas')].map(canvas => Chart.getChart(canvas)).filter(Boolean);
+            if (charts.length && charts.every(chart => !chart.data.labels?.length)) {
+                status.textContent = 'No chart records available for this selection.';
+            } else status.remove();
         }).catch(error => {
             console.error('Report chart initialization failed', error.message || error.type);
+            status.className = 'alert alert-warning';
             status.textContent = 'Charts could not load. Refresh to try again. The report tables remain available.';
         });
         return chartLoad;

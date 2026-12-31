@@ -376,7 +376,8 @@ def resolve_engineer_station(conn, engineer_id, fallback_station_id, rep_year, r
 @app.route("/", strict_slashes=False)
 def dashboard():
     period = request.args.get("period", session.get("report_period"))
-    context = monthly_dashboard_context(period)
+    daily = request.args.get("panel") == "daily"
+    context = monthly_dashboard_context(period, daily=daily)
     stations = list(context["station_metrics"])
     stations.extend(sorted({p["station"] for p in context["training_staff"]} - set(stations)))
     station = request.args.get("station", session.get("report_station", ""))
@@ -390,7 +391,8 @@ def dashboard():
                 station = ""
         finally:
             conn.close()
-    session.update(report_period=context["selected_period"], report_station=station)
+    if not daily:
+        session.update(report_period=context["selected_period"], report_station=station)
     if station:
         metric = context["station_metrics"].get(station, {})
         summary = [row for row in context["summary"] if row["station"] == station]
@@ -399,6 +401,8 @@ def dashboard():
                        training_staff=[p for p in context["training_staff"] if p["station"] == station],
                        warnings=[w for w in context["warnings"] if w.endswith(f"({station})")],
                        unmapped_techs=[])
+    if daily:
+        return render_template("dashboard_daily.html", **context)
     changes = monthly_insights.comparison(context, station, monthly_dashboard_context)
     checks = dashboard_checks(context, station)
     return render_template("dashboard.html", **context, station_options=stations, selected_station=station,
@@ -1168,7 +1172,7 @@ def calculate_quarterly_engine(conn, selected_quarter, *, comparison=None):
 
     def evaluate_quarter(months_list, collect_unmapped=False):
         if not months_list:
-            return {}, 0, 0.0, 0.0, 100, 0, [], [], [], {"calibrations": 0, "rejections": 0, "rows": []}
+            return {}, 0, 0.0, 0.0, None, 0, [], [], [], {"calibrations": 0, "rejections": 0, "rows": []}
 
         df_c = pd.DataFrame()
         for (cy, cm) in months_list:
@@ -1305,7 +1309,7 @@ def calculate_quarterly_engine(conn, selected_quarter, *, comparison=None):
                     pct = int(round(((c_sub["tat_mos"] == 1).sum() / len(c_sub)) * 100.0))
                     w_num += pct * (weight / 100.0)
                     a_w += (weight / 100.0)
-            weighted_tat = int(round(w_num / a_w)) if a_w > 0 else 100
+            weighted_tat = int(round(w_num / a_w)) if a_w > 0 else None
 
             d_val = grp_days[grp]
             pi = round(units / d_val, 1) if d_val > 0 else 0.0
@@ -1338,7 +1342,7 @@ def calculate_quarterly_engine(conn, selected_quarter, *, comparison=None):
                 pct = int(round(((c_sub["tat_mos"] == 1).sum() / len(c_sub)) * 100.0))
                 tot_w_num += pct * (weight / 100.0)
                 tot_a_w += (weight / 100.0)
-        tot_tat = int(round(tot_w_num / tot_a_w)) if tot_a_w > 0 else 100
+        tot_tat = int(round(tot_w_num / tot_a_w)) if tot_a_w > 0 else None
 
         unmapped_list = [{"model_id": m_id, "count": cnt} for m_id, cnt in unmapped_counter.most_common()]
         return grp_res, all_units, all_days, all_pi, tot_tat, all_errors, cal_rows, labor_rows, unmapped_list, exclusions
@@ -1357,19 +1361,19 @@ def calculate_quarterly_engine(conn, selected_quarter, *, comparison=None):
             if any(station_active(conn, s["id"], y, m) for y, m in quarter_months)
             and canonicalize_group_name(s["group_name"]) == grp
         ]
-        grp_m = cur_grp.get(grp, {"units": 0, "days": 0.0, "pi": 0.0, "tat": 100, "errors": 0})
+        grp_m = cur_grp.get(grp, {"units": 0, "days": 0.0, "pi": 0.0, "tat": None, "errors": 0})
         prev_m = prev_grp.get(grp, {"pi": None, "tat": None, "errors": None})
 
         pi_diff = round(grp_m["pi"] - prev_m["pi"], 1) if (prev_m["pi"] is not None and prev_m["pi"] > 0) else None
-        qoq_pi_str = f"+{pi_diff:.1f}" if (pi_diff and pi_diff > 0) else (
+        qoq_pi_str = "N/A" if pi_diff is None else f"+{pi_diff:.1f}" if (pi_diff and pi_diff > 0) else (
             f"{pi_diff:.1f}" if (pi_diff and pi_diff < 0) else "(-)")
 
-        tat_diff = int(round(grp_m["tat"] - prev_m["tat"])) if prev_m["tat"] is not None else None
-        qoq_tat_str = f"+{tat_diff}%" if (tat_diff and tat_diff > 0) else (
+        tat_diff = int(round(grp_m["tat"] - prev_m["tat"])) if grp_m["tat"] is not None and prev_m["tat"] is not None else None
+        qoq_tat_str = "N/A" if tat_diff is None else f"+{tat_diff}%" if (tat_diff and tat_diff > 0) else (
             f"{tat_diff}%" if (tat_diff and tat_diff < 0) else "(-)")
 
         err_diff = int(grp_m["errors"] - prev_m["errors"]) if prev_m["errors"] is not None else None
-        qoq_err_str = f"+{err_diff}" if (err_diff and err_diff > 0) else (
+        qoq_err_str = "N/A" if err_diff is None else f"+{err_diff}" if (err_diff and err_diff > 0) else (
             f"{err_diff}" if (err_diff and err_diff < 0) else "(-)")
 
         vol = grp_m["units"]
@@ -1386,7 +1390,7 @@ def calculate_quarterly_engine(conn, selected_quarter, *, comparison=None):
             "qoq_pi_str": qoq_pi_str,
             "qoq_pi_val": pi_diff or 0.0,
             "tat": grp_m["tat"],
-            "tat_met": grp_m["tat"] >= 90,
+            "tat_met": grp_m["tat"] is not None and grp_m["tat"] >= 90,
             "qoq_tat_str": qoq_tat_str,
             "qoq_tat_val": tat_diff or 0,
             "errors": errs,
@@ -1397,8 +1401,8 @@ def calculate_quarterly_engine(conn, selected_quarter, *, comparison=None):
         })
 
     tot_pi_diff = round(cur_tot_pi - prev_tot_pi, 1) if (prev_tot_pi and prev_tot_pi > 0) else None
-    tot_tat_diff = int(round(cur_tot_tat - prev_tot_tat)) if prev_tot_tat else None
-    tot_err_diff = int(cur_tot_err - prev_tot_err) if prev_tot_err is not None else None
+    tot_tat_diff = int(round(cur_tot_tat - prev_tot_tat)) if cur_tot_tat is not None and prev_tot_tat is not None else None
+    tot_err_diff = int(cur_tot_err - prev_tot_err) if prev_quarter_months and prev_tot_err is not None else None
 
     overall_row = {
         "group_name": "OVERALL",
@@ -1406,16 +1410,16 @@ def calculate_quarterly_engine(conn, selected_quarter, *, comparison=None):
         "volume": cur_tot_u,
         "avg_monthly_output": int(round(cur_tot_u / float(num_months_in_period))),
         "pi": cur_tot_pi,
-        "qoq_pi_str": f"+{tot_pi_diff:.1f}" if (tot_pi_diff and tot_pi_diff > 0) else (
+        "qoq_pi_str": "N/A" if tot_pi_diff is None else f"+{tot_pi_diff:.1f}" if (tot_pi_diff and tot_pi_diff > 0) else (
             f"{tot_pi_diff:.1f}" if (tot_pi_diff and tot_pi_diff < 0) else "(-)"),
         "qoq_pi_val": tot_pi_diff or 0.0,
         "tat": cur_tot_tat,
-        "tat_met": cur_tot_tat >= 90,
-        "qoq_tat_str": f"+{tot_tat_diff}%" if (tot_tat_diff and tot_tat_diff > 0) else (
+        "tat_met": cur_tot_tat is not None and cur_tot_tat >= 90,
+        "qoq_tat_str": "N/A" if tot_tat_diff is None else f"+{tot_tat_diff}%" if (tot_tat_diff and tot_tat_diff > 0) else (
             f"{tot_tat_diff}%" if (tot_tat_diff and tot_tat_diff < 0) else "(-)"),
         "qoq_tat_val": tot_tat_diff or 0,
         "errors": cur_tot_err,
-        "qoq_err_str": f"+{tot_err_diff}" if (tot_err_diff and tot_err_diff > 0) else (
+        "qoq_err_str": "N/A" if tot_err_diff is None else f"+{tot_err_diff}" if (tot_err_diff and tot_err_diff > 0) else (
             f"{tot_err_diff}" if (tot_err_diff and tot_err_diff < 0) else "(-)"),
         "qoq_err_val": tot_err_diff or 0,
         "quality": quality_percent(cur_tot_u, cur_tot_err),
@@ -1477,8 +1481,11 @@ def analytics():
     finally:
         conn.close()
 
+    today = date.today()
+    _, current_fy, current_quarter = get_keysight_fiscal_info(today.year, today.month)
+    active_period = selected_quarter in (current_quarter, f"FULL_FY_{current_fy}")
     return render_template(
-        "analytics.html", has_data=True, lab_pi_target=pi_benchmark, comparison=comparison, timeline_json=json.dumps(timeline),
+        "analytics.html", has_data=True, active_period=active_period, lab_pi_target=pi_benchmark, comparison=comparison, timeline_json=json.dumps(timeline),
         available_quarters=available_quarters, selected_quarter=selected_quarter,
         quarterly_group_data=group_data, overall_row=overall, unmapped_models_in_quarter=unmapped,
         excluded_models=excluded, target_groups=ALL_TARGET_GROUPS, **trends)
@@ -1717,9 +1724,11 @@ def export_quarterly_data():
 
     ws_sum = wb.active
     ws_sum.title = "Quarterly Summary"
+    annual = selected_quarter.startswith('FULL_FY_')
+    change_label = 'YoY' if annual else 'QoQ'
     ws_sum.append(
-        ["Segment Group", "Assigned Stations", "Total Volume", "Avg Monthly Output", "Quarterly P.I.", "QoQ Δ P.I.",
-         "Weighted TAT %", "QoQ Δ TAT", "Rejections", "QoQ Δ Rej", "Quality %"])
+        ["Segment Group", "Assigned Stations", "Total Volume", "Avg Monthly Output", "Fiscal Year P.I." if annual else "Quarterly P.I.", f"{change_label} Δ P.I.",
+         "Weighted TAT %", f"{change_label} Δ TAT", "Rejections", f"{change_label} Δ Rej", "Quality %"])
     for c_i in range(1, 12):
         c = ws_sum.cell(row=1, column=c_i)
         c.fill, c.font, c.alignment = header_fill, white_font, center
@@ -1729,7 +1738,7 @@ def export_quarterly_data():
         ws_sum.append([
             g["group_name"], g["supporting_stations"], g["volume"],
             g["avg_monthly_output"], g["pi"], g["qoq_pi_str"],
-            f"{g['tat']}%", g["qoq_tat_str"], g["errors"],
+            f"{g['tat']}%" if g['tat'] is not None else 'N/A', g["qoq_tat_str"], g["errors"],
             g["qoq_err_str"], quality_label(g['quality'])
         ])
         for c_i in range(1, 12):
@@ -1740,7 +1749,7 @@ def export_quarterly_data():
     ws_sum.append([
         overall_row["group_name"], overall_row["supporting_stations"], overall_row["volume"],
         overall_row["avg_monthly_output"], overall_row["pi"], overall_row["qoq_pi_str"],
-        f"{overall_row['tat']}%", overall_row["qoq_tat_str"], overall_row["errors"],
+        f"{overall_row['tat']}%" if overall_row['tat'] is not None else 'N/A', overall_row["qoq_tat_str"], overall_row["errors"],
         overall_row["qoq_err_str"], quality_label(overall_row['quality'])
     ])
     for c_i in range(1, 12):
@@ -1889,7 +1898,7 @@ def publication_preview():
         if baseline:
             previous = slide_publish._report_key(folder, filename, station, legacy.getvalue()) if legacy else None
             key = slide_publish.match_archive_layout(app.instance_path, baseline, key, previous)
-        return dict(key=key,
+        return dict(key=key, content_key=slide_publish.content_key(stream.getvalue()),
                     filename=filename, month=label, destination=' / '.join(slide_publish.folder_names(label)))
 
     with closing(get_db()) as reader:
@@ -2120,7 +2129,8 @@ def history():
                         "new": cat_scores.get("new", "N/A"), "new_num": cat_numeric.get("new"),
                         "psc_ext": cat_scores.get("psc_ext", "N/A"), "psc_ext_num": cat_numeric.get("psc_ext"),
                         "psc_int": cat_scores.get("psc_int", "N/A"), "psc_int_num": cat_numeric.get("psc_int"),
-                        "tat": tat_str, "tat_num": tat_val,
+                        "tat": tat_str, "tat_num": tat_val, "met_units": tot_met_units, "tat_units": tot_tat_units,
+                        "adjusted": bool(p_cals["tat_adjustment_applied"].any()) if not p_cals.empty else False,
                         "sim_cats": sim_cats
                     })
                     chart_labels.append(p_label);
@@ -2268,8 +2278,10 @@ def history():
                 {"label": ae_legend_name, "data": ae_pi_series, "borderColor": ae_color, "backgroundColor": ae_color,
                  "borderWidth": 2, "pointRadius": 3, "tension": 0.2})
 
+        targets = {(int(p['yr']), int(p['mo'])): station_target(conn, st_obj['id'], int(p['yr']), int(p['mo']), st_obj['target_pi'])
+                   if st_obj else st_target for p in periods}
         station_ae_pi_datasets.append(
-            {"label": f"Station Target ({st_target})", "data": [st_target] * len(periods), "borderColor": "#dc3545",
+            {"label": "Station target by month", "data": list(targets.values()), "stepped": True, "borderColor": "#dc3545",
              "borderWidth": 2, "borderDash": [5, 5], "pointRadius": 0, "fill": False})
 
         station_peers_ledger = []
@@ -2343,7 +2355,8 @@ def history():
                         "pi_met": pi >= ind_target,
                         "mistakes": mistakes,
                         "quality": quality,
-                        "tat": peer_tat_str
+                        "adjusted": bool(units and u_cals["tat_adjustment_applied"].any()),
+                        "tat": peer_tat_str, "tat_num": tat_val, "met_units": p_met_units, "tat_units": p_tat_units
                     })
                     tot_m += mistakes
 
@@ -2355,7 +2368,7 @@ def history():
                     "period_label": f"{calendar.month_name[mo]} {yr}",
                     "station_units": st_month_units,
                     "station_pi": st_month_pi,
-                    "station_pi_met": st_month_pi >= st_target,
+                    "station_target": targets[yr, mo], "station_pi_met": st_month_pi >= targets[yr, mo],
                     "peers": month_peers
                 })
 
@@ -2589,8 +2602,21 @@ def upload_inspect():
                     str).str.strip().str.lower().nunique() if not df_rej.empty else 0
             }
 
+        impacts = import_previews.impact(conn, TEMP_UPLOAD_DIR, token, counts)
+        closed = {r[0] for r in conn.execute('SELECT period FROM month_closing')}
+        published = set()
+        if os.path.isfile(os.path.join(app.instance_path, 'slide-publish.db')):
+            with slide_publish.store(app.instance_path) as db:
+                published = {r['month'] for r in slide_publish.history(db, {})}
+        for row in impacts:
+            period = row['period']
+            year, month = map(int, period.split('-'))
+            quarter = get_keysight_fiscal_info(year, month)[2].replace("'", "")
+            labels = [f"{calendar.month_name[month]} {year}", quarter]
+            row['flags'] = (['Closed month'] if period in closed else []) + [
+                f"Published: {label}" for label in labels if label in published]
         page = render_template(
-            "preflight.html", preview_token=token, impacts=import_previews.impact(conn,TEMP_UPLOAD_DIR,token,counts),
+            "preflight.html", preview_token=token, impacts=impacts,
             cal_summary=cal_summary, att_summary=att_summary,
             rej_summary=rej_summary, unmapped_models=unmapped_models, existing_groups=existing_groups
         )
@@ -2947,6 +2973,8 @@ def github_deploy():
             if any(hint in problem for hint in hints):
                 return f"Git fast-forward failed. {label}.", 500
         return f"Git fast-forward failed with exit {exc.returncode}.", 500
+    except subprocess.TimeoutExpired:
+        return "Git pull timed out. Check the deployed revision before retrying.", 500
     except (OSError, subprocess.SubprocessError):
         return "Git fast-forward failed. Check the server checkout.", 500
 

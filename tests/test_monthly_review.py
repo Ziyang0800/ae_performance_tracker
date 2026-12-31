@@ -126,7 +126,9 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
         self.assertIn('+1 unit',html)
         self.assertIn('+0.8',html)
         self.assertIn('vs Oct 2026',html)
-        self.assertEqual(html.count('focus=2026-11#month-2026-11'),3)
+        daily = self.client.get('/?period=2026-11&panel=daily').text
+        self.assertEqual(html.count('focus=2026-11#month-2026-11'),2)
+        self.assertEqual(daily.count('focus=2026-11#month-2026-11'),1)
         self.assertIn('id="tableDensity"',html)
         history = self.client.get('/history?mode=engineer&target=1&focus=2026-11').text
         self.assertIn('id="month-2026-11" class="focused-month"',history)

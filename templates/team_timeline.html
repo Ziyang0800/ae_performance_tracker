@@ -1,13 +1,15 @@
 <div class="tab-pane fade" id="timeline-pane" role="tabpanel" aria-labelledby="timeline-tab">
   <section class="tw-roster tl-workspace" aria-labelledby="timelineTitle">
-    <div class="tw-roster-head"><div><h2 id="timelineTitle">Employment timeline</h2><p>Recorded service from the first known date through today. Gaps remain visible between employment periods.</p></div><button class="btn btn-outline-secondary btn-sm" id="timelineToday">Show today</button></div>
+    <div class="tw-roster-head"><div><h2 id="timelineTitle">Employment timeline</h2><p>Recorded service from the first known date through today. Gaps remain visible between employment periods.</p></div><div class="btn-group text-nowrap"><button class="btn btn-outline-secondary btn-sm" id="timelineRecent">Last 12 months</button><button class="btn btn-outline-secondary btn-sm" id="timelineToday">Show today</button></div></div>
     <div class="tl-controls">
       <label>Period<select id="timelineYear" class="form-select form-select-sm"><option value="">All recorded dates</option></select></label>
       <label>From<input type="date" id="timelineFrom" class="form-control form-control-sm"></label><label>To<input type="date" id="timelineTo" class="form-control form-control-sm"></label>
       <label>Station (current or recorded)<select id="timelineStation" class="form-select form-select-sm"><option value="">All stations</option>{% for station in stations %}<option value="{{ station.name }}">{{ station.name }}</option>{% endfor %}</select></label>
       <label>Current status<select id="timelineStatus" class="form-select form-select-sm"><option value="">All staff</option><option value="active">KPI active</option><option value="training">Under training</option><option value="departed">Departed</option><option value="support">Support</option><option value="scheduled">Scheduled</option></select></label>
+      <label>Event in period<select class="form-select form-select-sm" id="timelineEvent"><option value="">All changes</option><option value="join">Joined / rejoined</option><option value="depart">Departed</option><option value="transfer">Transferred</option><option value="train">Training</option><option value="admin">To Admin</option><option value="activate">KPI activation</option></select></label>
       <label class="tl-search">Search<input type="search" id="timelineSearch" class="form-control form-control-sm" placeholder="Name or username"></label>
     </div>
+    <details id="upcomingEvents" class="mx-4 mt-2 small" hidden><summary></summary><ul class="mt-2"></ul></details>
     <div class="tl-legend"><span><i class="tl-key active"></i>KPI active</span><span><i class="tl-key training"></i>Under training</span><span><i class="tl-key support"></i>Support</span><span>● Join / rejoin</span><span>◆ Departure / change</span><span>Station assignments apply by reporting month</span></div>
     <p id="timelineMessage" class="tl-message" role="status"></p>
     <div id="timelineScroll" class="tl-scroll" tabindex="0" role="region" aria-label="Scrollable employment timeline"><div id="timelineCanvas"></div></div>

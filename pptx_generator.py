@@ -1107,7 +1107,7 @@ def _add_quarterly_comparison_slides(prs, conn, q_key, quarter_months, quarterly
         for column, (key, _, target) in enumerate(definitions, 1):
             value, prior = current[key], previous.get(key)
             rate = key in ('tat', 'quality')
-            value_available = not rate or current['volume'] > 0
+            value_available = value is not None and (not rate or current['volume'] > 0)
             prior_available = prior is not None and (not rate or previous.get('volume', 0) > 0)
             decimals = key in ('pi', 'quality')
             result = 'N/A' if value is None else f'{value:.1f}' if decimals else f'{int(value):,}'

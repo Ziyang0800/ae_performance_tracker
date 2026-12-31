@@ -41,10 +41,26 @@
         status.hidden = false;
     }
 
+    const accessLabel = status => ({
+        'Verified manually':'Manual acknowledgement', 'Verified':'Drive verified',
+        'Existing access':'Existing access', 'No direct access':'No direct access'
+    })[status] || status;
+    function changeReason() {
+        const latest = reports.find(r => r.filename === preview.filename);
+        if (!latest?.content_key) return 'The file differs from the archive. Earlier versions lack a text and chart comparison.';
+        return latest.content_key === preview.content_key
+            ? 'Slide text and chart values match. Formatting, media or file settings differ.'
+            : 'Slide text or chart values have changed.';
+    }
     function updateStatus() {
         current = reports.find(r => r.key === preview?.key);
         if (!publish) return;
-        if (current) {
+        const latest = reports.find(r => r.month === cfg.month && (r.station || '') === (cfg.station || ''));
+        if (!preview && latest) {
+            const problem = missing(latest).length;
+            setStatus((problem ? 'Check sharing' : 'Published') + ' \u00b7 ' + label(latest) + ' \u00b7 ' + latest.published.split(',')[0], problem ? 'warn' : 'ok');
+            status.title = latest.published + ' \u2014 Click to check for changes';
+        } else if (current) {
             const problem = missing(current).length;
             setStatus((problem ? 'Sharing incomplete' : 'Published') + ' · ' + label(current), problem ? 'warn' : 'ok');
         } else if (preview && reports.some(r => r.filename === preview.filename)) {
@@ -64,7 +80,7 @@
         el('pubTitle').textContent = title;
         dialog.classList.toggle('wide', wide);
         el('pubBack').hidden = wide;
-        el('pubArchive').hidden = quarterly || !wide;
+        el('pubArchive').hidden = !wide;
         el('pubDetails').hidden = true;
         el('pubList').hidden = !wide;
         submit.hidden = retry.hidden = true;
@@ -99,8 +115,10 @@
             row.insertCell().textContent = report.publisher;
             const count = report.recipients.length, issues = missing(report).length;
             const summary = !report.filename ? 'Metadata unavailable' : !count ? 'No records' :
-                (count - issues) + ' of ' + count + ' confirmed';
-            row.insertCell().append(node('span', summary, issues ? 'text-warning-emphasis' : count ? 'text-success' : 'text-muted'));
+                [...new Set(report.recipients.map(r => r.status))].map(status =>
+                    report.recipients.filter(r => r.status === status).length + ' ' + accessLabel(status)
+                ).join(' \u00b7 ');
+            row.insertCell().append(node('span', summary, issues ? 'text-warning-emphasis' : count && report.recipients.every(r => r.status === 'Verified') ? 'text-success' : 'text-muted'));
             const button = node('button', 'Details', 'btn btn-sm btn-outline-primary');
             button.onclick = () => detail(report);
             row.insertCell().append(button);
@@ -120,7 +138,7 @@
         for (const entry of report.recipients) {
             const row = grid.tBodies[0].insertRow();
             row.insertCell().append(node('span', entry.email, 'text-break'));
-            row.insertCell().append(node('strong', entry.status, failed(entry) ? 'text-danger' : 'text-success'));
+            row.insertCell().append(node('strong', accessLabel(entry.status), failed(entry) ? 'text-danger' : entry.status === 'Verified manually' ? 'text-muted' : 'text-success'));
             row.insertCell().textContent = entry.at;
         }
         const audit = node('details', '', 'mt-2 small');
@@ -140,7 +158,7 @@
         el('pubBy').textContent = report ? report.published + ' · ' + report.publisher : 'PowerPoint · Restricted access';
         el('pubLinks').hidden = !report;
         el('pubCopy').textContent = 'Copy link';
-        if (quarterly && !report) el('pubBy').textContent = preview.destination + ' \u00b7 ' + cfg.coverage + ' \u00b7 Restricted access';
+        if (!report) el('pubBy').textContent = [preview.destination, cfg.coverage, 'Restricted access'].filter(Boolean).join(' \u00b7 ');
         if (report) el('pubOpen').href = report.link;
         renderLog(report);
         const people = el('pubPeople');
@@ -159,7 +177,7 @@
             item.append(check, node('strong', person.name), node('span', person.email, 'text-muted ms-auto text-break'));
             people.append(item);
         }
-        if (!available.length) people.textContent = contacts.length ? 'All active recipients already have access.' : 'Add or enable a recipient to share this report.';
+        if (!available.length) people.textContent = contacts.length ? 'All active recipients have a recorded sharing status.' : 'Add or enable a recipient to share this report.';
         el('pubChoices').hidden = Boolean(report && !report.filename);
         el('pubChoices').querySelector('p').textContent = report?.archive
             ? 'Archived slides include working hours. Sharing grants viewer access without a Drive invitation.'
@@ -169,7 +187,7 @@
         submit.disabled = !people.querySelector(':checked');
         retry.hidden = !available.some(c => pending.has(c.email));
         if (result) notice(result.message, result.partial ? 'warning' : 'success');
-        else if (!report && version > 1) notice('The report changed. This will create a new version and preserve all previous files.');
+        else if (!report && version > 1) notice(changeReason() + ' This will create a new version and preserve all previous files.');
     }
 
     async function openPublish() {
@@ -247,7 +265,14 @@
         try { await refresh(); if (dialog.open) list(); }
         catch (error) { notice(error.message, 'danger'); }
     };
-    if (location.hash === '#publications') el('publicationHistory').click();
+    const showHistory = () => {
+        if (location.hash === '#publications' && !dialog.open) el('publicationHistory').click();
+    };
+    dialog.addEventListener('close', () => {
+        if (location.hash === '#publications') history.replaceState(null, '', location.pathname + location.search);
+    });
+    window.addEventListener('hashchange', showHistory);
+    showHistory();
     if (publish) {
         publish.disabled = true;
         publish.onclick = openPublish;
@@ -256,7 +281,6 @@
             try {
                 await refresh();
                 ready = true;
-                if (reports.some(r => r.month === cfg.month || !r.filename)) preview = await request(cfg.preview, scope);
                 updateStatus();
             } catch { setStatus('Check publication history', 'warn'); }
             finally { publish.disabled = !ready; }

@@ -1,0 +1,3 @@
+{% macro person_link(s) -%}
+<a class="ae-history-link d-inline-block" href="{{ url_for('history',mode='engineer',target=s.engineer_id,show_resigned=1,focus=selected_period,_anchor='month-' ~ selected_period) }}" title="Open performance history for {{ s.formal_name }}">{{ s.formal_name }}</a>
+{%- endmacro %}

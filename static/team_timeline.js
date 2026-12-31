@@ -34,7 +34,16 @@
     const width = Math.max(1000, Math.min(12000, span/day * 1.2));
     const query = $('timelineSearch').value.toLowerCase().trim();
     const station = $('timelineStation').value;
+    const eventType = $('timelineEvent').value;
+    const matches = e => {
+      if (eventType === 'admin') return e.action === 'role' && e.to_role === 'Admin';
+      if (eventType === 'join') return ['join','rejoin'].includes(e.action);
+      if (eventType === 'transfer') return ['transfer','legacy_transfer'].includes(e.action);
+      return e.action === eventType;
+    };
     const staff = timeline.staff.filter(person =>
+      (!eventType || person.events.some(e=>e.date>=from && e.date<=to && matches(e)) ||
+        (eventType==='train' && person.segments.some(s=>s.status==='training' && s.start_date<=to && s.end_date>=from))) &&
       (!query || `${person.name} ${person.username}`.toLowerCase().includes(query)) &&
       (!$('timelineStatus').value || person.state === $('timelineStatus').value) &&
       (!station || person.station === station || person.events.some(event => event.station === station && event.date <= to)) &&
@@ -83,9 +92,30 @@
     render();
   };
   ['timelineFrom','timelineTo'].forEach(id => $(id).onchange = () => { $('timelineYear').value=''; render(); });
-  ['timelineStation','timelineStatus','timelineSearch'].forEach(id => $(id).addEventListener('input', render));
-  $('timelineToday').onclick = () => { $('timelineTo').value=timeline.today; render(); $('timelineScroll').scrollLeft=$('timelineScroll').scrollWidth; };
+  ['timelineStation','timelineStatus','timelineEvent','timelineSearch'].forEach(id => $(id).addEventListener('input', render));
+  const upcoming = timeline.staff.flatMap(p=>p.events.filter(e=>e.date>timeline.today).map(e=>({name:p.name,...e})))
+    .sort((a,b)=>a.date.localeCompare(b.date));
+  const list = $('upcomingEvents');
+  if (upcoming.length) {
+    list.hidden = false;
+    list.querySelector('summary').textContent = 'Upcoming changes across all staff (' + upcoming.length + ')';
+    for (const e of upcoming) {
+      const li = document.createElement('li');
+      li.textContent = [e.precision==='month'?e.date.slice(0,7):e.date,e.name,labels[e.action],e.to_role || e.station].filter(Boolean).join(' \u00b7 ');
+      list.querySelector('ul').append(li);
+    }
+  }
+  $('timelineRecent').onclick = () => {
+    const start = new Date(stamp(timeline.today));
+    start.setUTCMonth(start.getUTCMonth()-11,1);
+    $('timelineFrom').value = iso(+start);
+    $('timelineToday').click();
+  };
+  const latest = () => { $('timelineScroll').scrollLeft=$('timelineScroll').scrollWidth; };
+  $('timeline-tab').addEventListener('shown.bs.tab', latest);
+  $('timelineToday').onclick = () => { $('timelineTo').value=timeline.today; $('timelineYear').value=''; render(); latest(); };
   ['timelineClose','timelineDone'].forEach(id => $(id).onclick=()=>$('timelineDialog').close());
   render();
+  if ($('timeline-pane').classList.contains('active')) latest();
   if (location.hash === '#timeline') $('timeline-tab').click();
 })();

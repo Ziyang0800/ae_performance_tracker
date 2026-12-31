@@ -8,8 +8,20 @@
         });
         fields.end.min = fields.start.value;
     }
-    form.addEventListener('change',period);
+    form.addEventListener('change',guardExport);
     period();
+    const selection = () => new URLSearchParams(new FormData(form)).toString();
+    const applied = selection();
+    const exportMenu = form.querySelector('.report-export');
+    function guardExport() {
+        period();
+        const dirty = selection() !== applied;
+        exportMenu.querySelector('button').disabled = dirty;
+        exportMenu.querySelector('.dropdown-menu').inert = dirty;
+        document.getElementById('applyNotice').hidden = !dirty;
+    }
+    form.addEventListener('input', guardExport);
+    window.addEventListener('pageshow', guardExport);
     const people = [...document.querySelectorAll('tbody[data-person]')];
     const choices = [...document.querySelectorAll('[data-award]')];
     const search = document.getElementById('awardSearch');
@@ -58,6 +70,8 @@
     choices.forEach(b => b.onclick = () => { filter=b.dataset.award; apply(); });
     document.querySelectorAll('.person-expand').forEach(b => b.onclick = () => {
         const row = document.getElementById(b.getAttribute('aria-controls'));
+        const template = row.querySelector('template');
+        if (template) template.replaceWith(template.content);
         row.hidden = !row.hidden;
         b.setAttribute('aria-expanded',String(!row.hidden));
     });
@@ -73,10 +87,10 @@
     }
     buttons.forEach(b => b.onclick = () => openView(b.dataset.awardView));
     document.querySelectorAll('[data-open-award]').forEach(b => b.onclick = () => {
-        const item = document.getElementById('award-' + b.dataset.openAward);
         openView('summary');
-        const row = item.closest('.award-breakdown').parentElement;
+        const row = document.getElementById('months-' + b.dataset.openAward.split('-')[0]);
         if (row.hidden) document.querySelector('[aria-controls="' + row.id + '"]').click();
+        const item = document.getElementById('award-' + b.dataset.openAward);
         item.focus({preventScroll:true});
         item.scrollIntoView({block:'center'});
     });

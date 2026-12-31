@@ -24,7 +24,9 @@
             <table class="table align-middle mb-0"><thead><tr><th>Source</th><th>Month</th><th>Existing</th><th>Incoming</th><th>Change</th><th>Review before replacing</th></tr></thead>
             <tbody>{% for row in impacts %}<tr><td>{{ row.label }}</td><td>{{ row.period }}</td>
               <td>{{ row.existing }}</td><td>{{ row.incoming }}</td><td>{{ '%+d'|format(row.incoming-row.existing) }}</td>
-              <td>{% if row.prior %}<div class="text-warning-emphasis fw-semibold">Identical file imported {{ row.prior|my_time }} MYT</div>{% endif %}
+              <td>{% if row.flags %}<div class="text-warning-emphasis fw-semibold">{{ row.flags|join(' · ') }}</div>
+              Review after import. Existing published files stay unchanged.{% endif %}
+              {% if row.prior %}<div class="text-warning-emphasis fw-semibold">Identical file imported {{ row.prior|my_time }} MYT</div>{% endif %}
               {% if row.warnings %}<details><summary class="text-danger">{{ row.warnings|length }} affected item(s)</summary>
                 {% for warning in row.warnings %}<div>{{ warning }}</div>{% endfor %}</details>{% endif %}
               {% if not row.warnings and not row.prior %}{{ 'Replace month' if row.existing else 'New records' }}{% endif %}</td>
