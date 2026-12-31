@@ -157,7 +157,7 @@ body:not([data-page="team"]) .card.shadow-sm { box-shadow: 0 2px 8px #17355906 !
 .audit-table td:last-child { width: 40%; overflow-wrap: anywhere; }
 
 .readiness { background: #fff; border: 1px solid #d8e3ee; border-radius: 10px; font-size: .84rem; color: #405771; }
-.readiness summary { display: flex; align-items: center; gap: 12px 24px; padding: 14px 18px; flex-wrap: wrap; }
+.readiness .check-overview { display: flex; align-items: center; gap: 12px 24px; padding: 14px 18px; flex-wrap: wrap; }
 .readiness summary::after { content: '⌄'; margin-left: auto; font-size: 1.2rem; line-height: 1; }
 .readiness[open] summary::after { transform: rotate(180deg); }
 .readiness summary strong, .readiness h3 { font-size: .92rem; font-weight: 650; color: var(--workspace-ink); }
@@ -401,7 +401,7 @@ body[data-page=dashboard] .headline-kpi h2 {color:#132e4b!important}
     body[data-page=dashboard] .desktop-toolbar {padding:5px 12px}
     body[data-page=dashboard] .headline-kpi {padding:6px 14px!important}
     body[data-page=dashboard] .headline-kpi h2 {margin:1px 0!important;font-size:1.5rem}
-    body[data-page=dashboard] .readiness summary {padding:6px 14px;gap:6px 18px}
+    body[data-page=dashboard] .readiness .check-overview {padding:6px 14px;gap:6px 18px}
     body[data-page=dashboard] .card-header.py-3 {padding-block:8px!important}
     :is(#piSummaryTable,#tatTable) :is(th,td) {padding-block:5px;font-size:.875rem}
     :is(#piSummaryTable,#tatTable) th {line-height:1.25}

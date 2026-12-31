@@ -16,6 +16,53 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
         with self.connection() as conn:
             conn.execute("INSERT OR IGNORE INTO staff_roles VALUES (1,'AE')")
 
+    def test_period_selection_uses_same_rows_for_history_and_downloads(self):
+        for kind, target, path in [('engineer','1','/export_engineer_calibrations/1'),
+                                   ('station','PNA','/export_station_calibrations/PNA')]:
+            data = self.history_context(mode=kind, target=target, span='custom', start='2026-11', end='2026-11')
+            self.assertEqual(data['lifetime']['total_units'], 4)
+            self.assertEqual(len(data['window']['current']), 1)
+            response = self.client.get(path+'?start=2026-11&end=2026-11')
+            sheet = openpyxl.load_workbook(io.BytesIO(response.data),read_only=True).active
+            self.assertEqual(sheet.max_row, 5)
+        self.assertEqual(self.history_context(span='3')['window']['start'], '2026-09')
+        self.assertEqual(self.history_context(span='fy')['window']['start'], '2026-11')
+        self.assertEqual(self.history_context(span='prev')['window']['end'], '2026-10')
+        self.assertEqual(self.client.get('/history?span=custom&start=2026-11&end=2026-10').status_code,400)
+
+    def test_manager_library_is_read_only_and_omits_contact_history(self):
+        import json
+        import slide_publish as drive
+        state = dict(month='November 2026',filename='monthly.pptx',published='30 November 2026 08:30 UTC',
+                     link='https://drive.google.com/file/d/old/view',version=2,
+                     events=[dict(email='private@example.test',status='Shared')])
+        with patch.object(self.web.app,'instance_path',self.tmp.name), patch.object(drive,'_request',side_effect=AssertionError):
+            with drive.store(self.tmp.name) as db, db:
+                db.execute('INSERT INTO reports VALUES (?,?,0)',('old',json.dumps(state)))
+            with self.connection() as conn:
+                conn.execute("UPDATE access_users SET role='manager' WHERE username='test.owner'")
+            for path in ('/?period=2026-11','/reports/published?fy=2027'):
+                html=self.client.get(path).text
+                self.assertIn(state['link'],html)
+                self.assertIn('V2',html)
+                self.assertNotIn('private@example.test',html)
+                self.assertNotIn('id="publishSlides"',html)
+            self.assertNotIn(state['link'],self.client.get('/?period=2026-11&station=PNA').text)
+            self.assertEqual(self.client.get('/api/publications').status_code,403)
+            with drive.store(self.tmp.name) as db:
+                self.assertEqual(json.loads(db.execute('SELECT state FROM reports').fetchone()[0]),state)
+
+    def test_model_notices_use_assessed_staff_only(self):
+        with self.connection() as conn:
+            conn.execute("UPDATE calibrations SET model_id='AE-MODEL'")
+            conn.execute("INSERT INTO engineers(id,username,formal_name,activation_date) VALUES(2,'admin.a','Admin A','2026-01-01')")
+            conn.execute("INSERT INTO staff_roles VALUES(2,'Admin')")
+            conn.executemany("INSERT INTO calibrations(cal_by,model_id,cal_year,cal_month,cal_day) VALUES(?,?,2026,11,3)",
+                             [('external','EXT-MODEL'),('admin.a','ADMIN-MODEL')])
+        response=self.client.get('/download_unmapped_models')
+        sheet=openpyxl.load_workbook(io.BytesIO(response.data),read_only=True).active
+        self.assertEqual([r[0] for r in list(sheet.values)[1:]],['AE-MODEL'])
+
     def test_known_profile_unknown_identity_and_explicit_history_selection(self):
         with self.connection() as conn:
             conn.execute("INSERT INTO engineers(id,formal_name,username,track_performance) VALUES (2,'Former AE','former.ae',0)")

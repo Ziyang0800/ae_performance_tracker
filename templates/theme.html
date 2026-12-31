@@ -1,0 +1,27 @@
+<script nonce="{{ access_nonce }}">
+(() => {
+    const root = document.documentElement;
+    const key = 'ae.theme.' + {{ (access_user.id if access_user else 'login')|tojson }};
+    let mode = 'light';
+    try { if (localStorage.getItem(key) === 'dark') mode = 'dark'; } catch {}
+    root.dataset.bsTheme = mode;
+    window.addEventListener('beforeprint', () => { root.dataset.bsTheme = 'light'; });
+    window.addEventListener('afterprint', () => { root.dataset.bsTheme = mode; });
+    document.addEventListener('DOMContentLoaded', () => {
+        const toggle = document.getElementById('themeToggle');
+        if (!toggle) return;
+        function label() {
+            toggle.title = mode === 'dark' ? 'Switch to Light' : 'Switch to Dark';
+            toggle.setAttribute('aria-pressed', String(mode === 'dark'));
+        }
+        label();
+        toggle.onclick = () => {
+            mode = mode === 'dark' ? 'light' : 'dark';
+            root.dataset.bsTheme = mode;
+            try { localStorage.setItem(key, mode); } catch {}
+            label();
+            if (window.Chart) Object.values(Chart.instances).forEach(chart => chart.update('none'));
+        };
+    });
+})();
+</script>

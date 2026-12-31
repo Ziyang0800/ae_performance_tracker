@@ -1,0 +1,3 @@
+{% if publication %}
+<a class="report-chip ready" href="{{ publication.link }}" title="{{ publication.published }} · Open in Google Drive (includes hours)" target="_blank" rel="noopener noreferrer">Published{{ ' · V' ~ publication.version if publication.version }} ↗</a>
+{% else %}<span class="report-chip">Not published</span>{% endif %}

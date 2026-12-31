@@ -121,6 +121,11 @@
     });
 
     // Tabbed reports use the page scrollbar. Allow for wrapped filters on smaller laptops.
+    const tabs = document.querySelector('.report-links');
+    if (tabs) {
+        new ResizeObserver(() => document.documentElement.style.setProperty('--tabs-height',
+            Math.ceil(tabs.getBoundingClientRect().height) + 'px')).observe(tabs);
+    }
     const toolbar = document.querySelector('.desktop-toolbar');
     if (toolbar && document.querySelector('[data-panel], [data-award-panel]')) {
         const measure = () => document.documentElement.style.setProperty(
@@ -229,6 +234,33 @@
         refresh();
     }
 
+    const queue = document.querySelector('[data-queue]');
+    if (queue) queue.onclick = () => document.querySelector('[data-award-view=queue]').click();
+    const toggle = document.getElementById('toggleChecks');
+    if (toggle) toggle.onclick = () => {
+        const panel = document.getElementById('dashboardChecks');
+        panel.hidden = !panel.hidden;
+        toggle.setAttribute('aria-expanded',String(!panel.hidden));
+        if (!panel.hidden) panel.scrollIntoView({block:'nearest'});
+    };
+    if (selector) {
+        const custom = document.getElementById('customRange');
+        const [start,end] = custom.querySelectorAll('input');
+        start.oninput = () => { end.min = start.value; };
+        start.oninput();
+        document.querySelectorAll('[data-range]').forEach(button => button.onclick = () => {
+            const span = button.dataset.range;
+            custom.hidden = span !== 'custom';
+            start.disabled = end.disabled = custom.hidden;
+            if (custom.hidden) {
+                selector.elements.span.value = span;
+                selector.requestSubmit();
+            } else start.focus();
+        });
+        selector.addEventListener('submit', e => {
+            if (e.submitter?.closest('#customRange')) selector.elements.span.value = 'custom';
+        });
+    }
     const panels = [...document.querySelectorAll('[data-panel]')];
     if (!panels.length) return;
     let chartLoad;
@@ -264,6 +296,15 @@
             defaults.plugins.legend.labels.color = '#35516e';
             defaults.color = '#526a83';
             defaults.borderColor = '#e3eaf1';
+            Chart.register({id:'trackerTheme',beforeUpdate(chart) {
+                const dark = document.documentElement.dataset.bsTheme === 'dark';
+                const ink = dark ? '#c6d4e0' : '#526a83';
+                if (chart.options.plugins.legend?.labels) chart.options.plugins.legend.labels.color = ink;
+                for (const axis of Object.values(chart.options.scales)) {
+                    axis.ticks.color = axis.title.color = ink;
+                    axis.grid.color = dark ? '#374757' : '#e3eaf1';
+                }
+            }});
             window.startReportCharts();
             status.className = '';
             const charts = [...trends.querySelectorAll('canvas')].map(canvas => Chart.getChart(canvas)).filter(Boolean);

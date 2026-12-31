@@ -17,6 +17,15 @@
             if (![e.name,e.alias,e.kind].some(v => v && v.toLowerCase().includes(query))) continue;
             const a = document.createElement('a');
             a.href = e.url;
+            if (location.pathname==='/history' && a.pathname==='/history') {
+                const next = new URL(a.href);
+                const current = new URLSearchParams(location.search);
+                for (const field of ['anchor','start','end','span']) {
+                    if (current.has(field)) next.searchParams.set(field,current.get(field));
+                }
+                if (['#records','#trends'].includes(location.hash)) next.hash = location.hash;
+                a.href = next.href;
+            }
             a.textContent = e.name;
             const type = document.createElement('span');
             type.textContent = e.kind;
@@ -74,6 +83,38 @@
     const filter = document.getElementById('filterDashboard');
     if (!filter) return;
     const daily = document.querySelector('[data-panel="daily"]');
+    const reset = document.getElementById('resetRows');
+    const tabs = document.querySelector('.dashboard-tabs');
+    let below = '';
+    const empty = document.createElement('p');
+    empty.className = 'text-center py-3';
+    empty.setAttribute('role','status');
+    empty.hidden = true;
+    tabs.after(empty);
+    function clear() {
+        filter.value = below = '';
+        apply();
+    }
+    reset.onclick = clear;
+    document.querySelectorAll('[data-kpi]').forEach(card => {
+        const key = card.dataset.kpi;
+        const failures = key==='quality' || key==='tat';
+        const target = key==='output' && document.querySelector('[data-open-panel=stations]') ? 'stations' : key==='tat' ? 'tat' : 'overview';
+        const action = document.createElement('button');
+        action.className = 'kpi-action';
+        action.type = 'button';
+        action.title = failures ? 'Show AEs below the ' + (key==='quality' ? 'quality' : 'TAT') + ' target' :
+            target==='stations' ? 'Show stations' : 'Show P.I. and output';
+        action.setAttribute('aria-label',action.title);
+        card.append(action);
+        action.onclick = () => {
+            tabs.querySelector('[data-open-panel=' + target + ']').click();
+            filter.value = '';
+            below = failures ? key : '';
+            apply();
+            tabs.scrollIntoView({block:'nearest'});
+        };
+    });
     const pairs = [];
     let mode, requested = false;
     async function loadDaily() {
@@ -111,8 +152,14 @@
     function apply() {
         const term = filter.value.trim().toLowerCase();
         document.querySelectorAll('#piSummaryTable tbody tr, #tatTable tbody tr').forEach(row => {
-            row.hidden = !row.cells[1]?.textContent.toLowerCase().includes(term);
+            row.hidden = !row.cells[1]?.textContent.toLowerCase().includes(term) ||
+                Boolean(below && !row.dataset.below.includes(below));
+
         });
+        reset.hidden = !below && !term;
+        reset.textContent = below ? (below==='quality' ? 'Quality < 98%' : 'TAT < 90%') + ' \u00b7 Reset filter' : 'Reset filter';
+        empty.hidden = !below || Boolean(document.querySelector('#piSummaryTable tbody tr:not([hidden])'));
+        empty.textContent = 'No matching AEs below target.';
         for (const {hours, output, person} of pairs) {
             const match = person.textContent.toLowerCase().includes(term);
             const onlyOutput = mode?.value === 'output';
@@ -125,6 +172,7 @@
     }
     filter.oninput = apply;
     function panelChanged() {
+        below = '';
         filter.hidden = ['#stations','#training'].includes(location.hash);
         if (filter.hidden) filter.value = '';
         apply();

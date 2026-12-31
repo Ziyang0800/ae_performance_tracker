@@ -1,6 +1,6 @@
 {% set team_view = request.args.get('view', 'staff') %}
 {% set team_labels = {'staff':'Staff roster','timeline':'Employment timeline','stations':'Stations & groups','kpi':'KPI targets','muted':'Muted technicians','display':'Display preferences'} %}
-{% set section = 'Publications' if request.endpoint in ['publication_archive','quarterly_archive'] or (request.endpoint == 'access_manage' and request.args.get('view') == 'publishing') else 'Settings' if request.endpoint == 'access_manage' or (request.endpoint == 'team' and team_view in ('display','kpi')) else 'Team' if request.endpoint in ['team','target_profile'] else 'Reports' if request.endpoint in ['management','history','analytics','incentive_report','tat_adjustment_review','tat_adjustment_history'] else 'Data' if request.endpoint in ['data_health','upload','upload_inspect','upload_confirm','upload_cancel','correction_history','activity_history'] else 'Dashboard' %}
+{% set section = 'Publications' if request.endpoint in ['publication_archive','quarterly_archive','published_reports'] or (request.endpoint == 'access_manage' and request.args.get('view') == 'publishing') else 'Settings' if request.endpoint == 'access_manage' or (request.endpoint == 'team' and team_view in ('display','kpi')) else 'Team' if request.endpoint in ['team','target_profile'] else 'Reports' if request.endpoint in ['management','history','analytics','incentive_report','tat_adjustment_review','tat_adjustment_history'] else 'Data' if request.endpoint in ['data_health','upload','upload_inspect','upload_confirm','upload_cancel','correction_history','activity_history'] else 'Dashboard' %}
 {% macro menu(label, entries) %}
 <div class="nav-item dropdown" data-nav-section="{{ label }}">
     <button class="nav-link dropdown-toggle{{ ' active' if section == label }}" type="button" data-bs-toggle="dropdown" aria-expanded="false">{{ label }}</button>
@@ -16,17 +16,19 @@
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNavigation" aria-controls="mainNavigation" aria-expanded="false" aria-label="Toggle navigation"><span class="navbar-toggler-icon"></span></button>
     <div class="collapse navbar-collapse" id="mainNavigation">
         <div class="navbar-nav ms-auto">
-            <button class="quick-trigger" type="button" aria-keyshortcuts="Control+k Meta+k" id="openFind" aria-label="Find in Tracker" title="Find in Tracker (Ctrl+K)">{{ icon('search') }} <kbd>Ctrl K</kbd></button>
             <a class="nav-link{{ ' active' if section == 'Dashboard' }}" href="{{ url_for('dashboard') }}"{% if section == 'Dashboard' %} aria-current="page"{% endif %}>Dashboard</a>
             {{ menu('Reports', [('Management overview',url_for('management'),request.endpoint=='management'),('Staff & Station History',url_for('history'),request.endpoint in ['history','tat_adjustment_review','tat_adjustment_history']),('Analytics & Trends',url_for('analytics'),request.endpoint == 'analytics'),('Performance incentives',url_for('incentive_report'),request.endpoint == 'incentive_report')]) }}
             {% if access_user and access_user.role == 'owner' %}
             {{ menu('Publications', [
+                ('Published reports',url_for('published_reports'),request.endpoint=='published_reports'),
                 ('Monthly history',url_for('dashboard',_anchor='publications'),false),
                 ('Quarterly history',url_for('analytics',_anchor='publications'),false),
                 ('Monthly archive',url_for('publication_archive'),request.endpoint=='publication_archive'),
                 ('Quarterly archive',url_for('quarterly_archive'),request.endpoint=='quarterly_archive'),
                 ('Recipients',url_for('access_manage',view='publishing'),request.endpoint=='access_manage' and request.args.get('view')=='publishing')
             ]) }}
+            {% else %}
+            <a class="nav-link{{ ' active' if request.endpoint=='published_reports' }}" href="{{ url_for('published_reports') }}">Published reports</a>
             {% endif %}
             {{ menu('Team', [('Staff roster',url_for('team',view='staff'),request.endpoint == 'team' and team_view == 'staff'),('Employment timeline',url_for('team',view='timeline'),request.endpoint == 'team' and team_view == 'timeline'),('Stations & groups',url_for('team',view='stations'),request.endpoint == 'team' and team_view == 'stations'),('Muted technicians',url_for('team',view='muted'),request.endpoint == 'team' and team_view == 'muted')]) }}
 {% if can_edit %}            {{ menu('Data', [('Data health & closing',url_for('data_health'),request.endpoint=='data_health'),('Import data',url_for('upload'),request.endpoint in ['upload','upload_inspect']),('Activity history',url_for('activity_history'),request.endpoint in ['activity_history','correction_history'])]) }}{% endif %}
@@ -35,7 +37,11 @@
             {{ menu('Settings', settings) }}
         </div>
         {% if access_user %}
-        <div class="dropdown account-menu ms-lg-4">
+        <div class="nav-utilities">
+            <button class="quick-trigger" type="button" aria-keyshortcuts="Control+k Meta+k" id="openFind" aria-label="Find in Tracker" title="Find in Tracker (Ctrl+K)">{{ icon('search') }}</button>
+            {% include 'theme_toggle.html' %}
+        </div>
+        <div class="dropdown account-menu ms-lg-2">
             <button class="nav-link dropdown-toggle account-trigger" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Account: {{ access_user.username }}">{{ access_user.username }}</button>
             <ul class="dropdown-menu dropdown-menu-end workspace-menu">
                 <li class="account-summary"><strong>{{ access_user.username }}</strong><span>{{ access_user.role|title }} account{% if not can_edit %} · View &amp; export Excel{% endif %}</span><span>Session expires <time data-session-expiry="{{ access_user.expires_at }}">at the end of your sign-in period</time></span></li>

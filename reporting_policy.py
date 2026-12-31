@@ -154,6 +154,36 @@ def filter_period_rows(conn, frame, engineers, user_column, year_column, month_c
     return frame.loc[mask].copy()
 
 
+def model_review_scope(conn, roster=None):
+    """Scope mapping notices only. Source records and KPI populations are unchanged."""
+    roster = roster or PeriodRoster(conn)
+    muted = {r[0] for r in conn.execute("SELECT LOWER(TRIM(username)) FROM ignored_technicians")}
+    users = {name:(eid, start, end) for eid,name,start,end in conn.execute("""
+        SELECT e.id, LOWER(TRIM(e.username)), e.activation_date, e.resigned_date
+        FROM main.engineers e LEFT JOIN staff_roles r ON r.engineer_id=e.id
+        WHERE COALESCE(r.role,'AE')='AE' OR EXISTS (
+          SELECT 1 FROM staff_lifecycle_events v WHERE v.engineer_id=e.id
+          AND v.action='role' AND v.voided_at IS NULL)""") if name and name not in muted}
+    active = {}
+    for eid, start, end in conn.execute("SELECT engineer_id,start_date,end_date FROM staff_lifecycle_segments WHERE status='active'"):
+        active.setdefault(eid, []).append((start,end))
+
+    def relevant(user, year, month, day=None):
+        if user not in users or not year or not month:
+            return False
+        eid, start, end = users[user]
+        if not roster.eligible(eid, int(year), int(month)):
+            return False
+        prefix = f'{int(year):04d}-{int(month):02d}'
+        first, last = prefix+'-01', prefix+'-31'
+        if day and str(day).split('.')[0].isdigit() and 1<=int(float(day))<=31:
+            first = last = f'{prefix}-{int(float(day)):02d}'
+        if eid in roster.active:
+            return any(a<=last and b>=first for a,b in active.get(eid, ()))
+        return bool(start and start<=last and (not end or first<end))
+    return relevant
+
+
 def model_exclusions(calibrations, rejections, groups):
     counts = Counter()
     for kind, frame in (("calibration", calibrations), ("rejection", rejections)):

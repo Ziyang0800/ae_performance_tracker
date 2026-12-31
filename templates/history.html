@@ -1,5 +1,14 @@
 {% extends "base.html" %}
 {% block content %}
+{% macro comparison(key) %}
+{% if window.span!='all' %}
+{% if prior and assessed[key] and prior.assessed[key] %}
+{% set diff=(lifetime[key]-prior.lifetime[key])|round(1) %}
+<small class="period-delta {{ 'text-success' if diff>0 else 'text-danger' if diff<0 else 'text-muted' }}">{{ '%+g'|format(diff) if diff else 'No change' }}{{ '%' if diff and key in ('avg_quality','avg_tat') }}</small>
+{% else %}<small class="period-delta text-muted">Change N/A</small>{% endif %}
+{% endif %}
+{% endmacro %}
+
 <style>
     .badge-soft-green { background-color: #d1e7dd; color: #0f5132; font-weight: bold; border: 1px solid #badbcc; }
     .badge-soft-amber { background-color: #fff3cd; color: #664d03; font-weight: bold; border: 1px solid #ffecb5; }
@@ -39,7 +48,8 @@
 <div class="report-page-heading"><div class="page-eyebrow">Workspace / Staff & station history</div><h1>Performance history</h1><p>Review career performance, station assignments and the months behind each result.</p></div>
 <div class="desktop-toolbar history-toolbar" aria-label="History controls">
     <form id="historySelect" method="GET" action="/history" class="d-flex align-items-center gap-3 history-selector">
-        <select aria-label="History view" name="mode" class="form-select form-select-sm fw-bold border-secondary shadow-sm" style="width: 140px;" onchange="location.href='/history?mode=' + this.value;">
+        <input type="hidden" name="anchor" value="{{ window.anchor }}">
+        <select aria-label="History view" name="mode" class="form-select form-select-sm fw-bold border-secondary shadow-sm" style="width: 140px;" onchange="this.form.elements.target.disabled=true;this.form.requestSubmit()">
             <option value="engineer" {{ 'selected' if mode == 'engineer' else '' }}>By Engineer</option>
             <option value="station" {{ 'selected' if mode == 'station' else '' }}>By Station</option>
         </select>
@@ -73,26 +83,28 @@
         </div>
         {% endif %}
     </form>
+    {% set export_range=dict(start=window.start,end=window.end) if window.span!='all' else {} %}
     {% call export_menu() %}
         <button type="button" class="dropdown-item" data-print-history title="Print or save 1-on-1 appraisal summary as PDF">
             {{ icon('print') }} Print View
         </button>
         {% if mode == 'engineer' and profile.id %}
-        <a href="/export_engineer_calibrations/{{ profile.id }}" class="dropdown-item">
+        <a href="{{ url_for("export_engineer_calibrations",eng_id=profile.id,**export_range) }}" class="dropdown-item">
             {{ icon('download') }} Export Excel
         </a>
         {% elif mode == 'station' and selected_target %}
-        <a href="{{ url_for('export_station_calibrations', station_name=selected_target) }}" class="dropdown-item">
+        <a href="{{ url_for('export_station_calibrations', station_name=selected_target,**export_range) }}" class="dropdown-item">
             {{ icon('download') }} Export Excel
         </a>
         {% endif %}
     {% endcall %}
         {% if mode == 'engineer' and profile.id %}<button type="button" class="btn btn-primary btn-sm simulator-launch" data-bs-toggle="modal" data-bs-target="#tatSimModal">TAT simulator</button>{% endif %}
 </div>
+{% include 'history_range.html' %}
 <nav class="report-links" aria-label="History sections">
-    <a href="#overview" data-open-panel="overview">Overview</a>
-    <a href="#records" data-open-panel="records">Monthly records</a>
-    <a href="#trends" data-open-panel="trends">Trends</a>
+    <a href="#overview" data-open-panel="overview">{{ icon('chart') }} Overview</a>
+    <a href="#records" data-open-panel="records">{{ icon('calendar') }} Monthly records</a>
+    <a href="#trends" data-open-panel="trends">{{ icon('chart') }} Trends</a>
     {% if mode == 'engineer' and profile.id %}
         <a href="{{ url_for('tat_adjustment_history',eid=profile.id) }}">Saved TAT adjustments</a>
         <a href="{{ url_for('target_profile',kind='engineer',eid=profile.id) }}">P.I. target history</a>
@@ -156,15 +168,17 @@
             <div class="bg-light p-3 rounded shadow-sm h-100">
                 <small class="text-muted fw-bold d-block mb-1">TOTAL OUTPUT</small>
                 <h3 class="fw-bold text-primary mb-0">{{ lifetime.total_units }}</h3>
+                {{ comparison('total_units') }}
                 <small style="color: #495057;">units calibrated / failed</small>
             </div>
         </div>
         <div class="col">
             <div class="bg-light p-3 rounded shadow-sm h-100">
                 <small class="text-muted fw-bold d-block mb-1">{{ 'AVG MONTHLY P.I.' if mode=='engineer' else 'AVG AE MONTHLY P.I.' }}</small>
-                <h3 class="fw-bold text-success mb-0">{{ lifetime.avg_pi }}</h3>
+                <h3 class="fw-bold text-success mb-0">{{ lifetime.avg_pi if assessed.avg_pi else 'N/A' }}</h3>
+                {{ comparison('avg_pi') }}
                 <small class="d-block" style="color: #495057;">units / equiv. day</small>
-                {% if mode == 'engineer' and lifetime.pi_diff is defined %}
+                {% if mode == 'engineer' and assessed.avg_pi and lifetime.pi_diff is defined %}
                     <span class="badge {{ 'bg-success-subtle text-success border border-success' if lifetime.pi_diff >= 0 else 'bg-danger-subtle text-danger border border-danger' }} mt-1" style="font-size: 0.72rem;">
                         {{ '+' if lifetime.pi_diff >= 0 else '' }}{{ lifetime.pi_diff }} vs latest reported target ({{ profile.base_target_pi }})
                     </span>
@@ -173,10 +187,11 @@
         </div>
         <div class="col">
             <div class="bg-light p-3 rounded shadow-sm h-100">
-                <small class="text-muted fw-bold d-block mb-1">{{ 'CAREER QUALITY' if mode=='engineer' else 'STATION QUALITY' }}</small>
+                <small class="text-muted fw-bold d-block mb-1">{{ 'CAREER QUALITY' if mode=='engineer' and window.span=='all' else 'QUALITY' }}</small>
                 <h3 class="fw-bold {{ 'text-muted' if lifetime.avg_quality is none else 'text-success' if lifetime.avg_quality >= 98.0 else 'text-danger' }} mb-0">
                     {{ lifetime.avg_quality|quality_label }}
                 </h3>
+                {{ comparison('avg_quality') }}
                 <small class="text-muted d-block">{{ lifetime.total_mistakes }} total mistakes</small>
                 {% if mode == 'engineer' and appraisal_summary.defect_rate is defined %}
                     <span class="badge bg-light text-secondary border mt-1" style="font-size: 0.72rem;">
@@ -188,7 +203,8 @@
         <div class="col">
             <div class="bg-light p-3 rounded shadow-sm h-100">
                 <small class="text-muted fw-bold d-block mb-1">{{ 'AVG MONTHLY TAT' if mode=='engineer' else 'AVG AE MONTHLY TAT' }}</small>
-                <h3 class="fw-bold text-info mb-0">{{ lifetime.avg_tat }}%</h3>
+                <h3 class="fw-bold text-info mb-0">{{ lifetime.avg_tat|string ~ '%' if assessed.avg_tat else 'N/A' }}</h3>
+                {{ comparison('avg_tat') }}
                 <small class="text-muted d-block">Target &ge; 90%</small>
                 <div id="tatTrajectoryBadge" class="mt-1"></div>
             </div>
@@ -199,7 +215,7 @@
     <div class="history-evidence">
         <strong>Monthly P.I. target met</strong>
         <span>{{ appraisal_summary.pi_met_cnt }} of {{ appraisal_summary.total_months }} months with recorded activity ({{ appraisal_summary.pi_hit_rate }}%)</span>
-        <button type="button" class="btn btn-link btn-sm" data-open-panel="records">See monthly results {{ icon('next') }}</button>
+        <button type="button" class="btn btn-link btn-sm" data-open-panel="records">{{ icon('calendar') }} See monthly results {{ icon('next') }}</button>
     </div>
     {% endif %}
 </div>
@@ -232,7 +248,7 @@
                 <h6 class="fw-bold text-dark mb-0">
                     {{ "AE Productivity Index vs. Target" if mode == 'station' else "Turnaround Time (TAT) & Trendline" }}
                 </h6>
-                <span class="badge bg-danger">Target ≥ 90%</span>
+                <span class="badge bg-danger">{{ 'Monthly P.I. target' if mode=='station' else 'Target ≥ 90%' }}</span>
             </div>
 
             {% if mode == 'engineer' %}
@@ -261,13 +277,7 @@
 <div class="card shadow-sm mb-4 bg-white border-0">
     <div class="card-header bg-white fw-bold d-flex justify-content-between align-items-center py-3">
         <div class="d-flex align-items-center gap-3">
-            <span>Career Month-by-Month Ledger</span>
-            <div class="btn-group btn-group-sm" role="group">
-                <button type="button" class="btn btn-outline-secondary btn-xs active" onclick="filterLedgerYear('all', this)">All Time</button>
-                {% for yr in distinct_years %}
-                <button type="button" class="btn btn-outline-secondary btn-xs" onclick="filterLedgerYear('{{ yr }}', this)">{{ yr }}</button>
-                {% endfor %}
-            </div>
+            <span>Monthly performance ledger</span>
         </div>
         <small class="text-muted" id="ledgerRowCount">{{ ledger|length }} month(s) on record</small>
     </div>
@@ -765,25 +775,6 @@
         }
 
         };
-
-        function filterLedgerYear(year, btnElem) {
-            btnElem.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('active'));
-            btnElem.classList.add('active');
-
-            const rows = document.querySelectorAll('#careerLedgerTable tbody tr');
-            let visibleCount = 0;
-
-            rows.forEach(r => {
-                if (year === 'all' || r.getAttribute('data-year') === year) {
-                    r.style.display = '';
-                    visibleCount++;
-                } else {
-                    r.style.display = 'none';
-                }
-            });
-
-            document.getElementById('ledgerRowCount').innerText = `${visibleCount} month(s) displayed`;
-        }
 
         // ==========================================
         // WHAT-IF TAT SIMULATOR CLIENT-SIDE ENGINE

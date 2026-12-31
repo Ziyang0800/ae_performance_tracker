@@ -92,7 +92,7 @@
             </select>
             <button type="button" class="btn btn-light btn-sm" aria-label="Next fiscal period" {{ 'disabled' if not index }} onclick="quarterSelect.value=this.value;quarterSelect.onchange()" value="{{ series[index-1] if index }}">›</button>
         {% set publish_quarter = can_edit and selected_quarter and not selected_quarter.startswith('FULL_FY_') %}
-        {% if publish_quarter %}<button type="button" id="publicationStatus" class="btn btn-sm btn-light" hidden></button>{% endif %}
+        {% if publish_quarter %}<button type="button" id="publicationStatus" class="btn btn-sm btn-light" hidden></button>{% elif not can_edit and selected_quarter and not fiscal %}{% include 'published_link.html' %}{% endif %}
         {% call export_menu() %}
             <a href="{{ url_for('export_quarterly_data', quarter=selected_quarter) }}" class="dropdown-item" title="Download Excel audit file">
                 {{ icon('download') }} Excel (.xlsx)
@@ -122,10 +122,10 @@
     {% endwith %}
 {% endif %}
 <nav class="report-links" aria-label="Analytics sections">
-    <a data-open-panel="overview" href="#overview">Period overview</a>
-    <a data-open-panel="segments" href="#segments">Segment comparison</a>
-    <a data-open-panel="performance-trends" href="#performance-trends">Trends</a>
-    <a data-open-panel="report-coverage" href="#report-coverage">Coverage</a>
+    <a data-open-panel="overview" href="#overview">{{ icon('chart') }} Period overview</a>
+    <a data-open-panel="segments" href="#segments">{{ icon('expand') }} Segment comparison</a>
+    <a data-open-panel="performance-trends" href="#performance-trends">{{ icon('chart') }} Trends</a>
+    <a data-open-panel="report-coverage" href="#report-coverage">{{ icon('check') }} Coverage</a>
 </nav>
 <div class="coverage-line">
     <strong>{{ selected_quarter.replace("FULL_FY_", "FY ").replace("'", "") }}</strong>
@@ -165,9 +165,9 @@
 {% if partial %}<p class="small text-muted">P.I., TAT and quality use the available records in each period. {% if comparison.expected==3 %}The original quarterly averages below and in exports divide output by three. {% if prior %}The monthly comparison above uses only available months.{% endif %}{% endif %}</p>{% endif %}
 <!-- 3. QUARTERLY SEGMENT GROUP PERFORMANCE (OPTION B) -->
 <div class="card shadow-sm p-4 bg-white border-0 mb-4">
-    <div class="section-heading"><div><span class="page-eyebrow">Selected fiscal period</span><h2>Group comparison</h2></div><a class="quiet-link" href="#performance-trends" data-open-panel="performance-trends">Explore trends ↓</a></div>
+    <div class="section-heading"><div><span class="page-eyebrow">Selected fiscal period</span><h2>Group comparison</h2></div><a class="quiet-link" href="#performance-trends" data-open-panel="performance-trends">{{ icon('chart') }} Explore trends ↓</a></div>
     {% if excluded_models and (excluded_models.calibrations or excluded_models.rejections) %}
-    <p class="small text-muted mb-3">Excludes {{ excluded_models.calibrations }} calibration units and {{ excluded_models.rejections }} rejection records with unassigned model groups. <a href="#report-coverage" data-open-panel="report-coverage">Review coverage & exclusions ↓</a></p>
+    <p class="small text-muted mb-3">Excludes {{ excluded_models.calibrations }} calibration units and {{ excluded_models.rejections }} rejection records with unassigned model groups. <a href="#report-coverage" data-open-panel="report-coverage">{{ icon('check') }} Review coverage & exclusions ↓</a></p>
     {% endif %}
     <div class="row row-cols-1 row-cols-md-2 row-cols-xl-4 g-3 mb-4">
         {% for g in quarterly_group_data %}

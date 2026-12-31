@@ -376,6 +376,35 @@ def history(db, settings, *, migrate=False):
     return records[::-1]
 
 
+def library(instance):
+    """Read-only projection. Never migrate, check permissions or contact Drive here."""
+    path = Path(instance) / 'slide-publish.db'
+    if not path.is_file():
+        return []
+    with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        records = history(db, {})
+    items = []
+    for record in records:
+        url = urlsplit(record['link'])
+        if url.scheme != 'https' or url.hostname not in ('drive.google.com', 'docs.google.com'):
+            continue
+        try:
+            if record['quarterly']:
+                folder, year, quarter = folder_names(record['month'])
+                fy = int(year[2:])
+                order = fy*12 - 3 + int(quarter[1])*3
+            else:
+                when = datetime.strptime(record['month'], '%B %Y')
+                fy = when.year + (when.month >= 11)
+                order = when.year*12 + when.month
+        except (ValueError, IndexError):
+            continue
+        items.append(dict(fy=fy, order=order, **{k:record[k] for k in
+                          ('month','station','quarterly','version','published','link')}))
+    return sorted(items, key=lambda item: (item['order'], item['version'] or 0), reverse=True)
+
+
 def verify_access(instance, key, actor):
     """Record the current Drive permissions without sending invites or changing the file."""
     with store(instance) as db:

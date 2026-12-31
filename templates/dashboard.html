@@ -83,8 +83,15 @@
         {% if selected_station %}<a class="small" href="{{ url_for('dashboard',period=selected_period,station='') }}">Clear</a>{% endif %}
     </div>
     <div class="d-flex align-items-center gap-2">
+    {% set issue = warnings or checks.models or checks.pending or checks.stale or unmapped_techs or checks.closed is sameas false %}
+    {% set readiness = 'Awaiting import' if checks.awaiting_import else ('Review needed' if can_edit else 'Review pending') if issue else 'No assessed data' if empty else 'Closed' if checks.closed else 'Ready' %}
+    {% set tone = 'warn' if issue else 'ready' if readiness in ('Closed','Ready') else '' %}
     {% if can_edit %}
+    <button type="button" class="report-chip {{ tone }}" aria-expanded="false" aria-controls="dashboardChecks" id="toggleChecks" title="Data readiness">{{ icon('alert' if issue else 'check' if tone else 'clock') }} {{ readiness }} ⌄</button>
     <button type="button" id="publicationStatus" class="btn btn-sm btn-light" hidden></button>
+    {% else %}
+    <span class="report-chip {{ tone }}" title="Data readiness">{{ readiness }}</span>
+    {% include 'published_link.html' %}
     {% endif %}
     {% if not empty or can_edit %}
     {% call export_menu() %}
@@ -103,10 +110,12 @@
     {% endif %}
     </div>
 </form>
-{% if can_edit %}{% include 'publication_dialog.html' %}{% endif %}
+{% if can_edit %}
+<div id="dashboardChecks" hidden>{% include 'readiness.html' %}</div>
+{% include 'publication_dialog.html' %}
+{% endif %}
 
 {% if empty %}
-{% include 'readiness.html' %}
 {% include 'dashboard_training.html' %}
 <div class="alert alert-info shadow-sm p-4 text-center">
     <h5 class="fw-bold mb-1">No Active Performance Data for {{ report_period }}</h5>
@@ -117,7 +126,7 @@
 <!-- HEADLINE KPI CARDS -->
 <div class="row g-3 mb-4 headline-kpis">
     <div class="col-3">
-        <div class="card shadow-sm border-0 p-3 headline-kpi">
+        <div class="card shadow-sm border-0 p-3 headline-kpi" data-kpi="output">
             <div class="d-flex justify-content-between align-items-center">
                 <div>
                     <small class="kpi-label">{{ 'Station output' if selected_station else 'Department output' }} · {{ report_period }}</small>
@@ -129,7 +138,7 @@
         </div>
     </div>
     <div class="col-3">
-        <div class="card shadow-sm border-0 p-3 headline-kpi">
+        <div class="card shadow-sm border-0 p-3 headline-kpi" data-kpi="pi">
             <div class="d-flex justify-content-between align-items-center">
                 <div>
                     <small class="kpi-label scope-help" tabindex="0" title="{{ 'Station output divided by its equivalent days.' if selected_station else 'Equal average of station P.I. values. Analytics uses grouped output divided by allocated equivalent days.' }}">{{ 'Station P.I.' if selected_station else 'Average station P.I.' }}</small>
@@ -142,22 +151,22 @@
     </div>
     {% for key,title,threshold in [('quality_pct','Quality',98),('overall_tat_val','TAT',90)] %}
     {% set assessed=summary|rejectattr(key,'none')|list %}
-    <div class="col-3"><div class="card shadow-sm border-0 p-3 headline-kpi">
+    <div class="col-3"><div class="card shadow-sm border-0 p-3 headline-kpi" data-kpi="{{ 'quality' if threshold==98 else 'tat' }}">
         <small class="kpi-label">{{ title }} ≥ {{ threshold }}%</small>
         <h2 class="fw-bold mb-0">{{ assessed|selectattr(key,'ge',threshold)|list|length }} / {{ assessed|length }} <small class="fs-6 kpi-unit">AEs</small></h2>
         <small class="text-muted">Assessed {{ title }} &middot; {{ summary|length - assessed|length }} N/A</small>
     </div></div>
     {% endfor %}
 </div>
-{% include 'readiness.html' %}
 <nav class="report-links dashboard-tabs" aria-label="Dashboard reports">
-    <a data-open-panel="overview" href="#overview">P.I. & quality</a>
-    <a data-open-panel="tat" href="#tat">TAT</a>
-    <a data-open-panel="daily" href="#daily">Daily output & attendance</a>
-    {% if not selected_station %}<a data-open-panel="stations" href="#stations">Stations · {{ station_metrics|length }}</a>{% endif %}
-    {% if training_staff %}<a data-open-panel="training" href="#training">Training · {{ training_staff|length }}</a>{% endif %}
+    <a data-open-panel="overview" href="#overview">{{ icon('chart') }} P.I. & quality</a>
+    <a data-open-panel="tat" href="#tat">{{ icon('clock') }} TAT</a>
+    <a data-open-panel="daily" href="#daily">{{ icon('calendar') }} Daily output & attendance</a>
+    {% if not selected_station %}<a data-open-panel="stations" href="#stations">{{ icon('expand') }} Stations · {{ station_metrics|length }}</a>{% endif %}
+    {% if training_staff %}<a data-open-panel="training" href="#training">{{ icon('info') }} Training · {{ training_staff|length }}</a>{% endif %}
     <input type="search" class="form-control form-control-sm ms-auto" id="filterDashboard" placeholder="Find an AE" aria-label="Filter AE rows">
 </nav>
+<button type="button" id="resetRows" class="btn btn-outline-primary btn-sm mb-2" hidden>Reset filter</button>
 {% if training_staff %}<section data-panel="training">{% include 'dashboard_training.html' %}</section>{% endif %}
 {% if not selected_station %}
 <section data-panel="stations">
@@ -233,7 +242,7 @@
             </thead>
             <tbody>
                 {% for s in summary %}
-                <tr data-station="{{ s.station }}">
+                <tr data-station="{{ s.station }}" data-below="{{ 'quality' if s.quality_pct is not none and s.quality_pct<98 }} {{ 'tat' if s.overall_tat_val is not none and s.overall_tat_val<90 }}">
                     <td><span class="badge bg-secondary">{{ s.station }}</span></td>
                     <td class="fw-bold">
                         {{ person_link(s) }}
@@ -306,7 +315,7 @@
             </thead>
             <tbody>
                 {% for s in summary %}
-                <tr data-station="{{ s.station }}">
+                <tr data-station="{{ s.station }}" data-below="{{ 'quality' if s.quality_pct is not none and s.quality_pct<98 }} {{ 'tat' if s.overall_tat_val is not none and s.overall_tat_val<90 }}">
                     <td class="text-start"><span class="badge bg-secondary">{{ s.station }}</span></td>
                     <td class="text-start fw-bold">
                         {{ person_link(s) }}

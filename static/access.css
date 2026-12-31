@@ -3,3 +3,13 @@
 .remember-choice{display:flex;align-items:flex-start;gap:11px;font-weight:400;cursor:pointer;margin-top:22px;line-height:1.4}
 .remember-choice input{width:17px;height:17px;min-height:0;padding:0;margin:2px 0 0;accent-color:#1b5fc2;flex:none}
 .remember-choice small{display:block;color:#71839a;font-size:12px;margin-top:5px}
+
+#themeToggle {position:fixed;top:24px;right:28px;border:1px solid #72869d55;background:transparent;color:inherit;padding:9px;border-radius:9px;display:flex;cursor:pointer}
+html[data-bs-theme=dark] {color-scheme:dark;background:#0d1117;color:#f5f7fa}
+html[data-bs-theme=dark] .access-panel {background:#101822}
+html[data-bs-theme=dark] .access-form :is(.intro,.eyebrow,.access-footer,small,label,p) {color:#b7c4ce}
+html[data-bs-theme=dark] input {background:#19232d;border-color:#40505d;color:#f5f7fa}
+html[data-bs-theme=dark] .access-form a {color:#82ccfc}
+[data-bs-theme=dark] .moon,[data-bs-theme=light] .sun {display:none}
+
+html[data-bs-theme=dark] .access-form .text-button {color:#8fcbff}

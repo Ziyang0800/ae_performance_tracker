@@ -1,0 +1,18 @@
+<div class="history-range">
+    <div class="range-picks" role="group" aria-label="History period">
+    {% for code, label in [('all','All time'),('3','Last 3M'),('6','Last 6M'),('12','Last 12M'),('fy','FY' ~ (window.fy|string)[-2:]),('prev','FY' ~ ((window.fy-1)|string)[-2:]),('custom','Custom')] %}
+    <button type="button" data-range="{{ code }}" aria-pressed="{{ 'true' if window.span==code else 'false' }}">{{ label }}</button>
+    {% endfor %}
+    </div>
+    <input type="hidden" form="historySelect" name="span" value="{{ window.span }}">
+    <div id="customRange" {{ 'hidden' if window.span!='custom' }}>
+        {% for field in ['start','end'] %}
+        <input form="historySelect" type="month" class="form-control form-control-sm" name="{{ field }}" aria-label="{{ field|title }} month" value="{{ window[field] }}" required {{ 'disabled' if window.span!='custom' }}>
+        {% endfor %}
+        <button type="submit" form="historySelect" class="btn btn-sm btn-primary">Apply</button>
+    </div>
+    <strong>{{ window.start }} – {{ window.end }}</strong>
+    {% if window.missing %}<details><summary>{{ window.expected-window.current|length }} missing source months</summary>{{ window.missing|join(', ') }}{{ ' …' if window.expected-window.current|length>12 }}</details>{% endif %}
+    {% if window.span!='all' %}<span>{{ 'vs ' ~ window.prior_start ~ ' – ' ~ window.prior_end if prior else 'Comparison unavailable · incomplete coverage' }}</span>{% endif %}
+</div>
+{% if not assessed.total_units %}<p class="alert alert-light">No assessed activity for this selection.</p>{% endif %}

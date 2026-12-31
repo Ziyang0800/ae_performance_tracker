@@ -3,6 +3,7 @@ import calendar
 from collections import Counter
 from datetime import date, timedelta
 
+from reporting_policy import model_review_scope
 from incentives import report
 from tat_adjustments import adjustment_state, fingerprint
 
@@ -65,13 +66,14 @@ def readiness(conn, context, station, resolve_station, working_day, canonical_gr
     mapped = {str(model).strip().upper() for model, group in conn.execute('SELECT model_id,group_name FROM model_groups')
               if model and canonical_group(group) in groups}
     missing_models = Counter()
-    records = conn.execute('''SELECT LOWER(TRIM(cal_by)),UPPER(TRIM(model_id)),COUNT(*) FROM calibrations
-        WHERE cal_year=? AND cal_month=? GROUP BY 1,2
-        UNION ALL SELECT LOWER(TRIM(cal_by)),UPPER(TRIM(model_id)),COUNT(*) FROM rejection_logs
-        WHERE reject_year=? AND reject_month=? GROUP BY 1,2''', (year,month,year,month))
-    for user, model, count in records:
-        if user in usernames and model not in mapped:
-            missing_models[model or '(blank Model ID)'] += count
+    relevant = model_review_scope(conn)
+    records = conn.execute("""SELECT LOWER(TRIM(cal_by)),UPPER(TRIM(model_id)),cal_day FROM calibrations
+        WHERE cal_year=? AND cal_month=?
+        UNION ALL SELECT LOWER(TRIM(cal_by)),UPPER(TRIM(model_id)),substr(reject_date,9,2) FROM rejection_logs
+        WHERE reject_year=? AND reject_month=?""", (year,month,year,month))
+    for user, model, day in records:
+        if user in usernames and model not in mapped and relevant(user,year,month,day):
+            missing_models[model or '(blank Model ID)'] += 1
     # Reuse the incentives policy, including MECH LAB and no-attendance exceptions.
     awards = report(conn, year, month, summary, resolve_station, working_day)
     pending = [r for r in awards if r['pending'] and (not station or r['station']==station)]

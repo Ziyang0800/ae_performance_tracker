@@ -17,7 +17,7 @@ import activity_log
 import sqlite3
 from tat_exceptions import init_rules, with_tat_status, visible_rule, save_rule, annotate_export
 from reporting_policy import (PeriodRoster, init_history, engineer_tracked, report_eligible, station_active, keep_engineers,
-                              keep_stations, record_flag_change, filter_period_rows, model_exclusions)
+                              keep_stations, record_flag_change, filter_period_rows, model_exclusions, model_review_scope)
 
 import pandas as pd
 import re
@@ -405,7 +405,14 @@ def dashboard():
         return render_template("dashboard_daily.html", **context)
     changes = monthly_insights.comparison(context, station, monthly_dashboard_context)
     checks = dashboard_checks(context, station)
+    if not station and not checks['awaiting_import']:
+        with closing(get_db()) as db:
+            closed = db.execute('SELECT source_digest FROM month_closing WHERE period=?',
+                                (context['selected_period'],)).fetchone()
+            if closed:
+                checks['closed'] = closed[0] == monthly_review.source_check(db,context,checks)[1]
     return render_template("dashboard.html", **context, station_options=stations, selected_station=station,
+                           publication=published_link(context['report_period'], station),
                            changes=changes, checks=checks, import_links=session.pop('import_links',[]))
 
 
@@ -894,6 +901,57 @@ def export_excel():
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
+def month_index(value):
+    try:
+        when = date.fromisoformat(value + '-01')
+    except (TypeError, ValueError):
+        abort(400, 'Choose a valid reporting month.')
+    return when.year * 12 + when.month - 1
+
+
+def month_key(index):
+    return f'{index//12:04d}-{index%12+1:02d}'
+
+
+def history_window(periods):
+    available = {p['yr']*12+p['mo']-1:p for p in periods}
+    latest = max(available, default=month_index(date.today().strftime('%Y-%m')))
+    focus = request.args.get('focus') or request.args.get('anchor') or session.get('report_period')
+    anchor = min(month_index(focus), latest) if focus else latest
+    fy = (anchor+2)//12
+    span = request.args.get('span', 'all')
+    first, last = min(available, default=latest), latest
+    if span in ('3','6','12'):
+        first, last = anchor-int(span)+1, anchor
+    elif span in ('fy','prev'):
+        year = fy - (span=='prev')
+        first, last = year*12-2, min(year*12+9,anchor)
+    elif span == 'custom':
+        first, last = (month_index(request.args.get(k,'')) for k in ('start','end'))
+        if first > last:
+            abort(400,'Start must be on or before end.')
+    elif span != 'all':
+        abort(400,'Invalid history range.')
+    length = last-first+1
+    current = [p for i,p in available.items() if first<=i<=last]
+    previous = [p for i,p in available.items() if first-length<=i<first] if span!='all' else []
+    return dict(span=span, start=month_key(first), end=month_key(last), anchor=month_key(anchor),
+                fy=fy, current=current, previous=previous, expected=length,
+                prior_start=month_key(first-length), prior_end=month_key(first-1),
+                comparable=len(current)==len(previous)==length,
+                missing=[month_key(i) for i in range(first,last+1) if i not in available][:12])
+
+
+def history_export(frame):
+    if 'start' not in request.args and 'end' not in request.args:
+        return frame
+    start,end = (month_index(request.args.get(k,'')) for k in ('start','end'))
+    if end < start:
+        abort(400,'Invalid period.')
+    index = frame['Year'].astype('Int64')*12 + frame['Month'].astype('Int64')-1
+    return frame.loc[index.between(start,end)].copy()
+
+
 @app.route("/export_engineer_calibrations/<int:eng_id>", strict_slashes=False)
 def export_engineer_calibrations(eng_id):
     conn = get_db()
@@ -944,7 +1002,7 @@ def export_engineer_calibrations(eng_id):
         WHERE LOWER(TRIM(cal_by)) = LOWER(TRIM(?)) 
         ORDER BY cal_date DESC, id DESC
     """
-    df_cals = pd.read_sql(query, conn, params=[u])
+    df_cals = history_export(pd.read_sql(query, conn, params=[u]))
     df_cals = annotate_export(conn, df_cals, u)
     conn.close()
 
@@ -1046,7 +1104,7 @@ def export_station_calibrations(station_name):
         ), e.station_id) = ?
         ORDER BY c.cal_date DESC, c.id DESC
     """
-    df_cals = pd.read_sql(query, conn, params=[st_id])
+    df_cals = history_export(pd.read_sql(query, conn, params=[st_id]))
     df_cals = annotate_export(conn, df_cals)
     conn.close()
 
@@ -1170,6 +1228,8 @@ def calculate_quarterly_engine(conn, selected_quarter, *, comparison=None):
 
     roster = PeriodRoster(conn)
 
+    relevant = model_review_scope(conn, roster)
+
     def evaluate_quarter(months_list, collect_unmapped=False):
         if not months_list:
             return {}, 0, 0.0, 0.0, None, 0, [], [], [], {"calibrations": 0, "rejections": 0, "rows": []}
@@ -1214,12 +1274,22 @@ def calculate_quarterly_engine(conn, selected_quarter, *, comparison=None):
             df_r["clean_model"] = df_r["model_id"].astype(str).str.strip().str.upper()
             df_r["seg_group"] = df_r["clean_model"].map(model_group_map)
 
-        exclusions = model_exclusions(df_c, df_r, report_groups)
+        # Limit notices only. The engine below still consumes the original frames.
+        missing = []
+        for frame, prefix in ((df_c, 'cal'), (df_r, 'reject')):
+            if frame.empty:
+                missing.append(frame)
+                continue
+            outside = frame.loc[~frame['seg_group'].isin(report_groups)]
+            keep = [relevant(row.clean_by, getattr(row, prefix+'_year'), getattr(row, prefix+'_month'),
+                             row.cal_day if prefix=='cal' else str(row.reject_date)[8:10])
+                    for row in outside.itertuples()]
+            missing.append(outside.loc[keep])
+        exclusions = model_exclusions(*missing, report_groups)
         unmapped_counter = Counter()
-        if collect_unmapped and not df_c.empty:
-            unmapped_df = df_c[df_c["seg_group"].isna() & (df_c["clean_model"] != "") & (df_c["clean_model"] != "NAN")]
-            for m_id in unmapped_df["clean_model"].tolist():
-                unmapped_counter[m_id] += 1
+        if collect_unmapped and not missing[0].empty:
+            unmatched = missing[0].loc[missing[0]['seg_group'].isna(), 'clean_model']
+            unmapped_counter.update(m for m in unmatched if m not in ('','NAN','NONE'))
 
         assessed_hours = {key: part['capped_hours'].sum() for key, part in
                           df_a.groupby(['clean_name','year','month'], sort=False)} if not df_a.empty else {}
@@ -1486,6 +1556,7 @@ def analytics():
     active_period = selected_quarter in (current_quarter, f"FULL_FY_{current_fy}")
     return render_template(
         "analytics.html", has_data=True, active_period=active_period, lab_pi_target=pi_benchmark, comparison=comparison, timeline_json=json.dumps(timeline),
+        publication=published_link(selected_quarter.replace("'", "")),
         available_quarters=available_quarters, selected_quarter=selected_quarter,
         quarterly_group_data=group_data, overall_row=overall, unmapped_models_in_quarter=unmapped,
         excluded_models=excluded, target_groups=ALL_TARGET_GROUPS, **trends)
@@ -1597,17 +1668,17 @@ def _trend_data(conn, timeline):
 
 @app.route("/download_unmapped_models", strict_slashes=False)
 def download_unmapped_models():
-    conn = get_db()
-    query = """
-        SELECT model_id, COUNT(*) as unit_count
-        FROM calibrations
-        WHERE UPPER(TRIM(model_id)) NOT IN (SELECT UPPER(TRIM(model_id)) FROM model_groups)
-          AND model_id IS NOT NULL AND TRIM(model_id) != '' AND UPPER(TRIM(model_id)) != 'NAN'
-        GROUP BY model_id
-        ORDER BY unit_count DESC
-    """
-    rows = conn.execute(query).fetchall()
-    conn.close()
+    with closing(get_reporting_db()) as conn:
+        relevant = model_review_scope(conn)
+        counts = Counter()
+        for user,model,year,month,day in conn.execute("""
+            SELECT LOWER(TRIM(cal_by)),UPPER(TRIM(model_id)),cal_year,cal_month,cal_day
+            FROM calibrations WHERE UPPER(TRIM(model_id)) NOT IN
+                (SELECT UPPER(TRIM(model_id)) FROM model_groups WHERE model_id IS NOT NULL)
+        """):
+            if model and model not in ('NAN','NONE') and relevant(user,year,month,day):
+                counts[model] += 1
+        rows = [dict(model_id=m,unit_count=n) for m,n in counts.most_common()]
 
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -1868,6 +1939,23 @@ def export_pptx():
                      mimetype="application/vnd.openxmlformats-officedocument.presentationml.presentation")
 
 
+@app.get('/reports/published')
+def published_reports():
+    quarterly = request.args.get('view') == 'quarterly'
+    reports = [r for r in slide_publish.library(app.instance_path) if r['quarterly']==quarterly]
+    years = sorted({r['fy'] for r in reports}, reverse=True)
+    fy = request.args.get('fy',type=int)
+    return render_template('published_reports.html', quarterly=quarterly, years=years, fy=fy,
+                           reports=[r for r in reports if not fy or r['fy']==fy])
+
+
+def published_link(month, station=''):
+    if not g.get('access_user') or g.access_user['role']!='manager':
+        return None
+    return next((r for r in slide_publish.library(app.instance_path)
+                 if r['month']==month and r['station']==station), None)
+
+
 @app.get("/api/publications")
 def publications():
     if g.access_user['role'] != 'owner':
@@ -1990,7 +2078,12 @@ def history():
                 seen_periods.add(pair)
                 periods.append({"yr": pair[0], "mo": pair[1]})
 
+    sources = {}
     def history_sources(peers):
+        # Both comparison windows use the same underlying records.
+        key = tuple(e['id'] for e in peers)
+        if key in sources:
+            return sources[key]
         placeholders = ','.join('?' for _ in peers) or 'NULL'
         units = pd.read_sql(
             f"SELECT id, LOWER(TRIM(cal_by)) AS cal_by_clean, category, mos, cal_year, cal_month, model_id "
@@ -2007,8 +2100,28 @@ def history():
         mistakes = pd.read_sql(
             f"SELECT engineer_id, year, month, mistakes FROM quality_logs WHERE engineer_id IN ({placeholders})",
             conn, params=[e['id'] for e in peers])
-        return by_month, sums, mistakes
+        sources[key] = by_month, sums, mistakes
+        return sources[key]
 
+    def collect(selected):
+        return _history_report(conn, selected, mode, all_engineers, filtered_engineers, stations,
+                               valid_station_names, history_sources)
+
+    try:
+        window = history_window(periods)
+        current = collect(window['current'])
+        if not isinstance(current, dict):
+            return current
+        prior = collect(window['previous']) if window['comparable'] else None
+        tat_rule = visible_rule(conn, mode, current['selected_target'])
+    finally:
+        conn.close()
+    return render_template("history.html", tat_rule=tat_rule, mode=mode, show_resigned=show_resigned,
+                           window=window, prior=prior, **current)
+
+
+def _history_report(conn, periods, mode, all_engineers, filtered_engineers, stations,
+                    valid_station_names, history_sources):
     empty_cals = pd.DataFrame()
     if mode == "engineer":
         target_id = request.args.get("target")
@@ -2016,7 +2129,6 @@ def history():
                             None) if target_id else None
         if target_id and not selected_eng:
             person = conn.execute('SELECT id,formal_name FROM engineers WHERE id=?',(target_id,)).fetchone()
-            conn.close()
             return render_template('history_unavailable.html', person=person)
         if not selected_eng and filtered_engineers:
             selected_eng = filtered_engineers[0]
@@ -2212,7 +2324,6 @@ def history():
     else:
         target_name = request.args.get("target", session.get("report_station"))
         if request.args.get("target") and target_name not in valid_station_names:
-            conn.close()
             return render_template('history_unavailable.html', station=True)
         selected_st = target_name if (target_name and target_name in valid_station_names) else (
             valid_station_names[0] if valid_station_names else "Signal Analyzer")
@@ -2395,11 +2506,11 @@ def history():
         profile['muted'] = bool(conn.execute(
             'SELECT 1 FROM ignored_technicians WHERE LOWER(TRIM(username))=?',
             (clean_username(selected_eng['username']),)).fetchone())
-    tat_rule = visible_rule(conn, mode, selected_target)
-    conn.close()
-    return render_template(
-        "history.html", tat_rule=tat_rule, mode=mode, selected_target=selected_target, show_resigned=show_resigned,
-        entity_list=entity_list, profile=profile, lifetime=lifetime, appraisal_summary=appraisal_summary,
+    activity = ledger if mode == 'engineer' else [r for m in station_peers_ledger for r in m['peers']]
+    assessed = dict(total_units=bool(activity), avg_quality=lifetime['avg_quality'] is not None,
+                    avg_pi=bool(valid_cnt), avg_tat=any(r['tat_num'] is not None for r in activity))
+    return dict(assessed=assessed,
+        selected_target=selected_target, entity_list=entity_list, profile=profile, lifetime=lifetime, appraisal_summary=appraisal_summary,
         ledger=ledger, distinct_years=distinct_years, station_peers_ledger=station_peers_ledger,
         station_ae_output_datasets=json.dumps(station_ae_output_datasets),
         station_ae_pi_datasets=json.dumps(station_ae_pi_datasets),
@@ -2522,11 +2633,12 @@ def upload_inspect():
 
             mapped_db_models = {r[0].upper() for r in
                                 conn.execute("SELECT UPPER(model_id) FROM model_groups").fetchall()}
-            file_models = df_cal[model_col].dropna().astype(
-                str).str.strip().str.upper().unique().tolist() if model_col in df_cal.columns else []
-            for m in sorted(file_models):
-                if m and m not in mapped_db_models and m != "NAN":
-                    unmapped_models.append(m)
+            if model_col in df_cal.columns:
+                relevant = model_review_scope(conn)
+                unmapped_models = sorted({model for user, when, model in zip(
+                    df_cal[cal_by_col], df_cal["_effective_date"], df_cal[model_col].astype(str).str.strip().str.upper())
+                    if model not in mapped_db_models and model not in ('','NAN','NONE')
+                    and relevant(clean_username(user), when.year, when.month, when.day)})
 
             cal_summary = {
                 "filename": cal_file.filename, "period_label": period_label, "total_rows": len(df_cal),
@@ -2606,8 +2718,7 @@ def upload_inspect():
         closed = {r[0] for r in conn.execute('SELECT period FROM month_closing')}
         published = set()
         if os.path.isfile(os.path.join(app.instance_path, 'slide-publish.db')):
-            with slide_publish.store(app.instance_path) as db:
-                published = {r['month'] for r in slide_publish.history(db, {})}
+            published = {r['month'] for r in slide_publish.library(app.instance_path)}
         for row in impacts:
             period = row['period']
             year, month = map(int, period.split('-'))

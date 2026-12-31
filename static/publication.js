@@ -56,15 +56,26 @@
         current = reports.find(r => r.key === preview?.key);
         if (!publish) return;
         const latest = reports.find(r => r.month === cfg.month && (r.station || '') === (cfg.station || ''));
+        el('publishedDriveLink')?.remove();
+        if (latest?.link) {
+            const open = node('a', '\u2197', 'published-drive-link');
+            open.id = 'publishedDriveLink';
+            open.href = latest.link;
+            open.target = '_blank';
+            open.rel = 'noopener noreferrer';
+            open.title = 'Open ' + label(latest) + ' in Google Drive (includes hours)';
+            open.setAttribute('aria-label', open.title);
+            status.after(open);
+        }
         if (!preview && latest) {
             const problem = missing(latest).length;
-            setStatus((problem ? 'Check sharing' : 'Published') + ' \u00b7 ' + label(latest) + ' \u00b7 ' + latest.published.split(',')[0], problem ? 'warn' : 'ok');
-            status.title = latest.published + ' \u2014 Click to check for changes';
+            setStatus((problem ? 'Check sharing' : 'Published') + ' \u00b7 ' + label(latest), problem ? 'warn' : 'ok');
+            status.title = latest.published + ' \u00b7 ' + latest.publisher + ' \u2014 Click to check for changes';
         } else if (current) {
             const problem = missing(current).length;
             setStatus((problem ? 'Sharing incomplete' : 'Published') + ' · ' + label(current), problem ? 'warn' : 'ok');
         } else if (preview && reports.some(r => r.filename === preview.filename)) {
-            setStatus('Changes since publication', 'warn');
+            setStatus('Changed \u00b7 ' + label(latest || reports.find(r => r.filename === preview.filename)), 'warn');
         } else if (reports.some(r => !r.filename)) {
             setStatus('Check publication history', 'warn');
         } else setStatus('Not published');
@@ -192,11 +203,10 @@
 
     async function openPublish() {
         if (busy) return;
-        if (current) return detail(current);
         show(publishTitle);
         notice('Preparing the report preview…', 'info', true);
         try {
-            if (!preview) preview = await request(cfg.preview, scope);
+            preview = await request(cfg.preview, scope);
             updateStatus();
             if (dialog.open && el('pubList').hidden) detail(current);
         } catch (error) { notice(error.message, 'danger'); }

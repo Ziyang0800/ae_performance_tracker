@@ -76,7 +76,11 @@
 </div>
 {% else %}
 {% set met=summary|selectattr('pi_met')|list|length %}
-<section class="card review-card">
+<nav class="report-links" aria-label="Management sections">
+    <a data-open-panel="overview" href="#overview">{{ icon('chart') }} Overview</a>
+    <a data-open-panel="stations" href="#stations">{{ icon('expand') }} Station performance</a>
+</nav>
+<section data-panel="overview" class="card review-card">
     <div class="d-flex align-items-center justify-content-between">
         <h2>All stations · {{ report_period }}</h2>
         <a href="{{ url_for('incentive_report',period=selected_period,station='') }}">View incentives</a>
@@ -85,10 +89,10 @@
         <div>Output<strong>{{ '{:,}'.format(dept_total_units) }}</strong>{% if changes.available %}{{ '%+d'|format(changes.output) }} vs {{ changes.label }}{% endif %}</div>
         <div>Average station P.I.<strong>{{ '%.1f'|format(dept_avg_pi) if not empty else 'N/A' }}</strong>{% if changes.available %}{{ '%+.1f'|format(changes.pi) if changes.pi else 'No change' }} vs {{ changes.label }}{% endif %}</div>
         <div>AEs meeting P.I.<strong>{{ met }} / {{ summary|length }}</strong>{{ training_staff|length }} in training during the month</div>
-        <div>Confirmed components<strong>RM {{ '{:,}'.format(confirmed) }}</strong>{{ pending }} {{ 'entry' if pending==1 else 'entries' }} pending review</div>
+        <div>Confirmed components<strong>RM {{ '{:,}'.format(confirmed) }}</strong><a href="{{ url_for('incentive_report',period=selected_period,station='',_anchor='review') }}">{{ pending }} {{ 'entry' if pending==1 else 'entries' }} pending review</a></div>
     </div>
 </section>
-<section class="card review-card">
+<section data-panel="stations" class="card review-card">
     <h2>Station performance</h2>
     <p>Quality and TAT show the number of AEs meeting the threshold out of those with a result. Select a station to review its dashboard.</p>
     <table class="table align-middle overview-stations">
