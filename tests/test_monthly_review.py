@@ -30,6 +30,24 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
         self.assertEqual(self.history_context(span='prev')['window']['end'], '2026-10')
         self.assertEqual(self.client.get('/history?span=custom&start=2026-11&end=2026-10').status_code,400)
 
+    def test_history_comparison_uses_only_immediately_preceding_months(self):
+        with self.connection() as conn:
+            conn.execute("UPDATE engineers SET activation_date='2026-01-01' WHERE id=1")
+            conn.execute("INSERT INTO engineer_station_history (engineer_id,station_id,effective_year,effective_month) VALUES (1,?,2026,1)", (self.station_a,))
+            for month in range(4,10):
+                conn.execute("INSERT INTO attendance (formal_name,day,month,year,raw_status,actual_hours,capped_hours) VALUES ('Test Engineer',1,?,2026,'8',8,8)", (month,))
+                conn.execute("INSERT INTO calibrations (cal_by,cal_day,cal_month,cal_year,cal_date,category,mos) VALUES ('test.ae',1,?,2026,?,'CRD_ETE',1)", (month,f'2026-{month:02d}-01'))
+        for mode,target in [('engineer','1'),('station','Signal Analyzer')]:
+            query = dict(mode=mode,target=target)
+            expected = self.history_context(**query,span='custom',start='2026-05',end='2026-07')['lifetime']
+            self.assertEqual(expected['total_units'],3)
+            for _ in range(2):
+                data = self.history_context(**query,span='3',anchor='2026-10')
+                self.assertEqual(data['prior']['lifetime'],expected)
+                with self.connection() as conn:
+                    conn.execute("UPDATE calibrations SET mos=1-mos WHERE cal_month IN (4,8)")
+                    conn.execute("UPDATE attendance SET capped_hours=capped_hours+1 WHERE month IN (4,8)")
+
     def test_manager_library_is_read_only_and_omits_contact_history(self):
         import json
         import slide_publish as drive

@@ -56,22 +56,32 @@
         current = reports.find(r => r.key === preview?.key);
         if (!publish) return;
         const latest = reports.find(r => r.month === cfg.month && (r.station || '') === (cfg.station || ''));
-        el('publishedDriveLink')?.remove();
+        el('publicationActions')?.remove();
+        status.onclick = () => ready && !reports.some(r => !r.filename) ? openPublish() : el('publicationHistory').click();
+        status.title = 'Check publication';
         if (latest?.link) {
-            const open = node('a', '\u2197', 'published-drive-link');
-            open.id = 'publishedDriveLink';
-            open.href = latest.link;
-            open.target = '_blank';
-            open.rel = 'noopener noreferrer';
-            open.title = 'Open ' + label(latest) + ' in Google Drive (includes hours)';
-            open.setAttribute('aria-label', open.title);
-            status.after(open);
+            const actions = node('div','','dropdown');
+            actions.id = 'publicationActions';
+            const toggle = node('button','\u22ef','btn btn-sm btn-link');
+            toggle.type = 'button';
+            toggle.dataset.bsToggle = 'dropdown';
+            toggle.setAttribute('aria-label','Publication actions');
+            const menu = node('div','','dropdown-menu dropdown-menu-end');
+            for (const [text,action] of [['Check for changes',openPublish],['Details and sharing',()=>detail(latest)],['Version history',()=>el('publicationHistory').click()]]) {
+                const button = node('button',text,'dropdown-item');
+                button.type = 'button';
+                button.onclick = action;
+                menu.append(button);
+            }
+            actions.append(toggle,menu);
+            status.after(actions);
+            status.title = 'Open ' + label(latest) + ' in Google Drive (includes hours)';
+            status.onclick = () => window.open(latest.link,'_blank','noopener,noreferrer');
         }
         if (!preview && latest) {
             const problem = missing(latest).length;
             setStatus((problem ? 'Check sharing' : 'Published') + ' \u00b7 ' + label(latest), problem ? 'warn' : 'ok');
-            status.title = latest.published + ' \u00b7 ' + latest.publisher + ' \u2014 Click to check for changes';
-        } else if (current) {
+        } else if (current && current === latest) {
             const problem = missing(current).length;
             setStatus((problem ? 'Sharing incomplete' : 'Published') + ' · ' + label(current), problem ? 'warn' : 'ok');
         } else if (preview && reports.some(r => r.filename === preview.filename)) {
@@ -286,7 +296,7 @@
     if (publish) {
         publish.disabled = true;
         publish.onclick = openPublish;
-        status.onclick = () => ready && !reports.some(r => !r.filename) ? openPublish() : el('publicationHistory').click();
+        status.onclick = () => el('publicationHistory').click();
         (async () => {
             try {
                 await refresh();

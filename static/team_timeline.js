@@ -29,6 +29,7 @@
       $('timelineMessage').textContent = 'Choose a valid date range ending on or before today.';
       $('timelineCanvas').replaceChildren(); return;
     }
+    $('timelineCanvas').classList.toggle('ends-today',to === timeline.today);
     const start = stamp(from), finish = stamp(to) + day, span = finish - start;
     const pos = number => Math.max(0, Math.min(100, (number-start) / span * 100));
     const width = Math.max(1000, Math.min(12000, span/day * 1.2));
@@ -82,16 +83,18 @@
       return `<div class="tl-row"><div class="tl-person"><a href="/team?selected=${person.id}">${esc(person.name)}</a><small>${esc(person.station)}${person.history_incomplete?' · History incomplete':''}</small></div><div class="tl-track" style="width:${width}px">${bars}${markers}${!bars?'<span class="tl-unknown">No service dates recorded in this range</span>':''}</div></div>`;
     }).join('');
     $('timelineCanvas').innerHTML = `<div class="tl-axis"><div class="tl-person">Staff member</div><div class="tl-track" style="width:${width}px">${yearTicks.join('')}${ticks.join('')}<span class="tl-end">${esc(to===timeline.today?'Today':to)}</span></div></div>${rows || '<p class="p-4 text-muted">No staff match this date range and these filters.</p>'}`;
+    for (const bar of $('timelineCanvas').querySelectorAll('.tl-bar')) bar.title = bar.getAttribute('aria-label');
     $('timelineMessage').textContent = `${staff.length} staff · ${from} to ${to}. Select a marker to see its exact date.`;
     document.querySelectorAll('[data-timeline-item]').forEach(button => button.onclick = () => detail(...items[Number(button.dataset.timelineItem)]));
   }
   $('timelineYear').onchange = () => {
     const year = $('timelineYear').value;
+    if (year.startsWith('recent-')) return recent(Number(year.slice(7)));
     $('timelineFrom').value = year ? year+'-01-01' : timeline.start;
     $('timelineTo').value = year ? (year === String(thisYear) ? timeline.today : year+'-12-31') : timeline.today;
     render();
   };
-  ['timelineFrom','timelineTo'].forEach(id => $(id).onchange = () => { $('timelineYear').value=''; render(); });
+  ['timelineFrom','timelineTo'].forEach(id => $(id).onchange = () => { $('timelineYear').value='custom'; render(); });
   ['timelineStation','timelineStatus','timelineEvent','timelineSearch'].forEach(id => $(id).addEventListener('input', render));
   const upcoming = timeline.staff.flatMap(p=>p.events.filter(e=>e.date>timeline.today).map(e=>({name:p.name,...e})))
     .sort((a,b)=>a.date.localeCompare(b.date));
@@ -105,17 +108,19 @@
       list.querySelector('ul').append(li);
     }
   }
-  $('timelineRecent').onclick = () => {
+  $('timelineRecent').onclick = () => recent(12);
+  function recent(months) {
     const start = new Date(stamp(timeline.today));
-    start.setUTCMonth(start.getUTCMonth()-11,1);
+    start.setUTCMonth(start.getUTCMonth()-months+1,1);
     $('timelineFrom').value = iso(+start);
     $('timelineToday').click();
-  };
+    $('timelineYear').value = 'recent-' + months;
+  }
   const latest = () => { $('timelineScroll').scrollLeft=$('timelineScroll').scrollWidth; };
   $('timeline-tab').addEventListener('shown.bs.tab', latest);
-  $('timelineToday').onclick = () => { $('timelineTo').value=timeline.today; $('timelineYear').value=''; render(); latest(); };
+  $('timelineToday').onclick = () => { $('timelineTo').value=timeline.today; $('timelineYear').value='custom'; render(); latest(); };
   ['timelineClose','timelineDone'].forEach(id => $(id).onclick=()=>$('timelineDialog').close());
-  render();
+  recent(12);
   if ($('timeline-pane').classList.contains('active')) latest();
   if (location.hash === '#timeline') $('timeline-tab').click();
 })();

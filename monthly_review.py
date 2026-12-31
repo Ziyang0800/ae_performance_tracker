@@ -1,6 +1,7 @@
 """Management and owner review of live monthly reports. No payment or KPI snapshots."""
 from contextlib import closing
-from datetime import date
+from datetime import date, timedelta
+import slide_publish
 from hashlib import sha256
 import json
 
@@ -55,7 +56,7 @@ def source_check(conn, ctx, checks):
     return counts, digest.hexdigest()
 
 
-def register(app, get_db, monthly_context, readiness, resolve_station, working_day):
+def register(app, get_db, monthly_context, readiness, resolve_station, working_day, fiscal_info):
     def context(period):
         if period:
             incentives.month(period)
@@ -72,7 +73,21 @@ def register(app, get_db, monthly_context, readiness, resolve_station, working_d
             awards = calculate(conn, ('awards', period), lambda: [
                 dict(row, period=period) for row in incentives.report(
                     conn, ctx['rep_year'], ctx['rep_month'], ctx['summary'], resolve_station, working_day)])
+        day = date(ctx['rep_year'],ctx['rep_month'],1)
+        quarter = fiscal_info(day.year,day.month)[2].replace("'", "")
+        labels = (ctx['report_period'], quarter)
+        library = slide_publish.library(app.instance_path)
+        links = [next((r for r in library if r['month']==label and not r['station']),None) for label in labels]
+        available = {p['val'] for p in ctx['available_periods']}
+        trend = []
+        for _ in range(6):
+            key = day.strftime('%Y-%m')
+            data = ctx if key==period else monthly_context(key,totals_only=True) if key in available else None
+            trend.append((day.strftime('%b %y'),data if data and not data['empty'] and data['selected_period']==key else None))
+            day = (day-timedelta(days=1)).replace(day=1)
         return render_template('monthly_review.html', **ctx, health=False,
+                               trend=trend[::-1], links=links,
+                               eligible=sum(not r['reason'].startswith('Not eligible') for r in awards),
                                changes=comparison(ctx, '', monthly_context),
                                confirmed=sum(r['total'] for r in awards),
                                pending=sum(r['pending'] for r in awards))

@@ -935,11 +935,26 @@ def history_window(periods):
     length = last-first+1
     current = [p for i,p in available.items() if first<=i<=last]
     previous = [p for i,p in available.items() if first-length<=i<first] if span!='all' else []
-    return dict(span=span, start=month_key(first), end=month_key(last), anchor=month_key(anchor),
+    def period_label(a, b):
+        y, m = divmod(a, 12)
+        year, month = divmod(b, 12)
+        end = f"{calendar.month_abbr[month+1]} {year}"
+        if a == b:
+            return end
+        return calendar.month_abbr[m+1] + (f" {y}" if y != year else "") + " – " + end
+
+    return dict(label=period_label(first,last), prior_label=period_label(first-length,first-1),
+                span=span, start=month_key(first), end=month_key(last), anchor=month_key(anchor),
                 fy=fy, current=current, previous=previous, expected=length,
                 prior_start=month_key(first-length), prior_end=month_key(first-1),
                 comparable=len(current)==len(previous)==length,
                 missing=[month_key(i) for i in range(first,last+1) if i not in available][:12])
+
+
+def history_suffix():
+    if 'start' not in request.args:
+        return ''
+    return ''.join('_' + month_key(month_index(request.args.get(k,''))) for k in ('start','end'))
 
 
 def history_export(frame):
@@ -1046,7 +1061,7 @@ def export_engineer_calibrations(eng_id):
     wb.save(excel_stream)
     excel_stream.seek(0)
     clean_fn = re.sub(r'[^a-zA-Z0-9_]', '_', fn)
-    return send_file(excel_stream, as_attachment=True, download_name=f"Unit_History_{clean_fn}.xlsx",
+    return send_file(excel_stream, as_attachment=True, download_name=f"Unit_History_{clean_fn}{history_suffix()}.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
@@ -1149,7 +1164,7 @@ def export_station_calibrations(station_name):
     wb.save(excel_stream)
     excel_stream.seek(0)
     clean_st = re.sub(r'[^a-zA-Z0-9_]', '_', station_name)
-    return send_file(excel_stream, as_attachment=True, download_name=f"Station_Calibrations_{clean_st}.xlsx",
+    return send_file(excel_stream, as_attachment=True, download_name=f"Station_Calibrations_{clean_st}{history_suffix()}.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
@@ -3101,7 +3116,7 @@ def github_deploy():
 publication_archive.register(app, get_db, monthly_dashboard_context, dashboard_checks, _monthly_slides,
                              _quarterly_slides, quarter_months_for_key)
 monthly_review.register(app, get_db, monthly_dashboard_context, dashboard_checks,
-                        resolve_engineer_station, is_working_day_status)
+                        resolve_engineer_station, is_working_day_status, get_keysight_fiscal_info)
 activity_log.register(app, get_db)
 report_corrections.register(app, get_db, get_reporting_db, is_working_day_status)
 register_team_workspace(app, get_db)

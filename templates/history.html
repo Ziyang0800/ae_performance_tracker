@@ -2,10 +2,14 @@
 {% block content %}
 {% macro comparison(key) %}
 {% if window.span!='all' %}
+{% set rate=key in ('avg_quality','avg_tat') %}
+<div class="period-delta">
+<span>Previous <b>{{ (prior.lifetime[key]|string ~ ('%' if rate else '')) if prior and prior.assessed[key] else 'N/A' }}</b></span>
 {% if prior and assessed[key] and prior.assessed[key] %}
 {% set diff=(lifetime[key]-prior.lifetime[key])|round(1) %}
-<small class="period-delta {{ 'text-success' if diff>0 else 'text-danger' if diff<0 else 'text-muted' }}">{{ '%+g'|format(diff) if diff else 'No change' }}{{ '%' if diff and key in ('avg_quality','avg_tat') }}</small>
-{% else %}<small class="period-delta text-muted">Change N/A</small>{% endif %}
+<strong class="{{ 'text-success' if diff>0 else 'text-danger' if diff<0 else 'text-muted' }}">{% if diff %}Change {% endif %}{{ '%+g'|format(diff) if diff else 'No change' }}{% if diff %} {{ 'percentage points' if rate else 'units' if key=='total_units' else 'P.I.' }}{% endif %}</strong>
+{% else %}<span>Change N/A</span>{% endif %}
+</div>
 {% endif %}
 {% endmacro %}
 
@@ -101,15 +105,18 @@
         {% if mode == 'engineer' and profile.id %}<button type="button" class="btn btn-primary btn-sm simulator-launch" data-bs-toggle="modal" data-bs-target="#tatSimModal">TAT simulator</button>{% endif %}
 </div>
 {% include 'history_range.html' %}
+{% set activity_rows=ledger if mode=='engineer' else station_peers_ledger %}
+{% if activity_rows and activity_rows[0].period_label %}<p class="small text-muted mb-2">Last activity in selection &middot; {{ activity_rows[0].period_label }}</p>{% endif %}
 <nav class="report-links" aria-label="History sections">
     <a href="#overview" data-open-panel="overview">{{ icon('chart') }} Overview</a>
     <a href="#records" data-open-panel="records">{{ icon('calendar') }} Monthly records</a>
     <a href="#trends" data-open-panel="trends">{{ icon('chart') }} Trends</a>
+    <span class="ms-auto"></span>
     {% if mode == 'engineer' and profile.id %}
-        <a href="{{ url_for('tat_adjustment_history',eid=profile.id) }}">Saved TAT adjustments</a>
-        <a href="{{ url_for('target_profile',kind='engineer',eid=profile.id) }}">P.I. target history</a>
+        <a href="{{ url_for('tat_adjustment_history',eid=profile.id) }}">{{ icon("calendar") }} Saved TAT adjustments</a>
+        <a href="{{ url_for('target_profile',kind='engineer',eid=profile.id) }}">{{ icon("chart") }} P.I. target history</a>
     {% elif mode == 'station' %}
-        {% for st in entity_list if st.name == selected_target %}<a href="{{ url_for('target_profile',kind='station',eid=st.id) }}">Station target history</a>{% endfor %}
+        {% for st in entity_list if st.name == selected_target %}<a href="{{ url_for('target_profile',kind='station',eid=st.id) }}">{{ icon("chart") }} Station target history</a>{% endfor %}
     {% endif %}
 </nav>
 
@@ -206,7 +213,7 @@
                 <h3 class="fw-bold text-info mb-0">{{ lifetime.avg_tat|string ~ '%' if assessed.avg_tat else 'N/A' }}</h3>
                 {{ comparison('avg_tat') }}
                 <small class="text-muted d-block">Target &ge; 90%</small>
-                <div id="tatTrajectoryBadge" class="mt-1"></div>
+                <div id="tatTrajectoryBadge" title="Monthly trend within the selected period only" class="mt-1"></div>
             </div>
         </div>
     </div>

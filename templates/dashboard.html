@@ -242,7 +242,7 @@
             </thead>
             <tbody>
                 {% for s in summary %}
-                <tr data-station="{{ s.station }}" data-below="{{ 'quality' if s.quality_pct is not none and s.quality_pct<98 }} {{ 'tat' if s.overall_tat_val is not none and s.overall_tat_val<90 }}">
+                <tr data-station="{{ s.station }}" data-below="{{ 'pi' if not s.pi_met }} {{ 'quality' if s.quality_pct is not none and s.quality_pct<98 }} {{ 'tat' if s.overall_tat_val is not none and s.overall_tat_val<90 }}">
                     <td><span class="badge bg-secondary">{{ s.station }}</span></td>
                     <td class="fw-bold">
                         {{ person_link(s) }}
@@ -315,7 +315,7 @@
             </thead>
             <tbody>
                 {% for s in summary %}
-                <tr data-station="{{ s.station }}" data-below="{{ 'quality' if s.quality_pct is not none and s.quality_pct<98 }} {{ 'tat' if s.overall_tat_val is not none and s.overall_tat_val<90 }}">
+                <tr data-station="{{ s.station }}" data-below="{{ 'pi' if not s.pi_met }} {{ 'quality' if s.quality_pct is not none and s.quality_pct<98 }} {{ 'tat' if s.overall_tat_val is not none and s.overall_tat_val<90 }}">
                     <td class="text-start"><span class="badge bg-secondary">{{ s.station }}</span></td>
                     <td class="text-start fw-bold">
                         {{ person_link(s) }}

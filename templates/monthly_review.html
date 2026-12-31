@@ -76,11 +76,7 @@
 </div>
 {% else %}
 {% set met=summary|selectattr('pi_met')|list|length %}
-<nav class="report-links" aria-label="Management sections">
-    <a data-open-panel="overview" href="#overview">{{ icon('chart') }} Overview</a>
-    <a data-open-panel="stations" href="#stations">{{ icon('expand') }} Station performance</a>
-</nav>
-<section data-panel="overview" class="card review-card">
+<section class="card review-card management-summary">
     <div class="d-flex align-items-center justify-content-between">
         <h2>All stations · {{ report_period }}</h2>
         <a href="{{ url_for('incentive_report',period=selected_period,station='') }}">View incentives</a>
@@ -89,10 +85,18 @@
         <div>Output<strong>{{ '{:,}'.format(dept_total_units) }}</strong>{% if changes.available %}{{ '%+d'|format(changes.output) }} vs {{ changes.label }}{% endif %}</div>
         <div>Average station P.I.<strong>{{ '%.1f'|format(dept_avg_pi) if not empty else 'N/A' }}</strong>{% if changes.available %}{{ '%+.1f'|format(changes.pi) if changes.pi else 'No change' }} vs {{ changes.label }}{% endif %}</div>
         <div>AEs meeting P.I.<strong>{{ met }} / {{ summary|length }}</strong>{{ training_staff|length }} in training during the month</div>
-        <div>Confirmed components<strong>RM {{ '{:,}'.format(confirmed) }}</strong><a href="{{ url_for('incentive_report',period=selected_period,station='',_anchor='review') }}">{{ pending }} {{ 'entry' if pending==1 else 'entries' }} pending review</a></div>
+        {% for key,label,goal in [('quality_pct','Quality',98),('overall_tat_val','TAT',90)] %}
+        {% set results=summary|rejectattr(key,'none')|list %}
+        <div>{{ label }} &ge; {{ goal }}%<strong>{{ results|selectattr(key,'ge',goal)|list|length }} / {{ results|length }}</strong>AEs assessed</div>
+        {% endfor %}
+        <div>Confirmed components<strong>RM {{ '{:,}'.format(confirmed) }}</strong>{{ eligible }} eligible &middot; <a href="{{ url_for('incentive_report',period=selected_period,station='',_anchor='review') }}">{{ pending }} {{ 'entry' if pending==1 else 'entries' }} pending review</a></div>
+    </div>
+    <div class="d-flex flex-wrap gap-3 mt-2">
+    {% for r in links if r %}<a href="{{ r.link }}" target="_blank" rel="noopener noreferrer">{{ r.month }} slides &middot; {{ 'V' ~ r.version if r.version else 'Open' }} &#8599;</a>{% endfor %}
     </div>
 </section>
-<section data-panel="stations" class="card review-card">
+<div class="management-grid">
+<section class="card review-card">
     <h2>Station performance</h2>
     <p>Quality and TAT show the number of AEs meeting the threshold out of those with a result. Select a station to review its dashboard.</p>
     <table class="table align-middle overview-stations">
@@ -111,5 +115,15 @@
     </table>
     <p>Each station contributes equally to the dashboard P.I. Analytics divides grouped output by allocated equivalent days.</p>
 </section>
+<section class="card review-card">
+    <h2>Last six months</h2>
+    <table class="table align-middle">
+        <thead><tr><th>Month</th><th>Output</th><th>Avg P.I.</th></tr></thead>
+        <tbody>{% for label,row in trend %}
+        <tr><th>{{ label }}</th>{% if row %}<td>{{ '{:,}'.format(row.dept_total_units) }}</td><td>{{ '%.1f'|format(row.dept_avg_pi) }}</td>{% else %}<td colspan="2">No results</td>{% endif %}</tr>
+        {% endfor %}</tbody>
+    </table>
+</section>
+</div>
 {% endif %}
 {% endblock %}

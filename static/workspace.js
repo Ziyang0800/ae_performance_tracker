@@ -80,6 +80,26 @@
         });
     });
 
+    const librarySearch = document.getElementById('reportSearch');
+    if (librarySearch) {
+        librarySearch.oninput = () => {
+            for (const year of document.querySelectorAll('[data-year]')) {
+                for (const row of year.querySelectorAll('[data-scope]')) {
+                    row.hidden = !row.dataset.scope.toLowerCase().includes(librarySearch.value.trim().toLowerCase());
+                }
+                year.hidden = !year.querySelector('[data-scope]:not([hidden])');
+            }
+            document.getElementById('noFiles').hidden = !!document.querySelector('[data-year]:not([hidden])');
+        };
+        document.querySelectorAll('[data-copy-file]').forEach(button => button.onclick = async () => {
+            const url = button.previousElementSibling.href;
+            try {
+                await navigator.clipboard.writeText(url);
+                button.textContent = 'Copied';
+                setTimeout(() => button.textContent = 'Copy link', 1800);
+            } catch { window.prompt('Copy link',url); }
+        });
+    }
     const filter = document.getElementById('filterDashboard');
     if (!filter) return;
     const daily = document.querySelector('[data-panel="daily"]');
@@ -98,12 +118,12 @@
     reset.onclick = clear;
     document.querySelectorAll('[data-kpi]').forEach(card => {
         const key = card.dataset.kpi;
-        const failures = key==='quality' || key==='tat';
+        const failures = key==='pi' || key==='quality' || key==='tat';
         const target = key==='output' && document.querySelector('[data-open-panel=stations]') ? 'stations' : key==='tat' ? 'tat' : 'overview';
         const action = document.createElement('button');
         action.className = 'kpi-action';
         action.type = 'button';
-        action.title = failures ? 'Show AEs below the ' + (key==='quality' ? 'quality' : 'TAT') + ' target' :
+        action.title = failures ? 'Show AEs below the ' + (key==='pi' ? 'P.I.' : key==='quality' ? 'quality' : 'TAT') + ' target' :
             target==='stations' ? 'Show stations' : 'Show P.I. and output';
         action.setAttribute('aria-label',action.title);
         card.append(action);
@@ -129,9 +149,31 @@
             const matrix = fragment.content.querySelector('.table-matrix tbody');
             if (!matrix) throw Error();
             daily.replaceChildren(fragment.content);
+            const month = document.getElementById('periodSelect').value;
+            const columns = new Map();
+            for (const td of matrix.querySelectorAll('[data-day]')) {
+                if (!columns.has(td.dataset.day)) columns.set(td.dataset.day,[]);
+                columns.get(td.dataset.day).push(td);
+            }
             for (let i=0; i<matrix.rows.length; i+=2) {
                 const hours = matrix.rows[i];
-                pairs.push({hours, output:matrix.rows[i+1], person:hours.cells[0]});
+                const output = matrix.rows[i+1];
+                pairs.push({hours, output, person:hours.cells[0]});
+                for (const cell of output.querySelectorAll('[data-day]')) {
+                    const day = cell.dataset.day;
+                    const time = hours.querySelector('[data-day="' + day + '"]');
+                    const date = month + '-' + day.padStart(2,'0');
+                    const info = [date, cell.dataset.formal, 'Output ' + cell.textContent.trim()];
+                    if (time) info.push('Hours ' + time.textContent.trim());
+                    for (const item of [cell,time].filter(Boolean)) {
+                        item.title = [...info,item.title].filter(Boolean).join(' | ');
+                        item.onmouseenter = item.onmouseleave = event => {
+                            const active = event.type === 'mouseenter';
+                            for (const row of [hours,output]) row.classList.toggle('ae-focus',active);
+                            columns.get(day).forEach(td => td.classList.toggle('day-focus',active));
+                        };
+                    }
+                }
             }
             mode = document.getElementById('matrixRows');
             if (mode) mode.onchange = apply;
@@ -157,9 +199,12 @@
 
         });
         reset.hidden = !below && !term;
-        reset.textContent = below ? (below==='quality' ? 'Quality < 98%' : 'TAT < 90%') + ' \u00b7 Reset filter' : 'Reset filter';
-        empty.hidden = !below || Boolean(document.querySelector('#piSummaryTable tbody tr:not([hidden])'));
-        empty.textContent = 'No matching AEs below target.';
+        reset.textContent = below ? (below==='pi' ? 'Below P.I. target' : below==='quality' ? 'Quality < 98%' : 'TAT < 90%') + ' \u00b7 Reset filter' : 'Reset filter';
+        const count = location.hash==='#daily' ? pairs.filter(({person}) => person.textContent.toLowerCase().includes(term)).length :
+            document.querySelectorAll('#piSummaryTable tbody tr[data-below]:not([hidden])').length;
+        if (!reset.hidden) reset.textContent = count + ' matching AEs - ' + reset.textContent;
+        empty.hidden = reset.hidden || count > 0;
+        empty.textContent = below ? 'No matching AEs below target.' : 'No matching AEs.';
         for (const {hours, output, person} of pairs) {
             const match = person.textContent.toLowerCase().includes(term);
             const onlyOutput = mode?.value === 'output';

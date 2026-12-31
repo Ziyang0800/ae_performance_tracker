@@ -5,7 +5,8 @@
     {% for key,label in [('monthly','Monthly'),('quarterly','Quarterly')] %}
     <a href="{{ url_for('published_reports',view=key,fy=fy) }}" {% if quarterly==(key=='quarterly') %}aria-current="page"{% endif %}>{{ icon('chart') }} {{ label }}</a>
     {% endfor %}
-    <form class="ms-auto" method="get">
+    <input type="search" id="reportSearch" class="form-control form-control-sm ms-auto w-auto" placeholder="Month, quarter or station" aria-label="Filter published reports">
+    <form method="get">
         <input type="hidden" name="view" value="{{ 'quarterly' if quarterly else 'monthly' }}">
         <select class="form-select form-select-sm" name="fy" aria-label="Fiscal year" onchange="this.form.submit()">
             <option value="">All fiscal years</option>
@@ -15,10 +16,25 @@
 </nav>
 <table class="table table-hover align-middle">
 <thead><tr><th>Reporting period</th><th>Scope</th><th>Version</th><th>Published (MYT)</th><th>Google Drive</th></tr></thead>
-<tbody>
-{% for r in reports %}
-<tr><td class="fw-semibold">{{ r.month }}</td><td>{{ r.station or 'All stations' }}</td><td>{{ 'V' ~ r.version if r.version else 'Earlier report' }}</td><td>{{ r.published }}</td>
-<td><a href="{{ r.link }}" target="_blank" rel="noopener noreferrer" aria-label="Open {{ r.month }} {{ r.station }} version {{ r.version }}">Open ↗</a></td></tr>
-{% else %}<tr><td colspan="5" class="text-center py-4">No published reports for this selection.</td></tr>{% endfor %}
-</tbody></table>
+{% macro file(r) %}
+<a href="{{ r.link }}" target="_blank" rel="noopener noreferrer" aria-label="Open {{ r.month }} {{ r.station }} version {{ r.version }}">Open &#8599;</a>
+<button type="button" class="btn btn-sm btn-link" data-copy-file>Copy link</button>
+{% endmacro %}
+{% for year,items in reports|groupby('fy')|reverse %}
+<tbody data-year>
+<tr><th colspan="5" class="bg-light">FY{{ year|string }}</th></tr>
+{% for r in items|unique(attribute='scope') %}
+{% set versions=items|selectattr('scope','equalto',r.scope)|list %}
+<tr data-scope="{{ r.month }} {{ r.station or 'All stations' }}">
+<td class="fw-semibold">{{ r.month }}</td><td>{{ r.station or 'All stations' }}</td>
+<td>{{ 'V' ~ r.version if r.version else 'Earlier report' }}
+{% if can_edit and r.manual %}<small class="d-block text-muted">Manually verified</small>{% endif %}
+{% if versions|length > 1 %}<details><summary>{{ versions|length-1 }} older</summary>
+{% for v in versions[1:] %}<div>{{ 'V' ~ v.version if v.version else 'Earlier' }} &middot; {{ v.published }} {{ file(v) }}</div>{% endfor %}
+</details>{% endif %}</td><td>{{ r.published }}</td><td>{{ file(r) }}</td></tr>
+{% endfor %}
+</tbody>
+{% endfor %}
+</table>
+<p id="noFiles" class="text-center py-4" {{ 'hidden' if reports }}>No published reports for this selection.</p>
 {% endblock %}

@@ -400,7 +400,8 @@ def library(instance):
                 order = when.year*12 + when.month
         except (ValueError, IndexError):
             continue
-        items.append(dict(fy=fy, order=order, **{k:record[k] for k in
+        manual = any(e['status']=='Verified manually' for e in record['recipients'])
+        items.append(dict(fy=fy, order=order, manual=manual, scope=(record["month"], record["station"]), **{k:record[k] for k in
                           ('month','station','quarterly','version','published','link')}))
     return sorted(items, key=lambda item: (item['order'], item['version'] or 0), reverse=True)
 

@@ -332,9 +332,17 @@
         </div>
     </div>
 
+    <div class="d-flex align-items-center gap-2 mb-2">
+        <label for="trendCategory">Focus</label>
+        <select id="trendCategory" class="form-select form-select-sm w-auto">
+            <option value="">All categories</option>
+            {% for category in four_panel_data %}<option>{{ category }}</option>{% endfor %}
+        </select>
+        <small class="text-muted">Choose one category to expand its chart.</small>
+    </div>
     <div class="panel-card shadow-sm mb-2 overflow-hidden">
         {% for cat_key, pdata in four_panel_data.items() %}
-        <div class="d-flex border-bottom" style="height: 105px;">
+        <div class="d-flex border-bottom trend-row" data-category="{{ cat_key }}" style="height: 105px;">
             <div class="flex-grow-1 p-1 position-relative">
                 <div class="position-absolute end-0 top-0 p-1 pe-2" style="z-index: 10; font-size: 0.68rem;">
                     <span class="badge bg-white text-dark border">
@@ -365,8 +373,10 @@
             <small class="text-muted fw-bold text-nowrap" id="sliderWindowLabel">Focus Window: All Months</small>
             <input type="range" class="form-range custom-range-slider" aria-label="Trend chart start month" id="timelineSlider" min="0" max="10" value="0">
             <select class="form-select form-select-sm border-0 bg-transparent fw-bold text-primary" style="width: 140px;" aria-label="Months visible in trend charts" id="windowSizeSelect">
-                <option value="12">Show 12 Months</option>
+                <option value="6">Last 6 months</option><option value="12">Show 12 Months</option>
                 <option value="18">Show 18 Months</option>
+                <option value="24">Last 24 months</option>
+                <option value="fy">Latest FY</option>
                 <option value="all" selected>Show All</option>
             </select>
         </div>
@@ -572,6 +582,7 @@
             const mDiv = document.createElement('div');
             mDiv.className = 'timeline-cell';
             mDiv.innerText = item.month_name;
+            mDiv.title = item.label;
             monthsRow.appendChild(mDiv);
         });
 
@@ -589,6 +600,8 @@
             qDiv.className = 'timeline-cell';
             qDiv.style.flex = g.count;
             qDiv.innerText = g.quarter;
+            qDiv.title = g.quarter + " FY'" + String(g.year).slice(-2);
+            qDiv.classList.toggle('selected-quarter',qDiv.title === document.getElementById('quarterSelect').value);
             quartersRow.appendChild(qDiv);
         });
 
@@ -645,6 +658,7 @@
                     responsive: true,
                     maintainAspectRatio: false,
                     animation: false,
+                    interaction: {mode:'index',intersect:false},
                     layout: { padding: { left: 10, right: 10, top: 10, bottom: 2 } },
                     plugins: {
                         legend: { display: false },
@@ -660,13 +674,13 @@
                         y_vol: {
                             afterFit: axis => { axis.width = 44; },
                             type: 'linear', position: 'left', beginAtZero: true,
-                            ticks: { font: { size: 8 }, maxTicksLimit: 3 },
+                            ticks: { font: { size: 10 }, maxTicksLimit: 3 },
                             grid: { color: '#f1f3f5' }
                         },
                         y_mos: {
                             afterFit: axis => { axis.width = 44; },
                             type: 'linear', position: 'right', min: 0, max: 120,
-                            ticks: { font: { size: 8 }, stepSize: 40, callback: v => v <= 100 ? v + '%' : '' },
+                            ticks: { font: { size: 10 }, stepSize: 40, callback: v => v <= 100 ? v + '%' : '' },
                             grid: { drawOnChartArea: false }
                         }
                     }
@@ -685,7 +699,13 @@
         const mode = windowSelect.value;
         let startIndex = 0, endIndex = totalPeriods;
 
-        if (mode === 'all') {
+        if (!totalPeriods) return;
+        if (mode === 'fy') {
+            slider.disabled = true;
+            const fy = rawTimeline[totalPeriods-1].fiscal_year;
+            startIndex = rawTimeline.findIndex(m => m.fiscal_year === fy);
+            windowLabel.innerText = rawTimeline[startIndex].label + ' - ' + rawTimeline[totalPeriods-1].label;
+        } else if (mode === 'all') {
             slider.disabled = true;
             startIndex = 0; endIndex = totalPeriods;
             windowLabel.innerText = `Focus Window: All (${totalPeriods} Months)`;
@@ -725,7 +745,19 @@
     }
 
     slider.addEventListener('input', updateTimelineView);
-    windowSelect.addEventListener('change', () => { slider.value = 0; updateTimelineView(); });
+    windowSelect.addEventListener('change', () => {
+        slider.max = Math.max(0,totalPeriods - (Number(windowSelect.value) || totalPeriods));
+        slider.value = slider.max;
+        updateTimelineView();
+    });
+    document.getElementById('trendCategory').onchange = event => {
+        const selected = event.target.value;
+        document.querySelectorAll('.trend-row').forEach(row => {
+            row.classList.toggle('d-none', !!selected && row.dataset.category !== selected);
+            row.style.height = selected ? '310px' : '105px';
+            if (!selected || row.dataset.category === selected) chartInstances[row.dataset.category]?.resize();
+        });
+    };
 
     function initMiddleCharts() {
         labPiChart = new Chart(document.getElementById('labPiTrendChart'), {

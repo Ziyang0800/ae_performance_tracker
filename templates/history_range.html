@@ -11,8 +11,17 @@
         {% endfor %}
         <button type="submit" form="historySelect" class="btn btn-sm btn-primary">Apply</button>
     </div>
-    <strong>{{ window.start }} – {{ window.end }}</strong>
-    {% if window.missing %}<details><summary>{{ window.expected-window.current|length }} missing source months</summary>{{ window.missing|join(', ') }}{{ ' …' if window.expected-window.current|length>12 }}</details>{% endif %}
-    {% if window.span!='all' %}<span>{{ 'vs ' ~ window.prior_start ~ ' – ' ~ window.prior_end if prior else 'Comparison unavailable · incomplete coverage' }}</span>{% endif %}
+    <span id="rangePending" role="status" hidden>Apply dates to update results and enable exports.</span>
+</div>
+<div class="period-pair">
+    <div><span>Selected period</span><strong>{{ window.label }}</strong>
+        <small>{{ window.current|length }} of {{ window.expected }} months available</small>
+        {% if window.missing %}<details><summary>Missing months</summary>{{ window.missing|join(', ') }}{{ ' ...' if window.expected-window.current|length>12 }}</details>{% endif %}
+    </div>
+    {% if window.span!='all' %}
+    <div><span>Preceding period</span><strong>{{ window.prior_label }}</strong>
+        <small>{{ window.previous|length }} of {{ window.expected }} months available{% if not prior %} &middot; Comparison unavailable &middot; incomplete coverage{% endif %}</small>
+    </div>
+    {% endif %}
 </div>
 {% if not assessed.total_units %}<p class="alert alert-light">No assessed activity for this selection.</p>{% endif %}

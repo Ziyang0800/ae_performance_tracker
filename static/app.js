@@ -246,7 +246,14 @@
     if (selector) {
         const custom = document.getElementById('customRange');
         const [start,end] = custom.querySelectorAll('input');
-        start.oninput = () => { end.min = start.value; };
+        start.oninput = end.oninput = () => {
+            end.min = start.value;
+            const dirty = [start,end].some(field => field.value !== field.defaultValue);
+            document.getElementById('rangePending').hidden = !dirty;
+            const menu = document.querySelector('.history-toolbar .report-export');
+            menu.inert = dirty;
+            menu.querySelector('button').disabled = dirty;
+        };
         start.oninput();
         document.querySelectorAll('[data-range]').forEach(button => button.onclick = () => {
             const span = button.dataset.range;
@@ -326,6 +333,8 @@
             if (link.dataset.openPanel === key) link.setAttribute('aria-current','page');
             else link.removeAttribute('aria-current');
         });
+        const toolbar = document.querySelector('form.dashboard-toolbar,form.analytics-toolbar');
+        if (toolbar) toolbar.action = location.pathname + '#' + key;
         if (selector) selector.action = '/history#' + key;
         if (trends && !trends.hidden) loadCharts();
     }

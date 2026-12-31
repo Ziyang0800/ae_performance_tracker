@@ -78,6 +78,9 @@
     const buttons = [...document.querySelectorAll('[data-award-view]')];
     function openView(name) {
         view = name;
+        const hash = name === 'queue' ? '#review' : name === 'map' ? '#map' : '';
+        document.querySelector('.award-form').action = location.pathname + hash;
+        if (location.hash !== hash) history.replaceState(null,'',location.pathname + location.search + hash);
         sections.forEach(p => p.hidden = p.dataset.awardPanel !== name);
         buttons.forEach(b => b.setAttribute('aria-pressed',String(b.dataset.awardView === name)));
         document.querySelector('.award-find').hidden = name === 'queue';
@@ -120,5 +123,5 @@
             people.forEach(group => table.append(group));
         };
     });
-    openView(location.hash === '#review' ? 'queue' : 'summary');
+    openView(location.hash === '#review' ? 'queue' : location.hash === '#map' && buttons.some(b=>b.dataset.awardView==='map') ? 'map' : 'summary');
 })();
