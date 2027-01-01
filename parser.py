@@ -139,7 +139,7 @@ def ingest_attendance(file_stream, conn=None):
             conn.close()
 
 
-def ingest_calibrations(file_stream, conn=None):
+def ingest_calibrations(file_stream, conn=None, *, periods=None):
     file_stream.seek(0)
     df = pd.read_excel(file_stream)
 
@@ -166,6 +166,8 @@ def ingest_calibrations(file_stream, conn=None):
     df["_eff_date"] = eff_series
 
     df = df.dropna(subset=[cal_by_col, "_eff_date"])
+    if periods is not None:
+        df = df[df["_eff_date"].dt.strftime("%Y-%m").isin(periods)]
     if df.empty:
         raise ValueError("No valid rows found with CalBy and either Failed Date or CalDate.")
 
@@ -255,7 +257,7 @@ def ingest_calibrations(file_stream, conn=None):
             conn.close()
 
 
-def ingest_rejections(file_stream, conn=None):
+def ingest_rejections(file_stream, conn=None, *, periods=None):
     file_stream.seek(0)
     df = pd.read_excel(file_stream)
     cols = {str(c).strip().lower(): c for c in df.columns}
@@ -281,6 +283,10 @@ def ingest_rejections(file_stream, conn=None):
     df[date_col] = pd.to_datetime(df[date_col], errors="coerce")
     df = df.dropna(subset=[date_col])
 
+    if periods is not None:
+        df = df[df[date_col].dt.strftime("%Y-%m").isin(periods)].copy()
+        if df.empty:
+            raise ValueError("No selected rejection months in this workbook.")
     df["y"] = df[date_col].dt.year
     df["m"] = df[date_col].dt.month
     unique_periods = df[["y", "m"]].drop_duplicates().values.tolist()

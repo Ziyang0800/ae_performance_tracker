@@ -1,5 +1,5 @@
 {% set reviews = checks.pending|length + checks.stale|length %}
-{% set has_issues = warnings or checks.models or reviews or unmapped_techs or checks.closed is sameas false %}
+{% set has_issues = warnings or checks.models or reviews or checks.closed is sameas false %}
 {% if checks.awaiting_import %}
 <div class="alert alert-light border mb-3" role="status">
     <strong>Awaiting import · {{ report_period }}</strong>
@@ -32,7 +32,7 @@
         {% endif %}
         {% if checks.models %}
             <section><h3>Model mapping</h3>
-                <p>These models have no matching report group. Counts include calibrations and rejections.</p>
+                <p>These models have no matching report group. Counts cover assessed staff on eligible dates.</p>
                 <div class="readiness-list">{% for model, count in checks.models %}<span>{{ model }} <b>× {{ count }}</b></span>{% endfor %}</div>
                 <a href="{{ url_for('analytics',quarter=nav_quarter,_anchor='report-coverage') }}">Review group coverage</a>
             </section>
@@ -45,13 +45,13 @@
             </section>
         {% endif %}
         {% if unmapped_techs %}
-            <section><h3>Unknown technicians</h3>
+            <section><details><summary>Unknown technicians · reference only</summary>
                 <p>These usernames are excluded from station totals.</p>
                 {% for u in unmapped_techs %}
                     <div>{{ u.username }} · {{ u.units }} {{ 'unit' if u.units==1 else 'units' }}
                     {% if can_edit %}<button type="button" class="btn btn-sm btn-link py-0" data-post-action="{{ url_for('mute_technician', username=u.username, period=selected_period) }}">Mute</button>{% endif %}</div>
                 {% endfor %}
-                <a href="{{ url_for('team') }}">Open staff roster</a>
+                <a href="{{ url_for('team') }}">Open staff roster</a></details>
             </section>
         {% endif %}
         {% if health and checks.excluded %}

@@ -1,5 +1,7 @@
 """One expiring, session-bound import preview per sign-in."""
+import gzip
 import hashlib
+import tempfile
 import io
 import json
 import logging
@@ -8,6 +10,51 @@ import re
 import time
 
 from flask import session
+
+
+def selected_sources(manifest, form, current_month):
+    available = {kind: set(info['periods']) for kind, info in manifest['metadata'].items()}
+    months = set().union(*available.values())
+    silent = form.get('silent_history') == 'yes'
+    selected = set(form.getlist('import_month'))
+    if not selected and 'choose_months' not in form and not silent:
+        selected = months  # Earlier previews imported the entire batch.
+    if not selected or not selected <= months:
+        raise ValueError('Select at least one month from this preview.')
+    if silent and max(selected) >= current_month:
+        raise ValueError('Silent updates are available only for past months.')
+    if silent or selected != months:
+        if form.getlist('mute_username') or any(
+                form.get(f'group_for_{model}') for model in manifest['models']):
+            raise ValueError('Global technician and model changes require a normal full import.')
+    return {kind: dates & selected for kind, dates in available.items() if dates & selected}, silent
+
+
+def backup_sources(conn, selected):
+    """Keep credentials and sessions out of the private source backup."""
+    database = conn.execute('PRAGMA database_list').fetchone()[2]
+    folder = Path(database).resolve().parent / 'instance' / 'import-backups'
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    sources = {'cal': [('calibrations', 'cal_')], 'att': [('attendance', '')],
+               'rej': [('rejection_logs', 'reject_'), ('quality_logs', ''),
+                       ('quality_overrides', ''), ('staff_quality_reviews', '')]}
+    with tempfile.NamedTemporaryFile(dir=folder, prefix='history-', suffix='.jsonl.gz',
+                                     delete=False) as output:
+        with gzip.open(output, 'wt', encoding='utf8') as archive:
+            for kind, periods in selected.items():
+                for period in sorted(periods):
+                    for table, prefix in sources[kind]:
+                        rows = conn.execute(f'SELECT * FROM main.{table} WHERE {prefix}year=? AND {prefix}month=?',
+                                            tuple(map(int, period.split('-'))))
+                        archive.write(json.dumps(dict(source=table, period=period)) + '\n')
+                        for row in rows:
+                            archive.write(json.dumps(dict(row)) + '\n')
+            for period in sorted(set().union(*selected.values())):
+                row = conn.execute('SELECT * FROM month_closing WHERE period=?', (period,)).fetchone()
+                archive.write(json.dumps(dict(source='month_closing', period=period)) + '\n')
+                if row:
+                    archive.write(json.dumps(dict(row)) + '\n')
+    return Path(output.name).name
 
 
 def init_previews(conn):

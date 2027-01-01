@@ -14,11 +14,37 @@
             <li>1. Select files</li>
             <li aria-current="step">2. Review periods</li><li>3. Resolve matches below</li><li>4. Confirm import</li>
         </ol>
+        <form method="POST" action="/upload/confirm" id="confirmUploadForm">
+        <input type="hidden" name="choose_months" value="yes">
+        {% set months = impacts|map(attribute='period')|unique|sort %}
         <section class="card p-3 mb-3">
             <h2 class="h5">What will change</h2>
+            <fieldset class="mb-3">
+                <legend class="fs-6 mb-1">Months to import</legend>
+                <div class="d-flex flex-wrap gap-2">
+                {% for month in months %}
+                    <label class="border rounded px-2 py-1">
+                        <input class="form-check-input me-1" type="checkbox" name="import_month" value="{{ month }}"
+                               data-past="{{ 1 if month < current_month else 0 }}" checked> {{ month }}
+                    </label>
+                {% endfor %}
+                </div>
+                <small>Each selection applies to all uploaded sources covering that month.</small>
+            </fieldset>
+            {% if months and months[0] < current_month %}
+            <div class="border rounded p-2 mb-3">
+                <label class="fw-semibold">
+                    <input type="checkbox" name="silent_history" class="form-check-input me-1" value="yes"
+                           aria-describedby="silentHelp"> Update historical records silently
+                </label>
+                <p class="small text-muted mb-0" id="silentHelp">Past months only. Current and future months will be skipped.
+                    Saves a private backup and activity entry. Keeps closed months closed and existing reviews pending.
+                    Live reports recalculate. Published files stay unchanged. No notifications or invitations.</p>
+            </div>
+            {% endif %}
             <div class="d-flex flex-wrap gap-3 small mb-2">
-                <strong>Reporting months · {{ impacts|map(attribute='period')|unique|list|length }}</strong>
-                <strong>Rows to replace · {{ '{:,}'.format(impacts|sum(attribute='existing')) }}</strong>
+                <strong>Reporting months · <span id="monthCount">{{ months|length }}</span></strong>
+                <strong>Rows to replace · <span id="replaceCount">{{ '{:,}'.format(impacts|sum(attribute='existing')) }}</span></strong>
                 {% if cal_summary and cal_summary.unmapped_techs %}
                 <a href="#unknown-technicians">Unknown technicians · {{ cal_summary.unmapped_techs|length }}</a>
                 {% endif %}
@@ -30,13 +56,13 @@
                 <a href="#attendance-review">Names outside active roster · {{ att_summary.unmatched_staff_count }}</a>
                 {% endif %}
             </div>
-            <p class="small text-warning-emphasis mb-2">Saving replaces all existing rows for each source and month below. Replacing a month can retire previous corrections.</p>
+            <p class="small text-warning-emphasis mb-2">Saving replaces entire months for the selected sources, even if the workbook is incomplete. Replacing a month can retire previous corrections.</p>
             <div class="table-responsive">
             <table class="table align-middle mb-0"><thead><tr><th>Source</th><th>Month</th><th>Existing</th><th>Incoming</th><th>Change</th><th>Review before replacing</th></tr></thead>
-            <tbody>{% for row in impacts %}<tr><td>{{ row.label }}</td><td>{{ row.period }}</td>
+            <tbody>{% for row in impacts %}<tr data-period="{{ row.period }}" data-existing="{{ row.existing }}"><td>{{ row.label }}</td><td>{{ row.period }}</td>
               <td>{{ row.existing }}</td><td>{{ row.incoming }}</td><td>{{ '%+d'|format(row.incoming-row.existing) }}</td>
               <td>{% if row.flags %}<div class="text-warning-emphasis fw-semibold">{{ row.flags|join(' · ') }}</div>
-              Review after import. Published files retain their original versions.{% endif %}
+              <span class="normal-review">Review after import. </span>Published files retain their original versions.{% endif %}
               {% if row.prior %}<div class="text-warning-emphasis fw-semibold">Identical file imported {{ row.prior|my_time }} MYT</div>{% endif %}
               {% if row.warnings %}<details><summary class="text-danger">{{ row.warnings|length }} affected item(s)</summary>
                 {% for warning in row.warnings %}<div>{{ warning }}</div>{% endfor %}</details>{% endif %}
@@ -45,9 +71,10 @@
             </div>
             <p class="small text-muted mt-2 mb-0">Counts include daily attendance entries before assessment. Duplicate checks cover successful imports recorded since this feature was introduced.</p>
         </section>
-        <form method="POST" action="/upload/confirm" id="confirmUploadForm">
             <input type="hidden" name="preview_token" value="{{ preview_token }}">
             <h2 class="h5">Review matches</h2>
+            <p class="small text-muted">These summaries cover the full workbooks.</p>
+            <p id="globalChanges" class="small fw-semibold" hidden>Global technician mutes and model assignments are disabled for partial or silent imports.</p>
             <!-- 1. CALIBRATIONS INSPECTION CARD -->
             {% if cal_summary %}
             <div class="card shadow-sm mb-4 border-0">
@@ -90,9 +117,9 @@
                     </div>
 
                     {% if cal_summary.unmapped_techs %}
-                    <div class="alert alert-warning py-2 mb-3" id="unknown-technicians" tabindex="-1">
+                    <div class="border rounded p-2 mb-3" id="unknown-technicians" tabindex="-1">
                         <div class="d-flex justify-content-between align-items-center mb-1">
-                            <strong>{{ icon('alert') }} Unknown technicians</strong>
+                            <strong>Unknown technicians · reference only</strong>
                             <a href="{{ url_for('team', view='staff') }}" target="_blank" rel="noopener" class="btn btn-outline-secondary btn-xs fw-bold">
                                 Open staff roster in a new tab
                             </a>
@@ -233,6 +260,7 @@
                 <button type="button" data-post-action="{{ url_for('upload_cancel', preview_token=preview_token) }}" class="btn btn-outline-secondary px-4 fw-bold">
                     Cancel Import
                 </button>
+                <span id="selectionStatus" class="small fw-semibold" role="status"></span>
                 <span role="status" id="mute-count" class="small fw-semibold text-warning-emphasis"></span>
                 <button type="submit" id="confirmCommitBtn" class="btn btn-success px-5 fw-bold shadow-sm">
                     Confirm & Save Import
@@ -252,14 +280,43 @@
     }
 
     const importForm = document.getElementById('confirmUploadForm');
+    const monthInputs = Array.from(importForm.querySelectorAll('[name="import_month"]'));
+    const silentMode = importForm.querySelector('[name="silent_history"]');
+    function updateSelection() {
+        const silent = Boolean(silentMode?.checked);
+        for (const input of monthInputs) {
+            input.disabled = silent && input.dataset.past !== '1';
+            if (input.disabled) input.checked = false;
+        }
+        const selected = new Set(monthInputs.filter(el => el.checked).map(el => el.value));
+        let replaced = 0;
+        for (const row of importForm.querySelectorAll('tr[data-period]')) {
+            row.hidden = !selected.has(row.dataset.period);
+            if (!row.hidden) replaced += Number(row.dataset.existing);
+        }
+        document.getElementById('monthCount').textContent = selected.size;
+        document.getElementById('replaceCount').textContent = replaced.toLocaleString('en-US');
+        const restricted = silent || selected.size !== monthInputs.length;
+        document.getElementById('globalChanges').hidden = !restricted;
+        for (const el of importForm.querySelectorAll('[name="mute_username"], [name^="group_for_"], [name^="custom_group_for_"]')) {
+            el.disabled = restricted || (el.name === 'mute_username' && !el.value);
+        }
+        for (const el of importForm.querySelectorAll('.normal-review')) el.hidden = silent;
+        document.getElementById('confirmCommitBtn').disabled = !selected.size;
+        document.getElementById('selectionStatus').textContent = selected.size
+            ? (silent ? 'Silent update' : 'Import') + ' · ' + [...selected].join(', ')
+            : 'Select at least one month';
+        updateMuteCount();
+    }
     function updateMuteCount() {
-        const count = importForm.querySelectorAll('[name="mute_username"]:checked').length;
+        const count = importForm.querySelectorAll('[name="mute_username"]:enabled:checked').length;
         document.getElementById('mute-count').textContent = count
             ? count + ' technician' + (count === 1 ? '' : 's') + ' will be muted across all months.'
             : '';
     }
-    importForm.addEventListener('change', updateMuteCount);
-    window.addEventListener('pageshow', updateMuteCount);
+    importForm.addEventListener('change', updateSelection);
+    window.addEventListener('pageshow', updateSelection);
+    updateSelection();
     importForm.addEventListener('submit', function () {
         const btn = document.getElementById('confirmCommitBtn');
         btn.disabled = true;

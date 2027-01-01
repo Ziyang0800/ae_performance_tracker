@@ -158,7 +158,9 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
         self.assertIn('Review queue · 2',html)
         self.assertIn('Also on staff roster',self.client.get('/team?view=muted').text)
         self.assertIn('This staff username is muted',self.client.get('/history?mode=engineer&target=1').text)
-        self.assertIn('Check mute',self.client.get('/data-health?period=2026-11').text)
+        health = self.client.get('/data-health?period=2026-11').text
+        self.assertIn('Check mute', health)
+        self.assertIn('Pending reviews <b>0</b>', health)
 
     def test_reuse_and_invalidate_monthly_calculations(self):
         with patch.object(self.web,'_monthly_report',wraps=self.web._monthly_report) as compute:
@@ -808,6 +810,138 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
             self.assertIn('Learner A',html)
             self.assertNotIn('Learner B',html)
             self.assertNotIn('/export_pptx?',html)
+
+    def close_november(self):
+        from datetime import date
+        with patch('monthly_review.date') as today:
+            today.today.return_value = date(2027, 1, 2)
+            html = self.client.get('/data-health?period=2026-11').text
+            form = dict(period='2026-11', status='Open', note='Reviewed by owner', action='close',
+                        sources='yes', quality='yes', exceptions='yes',
+                        digest=re.search(r'name="digest" value="([0-9a-f]+)"', html)[1])
+            self.assertEqual(self.client.post('/data-health', data=form).status_code, 302)
+
+    def history_preview(self, rejections=False):
+        from datetime import date
+        book = io.BytesIO()
+        pd.DataFrame([
+            dict(CalBy='test.ae', CalDate='2026-10-12', Category='CRD_NEW', MOS=0),
+            dict(CalBy='test.ae', CalDate='2026-10-14', **{'Failed Date':'2026-11-02'},
+                 Category='CRD_NEW', MOS=0)]).to_excel(book, index=False)
+        data = {'calibration_file': (io.BytesIO(book.getvalue()), 'past.xlsx')}
+        if rejections:
+            errors = io.BytesIO()
+            pd.DataFrame([{'CalBy':'test.ae', 'Approved/Reject Date':f'2026-{m}-02',
+                           'Status':'Approved'} for m in (10,11)]).to_excel(errors, index=False)
+            data['rejection_file'] = (io.BytesIO(errors.getvalue()), 'errors.xlsx')
+        with patch.object(self.web, 'date', wraps=date) as today:
+            today.today.return_value = date(2027, 1, 1)
+            html = self.client.post('/upload/inspect', data=data).text
+        self.assertIn('Update historical records silently', html)
+        self.assertEqual(html.count('name="import_month" value='), 2)
+        return dict(preview_token=re.search(r'name="preview_token" value="(\w+)"', html)[1],
+                    choose_months='yes', import_month='2026-11', silent_history='yes')
+
+    def historical_save(self, form, month=12):
+        from datetime import date
+        with patch.object(self.web, 'date', wraps=date) as today:
+            today.today.return_value = date(2026, month, 15)
+            return self.client.post('/upload/confirm', data=form)
+
+    def test_history_silent_selection_backup_and_closure(self):
+        import gzip
+        import json
+        self.close_november()
+        form = self.history_preview(rejections=True)
+        response = self.historical_save(form)
+        self.assertEqual(response.location, '/')
+        with self.connection() as c:
+            self.assertEqual(c.execute('SELECT cal_month, COUNT(*) FROM calibrations GROUP BY cal_month').fetchall(),
+                             [(10,4), (11,1)])
+            self.assertEqual(c.execute('SELECT month, mistakes FROM quality_logs').fetchall(), [(10,1)])
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM import_receipts').fetchone()[0], 0)
+            self.assertEqual(c.execute('SELECT period,note FROM month_closing').fetchall(),
+                             [('2026-11','Reviewed by owner')])
+            log = c.execute("SELECT period,detail FROM workspace_events WHERE subject='Silent historical update'").fetchone()
+            self.assertEqual(log[0], '2026-11')
+        backup, = Path(self.tmp.name, 'instance', 'import-backups').glob('*.gz')
+        self.assertIn(backup.name, log[1])
+        with gzip.open(backup, 'rt') as f:
+            saved = [json.loads(line) for line in f]
+        self.assertEqual([r['cal_month'] for r in saved if 'cal_month' in r], [11]*4)
+        self.assertIn('value="Closed"', self.client.get('/data-health?period=2026-11').text)
+        self.assertNotIn('Sources changed since closing', self.client.get('/?period=2026-11').text)
+        with self.connection() as c:
+            c.execute("UPDATE calibrations SET model_id='CHANGED' WHERE cal_month=11")
+        self.assertIn('Review again', self.client.get('/data-health?period=2026-11').text)
+        self.assertEqual(self.historical_save(dict(preview_token=self.inspect_cal(7), import_month='2026-11',
+                                                   silent_history='yes')).location, '/')
+        self.assertIn('Review again', self.client.get('/data-health?period=2026-11').text)
+
+    def test_history_preserves_legacy_closure_and_leaves_open_month_open(self):
+        self.close_november()
+        ctx = self.web.monthly_dashboard_context('2026-11', daily=False)
+        with self.connection() as c:
+            digest = self.web.monthly_review._legacy_check(c, ctx, self.web.dashboard_checks(ctx, ''))[1]
+            c.execute('UPDATE month_closing SET source_digest=?', (digest,))
+        form = self.history_preview()
+        form['import_month'] = ['2026-10', '2026-11']
+        self.assertEqual(self.historical_save(form).location, '/')
+        self.assertIn('value="Closed"', self.client.get('/data-health?period=2026-11').text)
+        with self.connection() as c:
+            self.assertEqual(c.execute('SELECT period FROM month_closing').fetchall(), [('2026-11',)])
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM calibrations').fetchone()[0], 2)
+
+    def test_history_failures_are_atomic(self):
+        self.close_november()
+        before = self.snapshot()
+        for changes in ({'import_month':[]}, {'import_month':'2024-09'}, {'mute_username':'foreign'}):
+            self.assertEqual(self.historical_save(dict(self.history_preview(), **changes)).location, '/upload')
+        self.assertEqual(self.historical_save(self.history_preview(), month=11).location, '/upload')
+        with patch('import_previews.backup_sources', side_effect=OSError('no space')):
+            self.assertEqual(self.historical_save(self.history_preview()).location, '/upload')
+        events = self.web.activity_log.log_event
+        def fail_after_update(conn, kind, subject, *args):
+            if subject == 'Silent historical update':
+                raise ValueError('unable to log completed verification')
+            return events(conn, kind, subject, *args)
+
+        with patch.object(self.web.activity_log, 'log_event', side_effect=fail_after_update) as log:
+            self.assertEqual(self.historical_save(self.history_preview()).location, '/upload')
+            self.assertEqual(log.call_args.args[2], 'Silent historical update')
+        self.assertEqual(before, self.snapshot())
+        with self.connection() as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM workspace_events WHERE kind='Imports'").fetchone()[0], 0)
+        self.assertIn('value="Closed"', self.client.get('/data-health?period=2026-11').text)
+
+    def test_history_only_flags_models_during_assessed_service(self):
+        with self.connection() as c:
+            c.execute("UPDATE engineers SET joined_date='2026-11-02' WHERE id=1")
+            c.execute("UPDATE calibrations SET model_id='BEFORE-JOIN'")
+            c.execute("""INSERT INTO calibrations(cal_by,cal_year,cal_month,cal_day,model_id)
+                         VALUES('test.ae',2026,11,3,'AFTER-JOIN')""")
+        for path in ('/analytics?quarter=Q1+FY%2727', '/data-health?period=2026-11', '/?period=2026-11'):
+            html = self.client.get(path).text
+            self.assertIn('AFTER-JOIN', html, path)
+            self.assertNotIn('BEFORE-JOIN', html, path)
+
+    def test_history_regular_import_and_unrelated_rows(self):
+        with self.connection() as c:
+            c.execute("UPDATE calibrations SET model_id='TRACKED'")
+            c.execute("INSERT OR REPLACE INTO model_groups(model_id,group_name) VALUES ('TRACKED','CSG')")
+        self.close_november()
+        with self.connection() as c:
+            c.execute("INSERT INTO calibrations(cal_by,cal_year,cal_month,cal_day,model_id) VALUES('other',2026,11,2,'EXT')")
+            c.execute("INSERT INTO attendance(formal_name,year,month,day) VALUES('Other',2026,11,2)")
+            c.execute("INSERT OR REPLACE INTO model_groups(model_id,group_name) VALUES ('EXT','Outside')")
+        html = self.client.get('/data-health?period=2026-11').text
+        self.assertIn('value="Closed"', html)
+        self.assertIn('Unmapped models <b>0</b>', html)
+        self.assertNotIn('Segment report exclusions', self.client.get("/analytics?quarter=Q1+FY%2727").text)
+        form = self.history_preview()
+        del form['silent_history']
+        self.assertEqual(self.historical_save(form).location, '/')
+        self.assertIn('Review again', self.client.get('/data-health?period=2026-11').text)
 
     def inspect_cal(self, day):
         stream = io.BytesIO()

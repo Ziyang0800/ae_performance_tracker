@@ -12,7 +12,7 @@ from access_control import malaysia_time
 import incentives
 from monthly_insights import comparison
 from report_cache import calculate, revision
-from reporting_policy import keep_engineers, keep_stations
+from reporting_policy import keep_engineers, keep_stations, model_review_scope
 
 
 def init_review(conn):
@@ -22,6 +22,77 @@ def init_review(conn):
 
 
 def source_check(conn, ctx, checks):
+    """Preserve earlier closures until the next reviewed import or close."""
+    closed = conn.execute('SELECT source_digest FROM month_closing WHERE period=?',
+                          (ctx['selected_period'],)).fetchone()
+    if closed and len(closed[0]) == 64:
+        counts, previous = _legacy_check(conn, ctx, checks)
+        if previous == closed[0]:
+            return counts, previous
+    counts = {}
+    return counts, assessed_digest(conn, ctx, checks, counts)
+
+
+def assessed_digest(conn, ctx, checks, counts=None):
+    """Hash assessed sources independently of generated row IDs and workbook order."""
+    y, m = ctx['rep_year'], ctx['rep_month']
+    relevant = model_review_scope(conn)
+    people = {r['engineer_id']: r['username'].strip().lower() for r in ctx['summary']}
+    users = set(people.values())
+
+    def name_key(value):
+        return ' '.join(str(value or '').replace('"', '').lower().split())
+
+    names = {name_key(r['formal_name']): people[r['engineer_id']] for r in ctx['summary']}
+    models = set()
+    digest = sha256()
+
+    def feed(data):
+        digest.update(json.dumps(data, default=str, sort_keys=True, separators=(',', ':')).encode())
+        digest.update(b'\n')
+
+    for table, prefix in [('calibrations', 'cal_'), ('attendance', ''),
+                          ('rejection_logs', 'reject_'), ('quality_logs', '')]:
+        feed(table)
+        rows = conn.execute(f'SELECT * FROM main.{table} WHERE {prefix}year=? AND {prefix}month=?', (y, m))
+        records = []
+        total = 0
+        for row in rows:
+            total += 1
+            if table == 'attendance':
+                user, day = names.get(name_key(row['formal_name'])), row['day']
+            elif table == 'quality_logs':
+                user, day = people.get(row['engineer_id']), None
+            else:
+                user = str(row['cal_by'] or '').strip().lower()
+                day = row['cal_day'] if prefix == 'cal_' else str(row['reject_date'])[8:10]
+            if user not in users or not relevant(user, y, m, day):
+                continue
+            if prefix:
+                models.add(str(row['model_id'] or '').strip().upper())
+            records.append(json.dumps([row[k] for k in row.keys() if k != 'id'], default=str))
+        if counts is not None:
+            counts[table] = total
+        feed(sorted(records))
+
+    for model, group in conn.execute('SELECT UPPER(TRIM(model_id)), group_name FROM model_groups ORDER BY 1,2'):
+        if model in models:
+            feed((model, group))
+    assessed = {eid for eid, user in people.items() if relevant(user, y, m)}
+    for batch, eid in conn.execute('SELECT id, engineer_id FROM tat_adjustment_batches WHERE period=? ORDER BY id',
+                                   (ctx['selected_period'],)):
+        if eid in assessed:
+            feed(batch)
+    feed([r for r in ctx['summary'] if r['engineer_id'] in assessed])
+    feed(sorted(checks['models']))
+    for key in ('stale', 'pending'):
+        feed([r['engineer_id'] for r in checks[key]])
+    # MECH LAB can earn a fixed award outside the standard KPI roster.
+    feed([r for r in checks['awards'] if r['engineer_id'] in assessed or r['total']])
+    return '02' + digest.hexdigest()
+
+
+def _legacy_check(conn, ctx, checks):
     """Detect changed source rows even where rounded KPI results stay the same."""
     y, m = ctx['rep_year'], ctx['rep_month']
     digest = sha256()
@@ -50,7 +121,7 @@ def source_check(conn, ctx, checks):
         feed(ctx.get(key))
     feed(checks['models'])
     feed([r['engineer_id'] for r in checks['stale']])
-    feed([r['engineer_id'] for r in checks['pending']])
+    feed([r['engineer_id'] for r in checks['awards'] if r['pending']])
     # A dated eligibility change can affect awards without changing a rounded KPI.
     feed(checks['awards'])
     return counts, digest.hexdigest()
@@ -117,7 +188,7 @@ def register(app, get_db, monthly_context, readiness, resolve_station, working_d
             can_close = bool(counts['calibrations'] and counts['attendance'] and not ctx['empty']
                              and period < date.today().strftime('%Y-%m'))
             status = 'Open' if not closed else 'Closed' if closed['source_digest']==fingerprint else 'Review again'
-            outstanding = bool(ctx['warnings'] or ctx['unmapped_techs'] or checks['models']
+            outstanding = bool(ctx['warnings'] or checks['models']
                                or checks['pending'] or checks['stale'])
             if saving:
                 action = request.form.get('action')

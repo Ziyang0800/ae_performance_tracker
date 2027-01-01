@@ -261,7 +261,8 @@ def reporting_views(conn):
     if pending:
         raise QualityReviewRequired(pending)
     conn.create_function('staff_name_key',1,lambda value:re.sub(r'\s+',' ',str(value or '').strip().replace('"','')).lower(),deterministic=True)
-    conn.executescript('''
+    # executescript commits a pending import before creating the report views.
+    views = '''
     CREATE TEMP VIEW engineers AS SELECT e.id,e.station_id,e.username,e.formal_name,e.display_name,e.shift_hours,
         e.is_active,e.track_performance,e.joined_date,
         CASE WHEN p.engineer_id IS NULL THEN e.activation_date ELSE
@@ -292,7 +293,10 @@ def reporting_views(conn):
         WHERE NOT EXISTS (SELECT 1 FROM quality_overrides x WHERE x.engineer_id=q.engineer_id AND x.year=q.year AND x.month=q.month)
         UNION ALL SELECT NULL,x.engineer_id,x.year,x.month,c.new_count FROM quality_overrides x
         JOIN report_corrections c ON c.id=x.correction_id;
-    ''')
+    '''
+    for statement in views.split(';'):
+        if statement.strip():
+            conn.execute(statement)
     return conn
 
 

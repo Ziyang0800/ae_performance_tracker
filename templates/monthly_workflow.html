@@ -1,4 +1,4 @@
-{% set flags = warnings|length + checks.models|length + checks.stale|length + unmapped_techs|length %}
+{% set flags = warnings|length + checks.models|length + checks.stale|length %}
 {% set closing = status if health else 'Closed' if checks.closed is sameas true else 'Review again' if checks.closed is sameas false else 'Open' %}
 {% set month_url = url_for('dashboard',period=selected_period,station='') %}
 {% set health_url = url_for('data_health',period=selected_period) %}

@@ -424,16 +424,17 @@ def dashboard():
 
 
 def dashboard_checks(context, station):
-    conn = get_reporting_db()
-    try:
-        groups = list(CORE_GROUPS)
-        if any(station_active(conn, r[0], context["rep_year"], context["rep_month"])
-               for r in conn.execute("SELECT id FROM stations WHERE UPPER(name) LIKE '%MEC%'")):
-            groups.append("MEC Lab")
-        return monthly_insights.readiness(conn, context, station, resolve_engineer_station,
-                                            is_working_day_status, canonicalize_group_name, groups)
-    finally:
-        conn.close()
+    with closing(get_reporting_db()) as conn:
+        return _dashboard_checks(conn, context, station)
+
+
+def _dashboard_checks(conn, context, station):
+    groups = list(CORE_GROUPS)
+    if any(station_active(conn, r[0], context["rep_year"], context["rep_month"])
+           for r in conn.execute("SELECT id FROM stations WHERE UPPER(name) LIKE '%MEC%'")):
+        groups.append("MEC Lab")
+    return monthly_insights.readiness(conn, context, station, resolve_engineer_station,
+                                        is_working_day_status, canonicalize_group_name, groups)
 
 
 def quality_percent(units, mistakes):
@@ -452,8 +453,12 @@ def monthly_dashboard_context(period=None, *, totals_only=False, daily=True):
 
 
 def _monthly_report(period, totals_only, daily):
-    conn = get_reporting_db()
-    conn.execute("BEGIN")
+    with closing(get_reporting_db()) as conn:
+        conn.execute("BEGIN")
+        return _monthly_rows(conn, period, totals_only, daily)
+
+
+def _monthly_rows(conn, period, totals_only, daily):
     query_periods = """
         SELECT DISTINCT cal_year as yr, cal_month as mo FROM main.calibrations WHERE cal_year IS NOT NULL
         UNION
@@ -565,7 +570,6 @@ def _monthly_report(period, totals_only, daily):
         eligible_staff.append(e_dict)
 
     if not eligible_staff:
-        conn.close()
         return dict(empty=True, days_info=days_info, summary=[], station_metrics={},
                                warnings=[], report_period=report_period, tat_categories=TAT_CATEGORIES,
                                available_periods=available_periods, selected_period=selected_period["val"],
@@ -594,6 +598,7 @@ def _monthly_report(period, totals_only, daily):
         df_att_all["norm_name"] = df_att_all["formal_name"].apply(normalize_str)
 
     individual_summary, warnings_list = [], []
+    review_staff = model_review_scope(conn, roster)
     station_metrics = {}
 
     for s in eligible_staff:
@@ -621,7 +626,8 @@ def _monthly_report(period, totals_only, daily):
             hrs = float(person_att["capped_hours"].sum())
         else:
             att_map, hrs = {}, 0.0
-            if not lifecycle_badge or "Resigned" not in lifecycle_badge["text"]:
+            if (not lifecycle_badge or "Resigned" not in lifecycle_badge["text"]) and review_staff(
+                    u_clean, rep_year, rep_month):
                 warnings_list.append(f"Missing Attendance Record: {fn} ({st})")
 
         raw_eff_days = (hrs / shift) if shift > 0 else 0.0
@@ -706,7 +712,6 @@ def _monthly_report(period, totals_only, daily):
     dept_avg_pi = round(sum(m["pi"] for m in sorted_station_metrics.values()) / num_stations,
                         1) if num_stations > 0 else 0.0
 
-    conn.close()
     return dict(
         empty=False, days_info=days_info, days_list=days_list, summary=individual_summary,
         station_metrics=sorted_station_metrics, warnings=warnings_list, report_period=report_period,
@@ -2786,6 +2791,7 @@ def upload_inspect():
                 f"Published: {label}" for label in labels if label in published]
         page = render_template(
             "preflight.html", preview_token=token, impacts=impacts,
+            current_month=date.today().strftime('%Y-%m'),
             cal_summary=cal_summary, att_summary=att_summary,
             rej_summary=rej_summary, unmapped_models=unmapped_models, existing_groups=existing_groups
         )
@@ -2805,6 +2811,27 @@ def upload_inspect():
         conn.close()
 
 
+def _prepare_closures(conn, periods, silent):
+    # The preview claim holds the writer lock. Readers see the last committed report.
+    preserved = []
+    for period in periods:
+        row = conn.execute('SELECT source_digest FROM month_closing WHERE period=?', (period,)).fetchone()
+        if not row or (not silent and len(row[0]) != 64):
+            continue
+        ctx = monthly_dashboard_context(period, daily=False)
+        if ctx['selected_period'] != period:
+            continue
+        checks = dashboard_checks(ctx, '')
+        if monthly_review.source_check(conn, ctx, checks)[1] != row[0]:
+            continue
+        if silent:
+            preserved.append(period)
+        else:
+            digest = monthly_review.assessed_digest(conn, ctx, checks)
+            conn.execute('UPDATE month_closing SET source_digest=? WHERE period=?', (digest, period))
+    return preserved
+
+
 @app.route("/upload/confirm", methods=["POST"])
 def upload_confirm():
     conn = get_db()
@@ -2815,6 +2842,12 @@ def upload_confirm():
         # Mutes, model mappings and selected files commit together.
         manifest = import_previews.claim(conn, token)
         streams = import_previews.verified_files(TEMP_UPLOAD_DIR, token, manifest)
+        selected, silent = import_previews.selected_sources(
+            manifest, request.form, date.today().strftime('%Y-%m'))
+        periods = sorted(set().union(*selected.values()))
+        preserved = _prepare_closures(conn, periods, silent)
+        if silent:
+            backup = import_previews.backup_sources(conn, selected)
         selected_mutes = set(request.form.getlist('mute_username'))
         if selected_mutes:
             allowed = manifest.get('metadata', {}).get('cal', {}).get('unknown_users', [])
@@ -2845,14 +2878,31 @@ def upload_confirm():
             ("rej", ingest_rejections, "Outgoing Inspection Errors"),
         ]
         for kind, importer, label in imports:
-            if kind in streams:
-                count = importer(streams[kind], conn=conn)
-                file = manifest.get('metadata', {}).get(kind, {})
-                activity_log.log_event(conn, 'Imports', label, file.get('period_label', 'Earlier preview'),
+            if kind in selected:
+                file = manifest['metadata'][kind]
+                partial = selected[kind] != set(file['periods'])
+                options = {'periods': selected[kind]} if partial else {}
+                count = importer(streams[kind], conn=conn, **options)
+                period_label = ', '.join(sorted(selected[kind])) if partial else file['period_label']
+                activity_log.log_event(conn, 'Imports', label, period_label,
                                        f"{count} records · {file.get('filename', label)}")
-                conn.execute("INSERT OR REPLACE INTO import_receipts(kind,file_hash) VALUES (?,?)",
-                             (kind,manifest['files'][kind]))
+                if not partial:
+                    conn.execute("INSERT OR REPLACE INTO import_receipts(kind,file_hash) VALUES (?,?)",
+                                 (kind,manifest['files'][kind]))
                 committed_items.append(f"{label} · {count:,} records")
+        if silent:
+            if preserved:
+                reporting_views(conn)
+                for period in preserved:
+                    ctx = _monthly_rows(conn, period, False, False)
+                    if ctx['selected_period'] != period or ctx['empty']:
+                        raise ValueError(f'Cannot verify the closed report for {period}.')
+                    checks = _dashboard_checks(conn, ctx, '')
+                    digest = monthly_review.assessed_digest(conn, ctx, checks)
+                    conn.execute('UPDATE month_closing SET source_digest=? WHERE period=?', (digest, period))
+            activity_log.log_event(conn, 'Imports', 'Silent historical update', ', '.join(periods),
+                                   f"Backup {backup} · Kept closed: {', '.join(preserved) or 'none'}")
+            committed_items.append(f"Silent update · {len(preserved)} kept closed · Backup saved")
         # Other sessions must inspect again after a replacement.
         conn.execute("UPDATE import_previews SET expires=0")
         conn.commit()
@@ -2868,7 +2918,6 @@ def upload_confirm():
         if manifest is not None:
             import_previews.cleanup(TEMP_UPLOAD_DIR, token)
 
-    periods = sorted({m for file in manifest.get('metadata',{}).values() for m in file.get('periods',[])})
     if periods:
         session.update(report_period=periods[-1],report_station='',import_links=periods[-12:])
     flash("Imported " + " · ".join(committed_items), "success")

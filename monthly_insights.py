@@ -62,11 +62,12 @@ def readiness(conn, context, station, resolve_station, working_day, canonical_gr
     year, month = context['rep_year'], context['rep_month']
     summary = context['summary']
     people = {row['engineer_id']:row for row in summary}
-    usernames = {row['username'].strip().lower() for row in summary}
+    relevant = model_review_scope(conn)
+    assessed = {eid for eid, row in people.items() if relevant(row['username'].strip().lower(), year, month)}
+    usernames = {people[eid]['username'].strip().lower() for eid in assessed}
     mapped = {str(model).strip().upper() for model, group in conn.execute('SELECT model_id,group_name FROM model_groups')
               if model and canonical_group(group) in groups}
     missing_models = Counter()
-    relevant = model_review_scope(conn)
     records = conn.execute("""SELECT LOWER(TRIM(cal_by)),UPPER(TRIM(model_id)),cal_day FROM calibrations
         WHERE cal_year=? AND cal_month=?
         UNION ALL SELECT LOWER(TRIM(cal_by)),UPPER(TRIM(model_id)),substr(reject_date,9,2) FROM rejection_logs
@@ -76,13 +77,13 @@ def readiness(conn, context, station, resolve_station, working_day, canonical_gr
             missing_models[model or '(blank Model ID)'] += 1
     # Reuse the incentives policy, including MECH LAB and no-attendance exceptions.
     awards = report(conn, year, month, summary, resolve_station, working_day)
-    pending = [r for r in awards if r['pending'] and (not station or r['station']==station)]
+    pending = [r for r in awards if r['pending'] and r['engineer_id'] in assessed and (not station or r['station']==station)]
     stale = set()
     latest, sources = adjustment_state(conn)
     for eid, cid in conn.execute('''SELECT b.engineer_id,u.calibration_id FROM tat_adjustment_units u
             JOIN tat_adjustment_batches b ON b.id=u.batch_id WHERE b.period=?''', (context['selected_period'],)):
         change = latest.get(cid)
-        if eid in people and change and change['new_mos'] is not None:
+        if eid in assessed and change and change['new_mos'] is not None:
             if cid not in sources or fingerprint(sources[cid]) != change['source_hash']:
                 stale.add(eid)
     imported = conn.execute("""SELECT EXISTS(SELECT 1 FROM main.calibrations WHERE cal_year=?1 AND cal_month=?2)

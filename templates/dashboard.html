@@ -65,7 +65,7 @@
         {% if selected_station %}<a class="small" href="{{ url_for('dashboard',period=selected_period,station='') }}">Clear</a>{% endif %}
     </div>
     <div class="d-flex align-items-center gap-2 report-actions">
-    {% set issue = warnings or checks.models or checks.pending or checks.stale or unmapped_techs or checks.closed is sameas false %}
+    {% set issue = warnings or checks.models or checks.pending or checks.stale or checks.closed is sameas false %}
     {% set readiness = 'Awaiting import' if checks.awaiting_import else ('Review needed' if can_edit else 'Review pending') if issue else 'No assessed data' if empty else 'Closed' if checks.closed else 'Ready' %}
     {% set tone = 'warn' if issue else 'ready' if readiness in ('Closed','Ready') else '' %}
     {% if can_edit %}

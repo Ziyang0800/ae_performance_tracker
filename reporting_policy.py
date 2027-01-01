@@ -155,11 +155,13 @@ def filter_period_rows(conn, frame, engineers, user_column, year_column, month_c
 
 
 def model_review_scope(conn, roster=None):
-    """Scope mapping notices only. Source records and KPI populations are unchanged."""
+    """Scope model notices and closing checks to assessed service dates. Source records and KPI populations are unchanged."""
     roster = roster or PeriodRoster(conn)
     muted = {r[0] for r in conn.execute("SELECT LOWER(TRIM(username)) FROM ignored_technicians")}
     users = {name:(eid, start, end) for eid,name,start,end in conn.execute("""
-        SELECT e.id, LOWER(TRIM(e.username)), e.activation_date, e.resigned_date
+        SELECT e.id, LOWER(TRIM(e.username)),
+               CASE WHEN e.joined_date > e.activation_date THEN e.joined_date ELSE e.activation_date END,
+               e.resigned_date
         FROM main.engineers e LEFT JOIN staff_roles r ON r.engineer_id=e.id
         WHERE COALESCE(r.role,'AE')='AE' OR EXISTS (
           SELECT 1 FROM staff_lifecycle_events v WHERE v.engineer_id=e.id

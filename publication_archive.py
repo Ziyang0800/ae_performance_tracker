@@ -29,7 +29,7 @@ def _check(period, get_db, monthly_context, checks):
             return 'Missing inputs'
         if closed:
             return 'Ready' if closed[0] == digest else 'Review again'
-        if ctx['warnings'] or ctx['unmapped_techs'] or any(findings[k] for k in ('models', 'pending', 'stale')):
+        if ctx['warnings'] or any(findings[k] for k in ('models', 'pending', 'stale')):
             return 'Review needed'
         return 'Ready'
     except QualityReviewRequired:
