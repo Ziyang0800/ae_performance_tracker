@@ -179,3 +179,42 @@
     html[data-bs-theme=dark] #tatSimModal .badge:is(.bg-success,.bg-danger) {color:#0d1117!important}
     html[data-bs-theme=dark] .tl-row:hover .tl-person {background:#263b50!important}
 }
+
+/* Reporting month and actions */
+.month-control #periodSelect {width:175px;color:var(--bs-link-color);border-color:var(--bs-primary);padding-left:12px}
+.month-control .btn {display:grid;place-items:center;width:36px}
+.report-actions {margin-left:auto;padding-left:16px;border-left:1px solid var(--workspace-border)}
+.export-scope {display:grid;gap:3px;padding:9px 13px;border-bottom:1px solid var(--workspace-border);color:var(--bs-secondary-color);font-size:.84rem}
+.export-scope strong {color:var(--workspace-ink)}
+#exportFilterNote {color:var(--bs-warning-text-emphasis)}
+.kpi-detail {display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.below-count {font-size:.8rem;font-weight:600;color:var(--bs-secondary-color)}
+.below-count.flagged,.station-flag,.overview-stations .below-goal {color:var(--bs-warning-text-emphasis)!important;background:var(--bs-warning-bg-subtle)!important}
+.below-count.flagged,.station-flag {padding:2px 6px;border-radius:5px}
+.station-flag {display:inline-flex;align-items:center;gap:4px;margin-left:8px;font-size:.8rem;font-weight:600}
+.station-flag svg {width:14px;height:14px}
+.station-attention th {box-shadow:inset 3px 0 var(--bs-warning)!important}
+.review-queue-link {display:flex;align-items:center;gap:8px;color:var(--bs-warning-text-emphasis);background:var(--bs-warning-bg-subtle);padding:10px 14px;font-weight:600;text-decoration:none;border-radius:6px}
+.review-queue-link:hover span {text-decoration:underline}
+.monthly-trend td {width:33%;text-align:right}
+.monthly-trend th:not(:first-child) {text-align:right}
+.trend-bar {display:block;margin-top:4px;height:5px;border-radius:3px;background:var(--workspace-border);overflow:hidden}
+.trend-bar::after {content:"";display:block;width:var(--value);height:100%;border-radius:3px;background:#3981cd}
+.monthly-trend td:last-child .trend-bar::after {background:#15978a}
+
+/* Month-end review */
+.monthly-workflow {display:flex;align-items:stretch;margin:0 0 12px;padding:5px;background:var(--bs-body-bg);border:1px solid var(--workspace-border);border-radius:10px}
+.monthly-workflow a {flex:1;display:grid;align-content:center;position:relative;gap:1px;padding:4px 12px;line-height:1.4;border-radius:6px;text-decoration:none}
+.monthly-workflow a:hover,.monthly-workflow a:focus-visible {background:var(--bs-tertiary-bg)}
+.monthly-workflow strong {color:var(--workspace-ink);font-size:.85rem;font-weight:600}
+.monthly-workflow span {color:var(--bs-secondary-color);font-size:.8rem}
+.monthly-workflow .attention span {color:var(--bs-warning-text-emphasis);font-weight:650}
+.monthly-workflow .done span {color:var(--bs-success-text-emphasis);font-weight:650}
+.monthly-workflow a:not(:last-child)::after {content:"";position:absolute;top:44%;right:3px;width:7px;height:7px;transform:rotate(45deg);border:solid var(--bs-secondary-color);border-width:1px 1px 0 0;opacity:.65}
+:is(#sources,#exceptions,#closing) {scroll-margin-top:calc(var(--app-header-height) + 106px)}
+.publication-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.file-status {display:grid;grid-template-columns:auto 1fr;align-items:baseline;gap:14px 24px;padding:18px 0;margin:0;border-block:1px solid var(--workspace-border)}
+.file-status dd {display:flex;align-items:baseline;flex-wrap:wrap;gap:8px;margin:0}
+.file-status dt {font-weight:600}
+#publication footer {flex-wrap:wrap}
+@media print {.monthly-workflow,.station-flag,.kpi-action {display:none}}

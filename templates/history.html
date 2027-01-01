@@ -17,6 +17,9 @@
     .badge-soft-green { background-color: #d1e7dd; color: #0f5132; font-weight: bold; border: 1px solid #badbcc; }
     .badge-soft-amber { background-color: #fff3cd; color: #664d03; font-weight: bold; border: 1px solid #ffecb5; }
     .badge-soft-red   { background-color: #f8d7da; color: #842029; font-weight: bold; border: 1px solid #f5c2c7; }
+    .history-toolbar [role="status"] {color:var(--bs-warning-text-emphasis);font-weight:600}
+    [data-profile-action][inert] {opacity:.55}
+    .history-toolbar #findProfile {min-height:36px}
 
     @media print {
         nav, .navbar, .btn, form, select, .btn-group, #rosterSearch, .nav-tabs, .fab-simulate, .modal {
@@ -49,23 +52,31 @@
  {% if mode=='engineer' and profile and profile.muted and can_edit %}
 <div class="alert alert-warning">This staff username is muted. History retains individual records. Dashboard and grouped reporting exclude this username, so incentives may need review. <a href="{{ url_for('team',view='muted') }}">Check muted technicians</a></div>
 {% endif %}
-<div class="report-page-heading"><div class="page-eyebrow">Workspace / Staff & station history</div><h1>Performance history</h1><p>Review career performance, station assignments and the months behind each result.</p></div>
+<div class="report-page-heading"><h1>Staff &amp; station history</h1></div>
 <div class="desktop-toolbar history-toolbar" aria-label="History controls">
+    <div class="d-flex flex-wrap align-items-center gap-2 w-100 small">
+        <span class="text-muted">Viewing</span>
+        <strong>{{ profile.title }}</strong>
+        <span class="text-muted">· {{ window.label }}</span>
+        <span id="profilePending" role="status" hidden></span>
+        <span id="rangePending" role="status" hidden>Apply dates to update results and enable actions.</span>
+        <button type="button" id="resetHistory" class="btn btn-sm btn-link" hidden>Reset changes</button>
+    </div>
     <form id="historySelect" method="GET" action="/history" class="d-flex align-items-center gap-3 history-selector">
         <input type="hidden" name="anchor" value="{{ window.anchor }}">
-        <select aria-label="History view" name="mode" class="form-select form-select-sm fw-bold border-secondary shadow-sm" style="width: 140px;" onchange="this.form.elements.target.disabled=true;this.form.requestSubmit()">
-            <option value="engineer" {{ 'selected' if mode == 'engineer' else '' }}>By Engineer</option>
-            <option value="station" {{ 'selected' if mode == 'station' else '' }}>By Station</option>
+        <select aria-label="History view" name="mode" class="form-select form-select-sm fw-bold" style="width: 140px;">
+            <option value="engineer" {{ 'selected' if mode == 'engineer' else '' }}>By engineer</option>
+            <option value="station" {{ 'selected' if mode == 'station' else '' }}>By station</option>
         </select>
 
         <div class="entity-picker">
-            <button type="button" class="btn btn-sm btn-light" data-step="-1" aria-label="Previous profile">{{ icon('prev') }}</button>
-            <input type="search" autocomplete="off" class="form-control form-control-sm" aria-label="Search staff or stations" placeholder="Find a profile" id="findProfile">
-            <select aria-label="Staff member or station" name="target" class="form-select form-select-sm fw-bold border-primary text-primary shadow-sm" style="width: 280px;" onchange="this.form.submit()">
+            <input type="search" autocomplete="off" class="form-control form-control-sm" aria-label="Search staff or stations" placeholder="Find {{ 'an AE' if mode=='engineer' else 'a station' }}" id="findProfile" aria-describedby="profilePending">
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-step="-1" aria-label="Previous profile">{{ icon('prev') }}</button>
+            <select aria-label="Staff member or station" name="target" class="form-select form-select-sm fw-bold border-primary text-primary" data-applied="{{ selected_target }}">
             {% if mode == 'engineer' %}
                 {% for e in entity_list %}
-                    <option value="{{ e.id }}" {{ 'selected' if e.id|string == selected_target|string else '' }}>
-                        {{ e.formal_name }} ({{ e.station_name }}) {{ '[Resigned]' if e.is_resigned else '' }}
+                    <option value="{{ e.id }}" {{ 'selected' if e.id|string == selected_target|string else '' }} {{ 'data-departed' if e.is_resigned }}>
+                        {{ e.formal_name }} ({{ e.station_name }}) {{ '[Departed]' if e.is_resigned else '' }}
                     </option>
                 {% endfor %}
             {% else %}
@@ -76,14 +87,15 @@
                 {% endfor %}
             {% endif %}
         </select>
-            <button type="button" class="btn btn-sm btn-light" data-step="1" aria-label="Next profile">{{ icon('next') }}</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" data-step="1" aria-label="Next profile">{{ icon('next') }}</button>
+            <button type="submit" class="btn btn-sm btn-primary" id="openProfile" hidden>Open profile</button>
         </div>
 
         {% if mode == 'engineer' %}
         <div class="form-check form-switch mb-0">
             <input class="form-check-input" type="checkbox" name="show_resigned" value="1" id="resignedToggle"
-                   {{ 'checked' if show_resigned else '' }} onchange="this.form.submit()">
-            <label class="form-check-label small text-secondary fw-semibold" for="resignedToggle">Show Resigned</label>
+                   {{ 'checked' if show_resigned else '' }}>
+            <label class="form-check-label small text-secondary fw-semibold" for="resignedToggle">Include departed</label>
         </div>
         {% endif %}
     </form>
@@ -102,7 +114,7 @@
         </a>
         {% endif %}
     {% endcall %}
-        {% if mode == 'engineer' and profile.id %}<button type="button" class="btn btn-primary btn-sm simulator-launch" data-bs-toggle="modal" data-bs-target="#tatSimModal">TAT simulator</button>{% endif %}
+        {% if mode == 'engineer' and profile.id %}<button type="button" class="btn btn-outline-primary btn-sm simulator-launch" data-profile-action data-bs-toggle="modal" data-bs-target="#tatSimModal">TAT simulator</button>{% endif %}
 </div>
 {% include 'history_range.html' %}
 {% set activity_rows=ledger if mode=='engineer' else station_peers_ledger %}
@@ -113,10 +125,10 @@
     <a href="#trends" data-open-panel="trends">{{ icon('chart') }} Trends</a>
     <span class="ms-auto"></span>
     {% if mode == 'engineer' and profile.id %}
-        <a href="{{ url_for('tat_adjustment_history',eid=profile.id) }}">{{ icon("calendar") }} Saved TAT adjustments</a>
-        <a href="{{ url_for('target_profile',kind='engineer',eid=profile.id) }}">{{ icon("chart") }} P.I. target history</a>
+        <a data-profile-action href="{{ url_for('tat_adjustment_history',eid=profile.id) }}">{{ icon("calendar") }} Saved TAT adjustments</a>
+        <a data-profile-action href="{{ url_for('target_profile',kind='engineer',eid=profile.id) }}">{{ icon("chart") }} P.I. target history</a>
     {% elif mode == 'station' %}
-        {% for st in entity_list if st.name == selected_target %}<a href="{{ url_for('target_profile',kind='station',eid=st.id) }}">{{ icon("chart") }} Station target history</a>{% endfor %}
+        {% for st in entity_list if st.name == selected_target %}<a data-profile-action href="{{ url_for('target_profile',kind='station',eid=st.id) }}">{{ icon("chart") }} Station target history</a>{% endfor %}
     {% endif %}
 </nav>
 
@@ -127,7 +139,7 @@
         {{ tat_rule.name }} — Shared TAT exception
         <span class="badge {{ 'bg-success' if tat_rule.enabled else 'bg-secondary' }} ms-2">{{ 'Enabled' if tat_rule.enabled else 'Disabled' }}</span>
     </summary>
-{% if can_edit %}    <form method="POST" action="{{ url_for('update_tat_exception') }}" class="card-body">
+{% if can_edit %}    <form method="POST" action="{{ url_for('update_tat_exception') }}" class="card-body" data-profile-action>
         <input type="hidden" name="token" value="{{ session.tat_rule_token }}">
         <input type="hidden" name="mode" value="{{ mode }}">
         <input type="hidden" name="target" value="{{ selected_target }}">
@@ -153,12 +165,12 @@
     <div class="d-flex justify-content-between align-items-start mb-3">
         <div>
             <h4 class="fw-bold text-dark mb-1">{{ profile.title }}</h4>
-            {% if can_edit and mode=='engineer' and profile.id %}<a class="small d-inline-block me-2 mb-2" href="{{ url_for('correction_history', eid=profile.id) }}">Correction history ↗</a>{% endif %}
+            {% if can_edit and mode=='engineer' and profile.id %}<a data-profile-action class="small d-inline-block me-2 mb-2" href="{{ url_for('correction_history', eid=profile.id) }}">Correction history ↗</a>{% endif %}
             <span class="badge bg-secondary fs-6">{{ profile.subtitle }}</span>
             {% if profile.shift %}<span class="badge bg-light text-dark border ms-1">{{ profile.shift }} Shift</span>{% endif %}
             {% if profile.joined %}<small class="text-muted ms-3">Joined: <strong>{{ profile.joined }}</strong></small>{% endif %}
             {% if profile.tenure %}<span class="badge bg-light text-primary border ms-2">Tenure: {{ profile.tenure }}</span>{% endif %}
-            {% if profile.resigned %}<span class="badge bg-danger ms-2">Resigned: {{ profile.resigned }}</span>{% endif %}
+            {% if profile.resigned %}<span class="badge bg-danger ms-2">Departed {{ profile.resigned }}</span>{% endif %}
 
             {% if profile.timeline %}
             <div class="mt-2">

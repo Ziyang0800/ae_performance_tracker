@@ -1,17 +1,19 @@
-<div class="history-range">
+<div class="history-range mt-0">
+    <span class="fw-semibold">Report period</span>
     <div class="range-picks" role="group" aria-label="History period">
-    {% for code, label in [('all','All time'),('3','Last 3M'),('6','Last 6M'),('12','Last 12M'),('fy','FY' ~ (window.fy|string)[-2:]),('prev','FY' ~ ((window.fy-1)|string)[-2:]),('custom','Custom')] %}
+    {% for code, label in [('all','All time'),('3','Last 3 months'),('6','Last 6 months'),('12','Last 12 months'),('fy','FY' ~ (window.fy|string)[-2:]),('prev','FY' ~ ((window.fy-1)|string)[-2:]),('custom','Custom')] %}
     <button type="button" data-range="{{ code }}" aria-pressed="{{ 'true' if window.span==code else 'false' }}">{{ label }}</button>
     {% endfor %}
     </div>
     <input type="hidden" form="historySelect" name="span" value="{{ window.span }}">
     <div id="customRange" {{ 'hidden' if window.span!='custom' }}>
         {% for field in ['start','end'] %}
-        <input form="historySelect" type="month" class="form-control form-control-sm" name="{{ field }}" aria-label="{{ field|title }} month" value="{{ window[field] }}" required {{ 'disabled' if window.span!='custom' }}>
+        <label for="history-{{ field }}">{{ 'From' if field=='start' else 'Through' }}</label>
+        <input form="historySelect" type="month" id="history-{{ field }}" class="form-control form-control-sm" name="{{ field }}" aria-label="{{ field|title }} month" value="{{ window[field] }}" required {{ 'disabled' if window.span!='custom' }}>
         {% endfor %}
-        <button type="submit" form="historySelect" class="btn btn-sm btn-primary">Apply</button>
+        <button type="submit" form="historySelect" class="btn btn-sm btn-primary">Apply dates</button>
     </div>
-    <span id="rangePending" role="status" hidden>Apply dates to update results and enable exports.</span>
+    <span class="text-muted">Rolling periods end {{ window.anchor }}</span>
 </div>
 <div class="period-pair">
     <div><span>Selected period</span><strong>{{ window.label }}</strong>

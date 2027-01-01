@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="report-page-heading d-flex align-items-center justify-content-between">
+    <h1>Publication centre</h1>
+    <a href="{{ url_for('published_reports') }}">Published reports →</a>
+</div>
+{% if available_periods %}
+<form class="desktop-toolbar" method="get">
+    <div class="d-flex gap-2 align-items-center">
+        {% include 'month_picker.html' %}
+        <label for="centreStation" class="eyebrow ms-3">Monthly station</label>
+        <select id="centreStation" name="station" class="form-select form-select-sm w-auto" onchange="this.form.requestSubmit()">
+            <option value="">All stations</option>
+            {% for station in station_options %}<option {{ 'selected' if station==selected_station }}>{{ station }}</option>{% endfor %}
+        </select>
+    </div>
+    <a class="btn btn-outline-primary btn-sm" href="{{ url_for('access_manage',view='publishing') }}">Manage recipients</a>
+</form>
+<p class="text-muted small">Slides include working hours. Review the version and recipients before publishing. Sharing status reflects the last recorded Drive response.</p>
+{% set dashboard = url_for('dashboard', period=selected_period, station=selected_station) %}
+{% set analytics = url_for('analytics', quarter=quarter) %}
+<div class="publication-grid">
+{% for kind, label, scope, reports, ready, href in [
+    ('Monthly', report_period, selected_station or 'All stations', monthly, has_month, dashboard),
+    ('Quarterly', quarter.replace("'", ""), 'All stations · %s of 3 months available'|format(coverage), quarterly, coverage, analytics)
+] %}
+    {% set latest = reports|first %}
+    <section class="card review-card">
+        <div class="d-flex align-items-center justify-content-between">
+            <h2>{{ kind }} · {{ label }}</h2>
+            {% if ready %}<a href="{{ href }}">View {{ 'Dashboard' if kind=='Monthly' else 'Analytics' }} →</a>{% endif %}
+        </div>
+        <p>{{ scope }}</p>
+        <dl class="file-status">
+            <dt>Publication</dt>
+            <dd>{% if latest %}<a href="{{ latest.link }}" target="_blank" rel="noopener noreferrer">Open {{ 'V' ~ latest.version if latest.version else 'published file' }} ↗</a>
+                <small class="text-muted">{{ latest.published }}</small>
+                {% else %}Not published{% endif %}</dd>
+            <dt>Sharing</dt>
+            <dd>{% if not latest %}Available after publishing
+                {% elif latest.unresolved %}<span class="review-pending">{{ latest.unresolved }} unresolved</span>
+                {% elif latest.manual %}Manual acknowledgement
+                {% elif latest.recipient_count %}{{ latest.recipient_count }} recorded · No outstanding issues
+                {% else %}No sharing records{% endif %}
+            </dd>
+        </dl>
+        <div class="d-flex align-items-center flex-wrap gap-2 mt-auto">
+            {% if ready %}
+            <a class="btn btn-primary btn-sm" href="{{ href }}#preview-slides">{{ 'Check for changes' if latest else 'Preview & publish' }}</a>
+            {% if latest %}<a class="btn btn-outline-primary btn-sm" href="{{ href }}#sharing">Review sharing</a>{% endif %}
+            {% else %}<span class="small text-muted">No assessed data for this selection.</span>{% endif %}
+            {% if ready or kind=='Monthly' %}<a class="ms-auto small" href="{{ href }}#publications">Version history</a>{% endif %}
+        </div>
+    </section>
+{% endfor %}
+</div>
+{% else %}
+<p>No reporting months available. <a href="{{ url_for('upload') }}">Import data</a></p>
+{% endif %}
+<section class="card review-card">
+    <h2>Historical publishing</h2>
+    <p>Review completed periods for the department. The archive skips existing reports and requests viewer access silently.</p>
+    <div class="d-flex gap-4"><a href="{{ url_for('publication_archive') }}">Monthly archive →</a>
+        <a href="{{ url_for('quarterly_archive') }}">Quarterly archive →</a></div>
+</section>
+{% endblock %}

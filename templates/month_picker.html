@@ -1,0 +1,14 @@
+<label class="eyebrow" for="periodSelect">Month</label>
+<div class="btn-group btn-group-sm month-control">
+    <button type="button" class="btn btn-outline-secondary" id="previousPeriod" aria-label="Previous month">{{ icon('prev') }}</button>
+    <select class="form-select form-select-sm fw-bold" id="periodSelect" aria-label="Reporting month" name="period">
+        {% for year, months in available_periods|groupby('year')|reverse %}
+        <optgroup label="Year {{ year }}">
+            {% for p in months %}
+            <option value="{{ p.val }}" {{ 'selected' if p.val == selected_period }}>{{ p.label }}</option>
+            {% endfor %}
+        </optgroup>
+        {% endfor %}
+    </select>
+    <button type="button" class="btn btn-outline-secondary" id="nextPeriod" aria-label="Next month">{{ icon('next') }}</button>
+</div>

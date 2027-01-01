@@ -69,6 +69,7 @@ def register(app, get_db, monthly_context, readiness, resolve_station, working_d
     def management():
         ctx = context(request.args.get('period') or session.get('report_period'))
         period = ctx['selected_period']
+        session.update(report_period=period, report_station='')
         with closing(get_db()) as conn:
             awards = calculate(conn, ('awards', period), lambda: [
                 dict(row, period=period) for row in incentives.report(
@@ -85,7 +86,10 @@ def register(app, get_db, monthly_context, readiness, resolve_station, working_d
             data = ctx if key==period else monthly_context(key,totals_only=True) if key in available else None
             trend.append((day.strftime('%b %y'),data if data and not data['empty'] and data['selected_period']==key else None))
             day = (day-timedelta(days=1)).replace(day=1)
+        points = [row for _, row in trend if row]
         return render_template('monthly_review.html', **ctx, health=False,
+                               max_output=max((r['dept_total_units'] for r in points), default=0),
+                               max_pi=max((r['dept_avg_pi'] for r in points), default=0),
                                trend=trend[::-1], links=links,
                                eligible=sum(not r['reason'].startswith('Not eligible') for r in awards),
                                changes=comparison(ctx, '', monthly_context),
@@ -142,7 +146,11 @@ def register(app, get_db, monthly_context, readiness, resolve_station, working_d
                                            period, note)
                 flash(label+'.' if action=='close' else 'Month reopened.', 'success')
                 return redirect(url_for('data_health', period=period))
+            session.update(report_period=period, report_station='')
+            publication = next((r for r in slide_publish.library(app.instance_path)
+                                if r['scope'] == (ctx['report_period'], '')), None)
             return render_template('monthly_review.html', health=True, **ctx, checks=checks, outstanding=outstanding,
+                                   publication=publication,
                                    counts=counts, conflicts=conflicts, can_close=can_close,
                                    status=status, closed=closed, digest=fingerprint,
                                    checked_at=malaysia_time(closed['checked_at']) if closed else None)

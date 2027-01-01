@@ -1,0 +1,22 @@
+{% set flags = warnings|length + checks.models|length + checks.stale|length + unmapped_techs|length %}
+{% set closing = status if health else 'Closed' if checks.closed is sameas true else 'Review again' if checks.closed is sameas false else 'Open' %}
+{% set month_url = url_for('dashboard',period=selected_period,station='') %}
+{% set health_url = url_for('data_health',period=selected_period) %}
+{% set centre = url_for('publication_centre',period=selected_period,station='') %}
+{% macro stage(label, href, detail, tone='') %}
+<a href="{{ href }}" data-stage="{{ label }}" class="{{ tone }}"><strong>{{ label }}</strong><span>{{ detail }}</span></a>
+{% endmacro %}
+<nav class="monthly-workflow" aria-label="Monthly workflow for {{ report_period }}">
+    {{ stage('Import',url_for('upload'),'Awaiting data' if checks.awaiting_import else 'Add files') }}
+    {{ stage('Sources',health_url ~ '#sources','Check coverage') }}
+    {{ stage('Exceptions',health_url ~ '#exceptions',('%s flagged'|format(flags)) if flags else 'Review data','attention' if flags else '') }}
+    {{ stage('KPIs',month_url,('%s assessed'|format(summary|length))) }}
+    {{ stage('Incentives',url_for('incentive_report',period=selected_period,station='',_anchor='review' if checks.pending else none),
+             ('%s pending'|format(checks.pending|length)) if checks.pending else 'View awards','attention' if checks.pending else '') }}
+    {{ stage('Closing',health_url ~ '#closing',closing,'done' if closing=='Closed' else 'attention' if closing=='Review again' else '') }}
+    {{ stage('Preview',month_url ~ '#preview-slides' if not empty else health_url,'Check slides' if not empty else 'Check data') }}
+    {{ stage('Publish',centre,('V%s published'|format(publication.version)) if publication and publication.version else 'Published' if publication else 'Open centre','done' if publication else '') }}
+    {{ stage('Sharing',month_url ~ '#sharing' if publication and not empty else centre,
+             ('%s unresolved'|format(publication.unresolved)) if publication and publication.unresolved else 'Check access' if publication else 'After publish',
+             'attention' if publication and publication.unresolved else '') }}
+</nav>

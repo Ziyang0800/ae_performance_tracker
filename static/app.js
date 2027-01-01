@@ -161,11 +161,25 @@
     const period = document.getElementById('periodSelect');
     if (period) {
         const options = [...period.querySelectorAll('option')];
-        const currentIndex = options.findIndex(option => option.value === period.value);
+        const currentIndex = options.findIndex(option => option.defaultSelected);
         const previous = document.getElementById('previousPeriod');
         const next = document.getElementById('nextPeriod');
-        if (previous) previous.disabled = currentIndex < 0 || currentIndex === options.length - 1;
-        if (next) next.disabled = currentIndex <= 0;
+        previous.disabled = currentIndex < 0 || currentIndex === options.length - 1;
+        next.disabled = currentIndex <= 0;
+        function selectMonth(index) {
+            const closing = document.querySelector('.close-checks form');
+            if (closing && (closing.querySelector('input:checked') || closing.querySelector('textarea').value.trim()) &&
+                !window.confirm('Changing month discards your unsaved closing checks and note. Continue?')) {
+                period.selectedIndex = currentIndex;
+                return;
+            }
+            period.selectedIndex = index;
+            period.form.requestSubmit();
+        }
+        previous.onclick = () => selectMonth(currentIndex + 1);
+        next.onclick = () => selectMonth(currentIndex - 1);
+        period.onchange = () => selectMonth(period.selectedIndex);
+        window.addEventListener('pageshow', () => { period.selectedIndex = currentIndex; });
     }
 })();
 
@@ -203,33 +217,117 @@
         const picker = selector.querySelector('select[name="target"]');
         const search = selector.querySelector('#findProfile');
         const original = [...picker.options];
-        const current = picker.value;
+        const current = picker.dataset.applied;
+        const open = document.getElementById('openProfile');
+        const reset = document.getElementById('resetHistory');
+        const profilePending = document.getElementById('profilePending');
+        const rangePending = document.getElementById('rangePending');
+        const custom = document.getElementById('customRange');
+        const [start,end] = custom.querySelectorAll('input');
+        const menu = document.querySelector('.history-toolbar .report-export');
+        const actions = document.querySelectorAll('[data-profile-action]');
+        const departed = document.getElementById('resignedToggle');
+        const mode = selector.elements.mode;
+        const span = selector.elements.span;
+        const appliedSpan = span.value;
+        function datesChanged() {
+            return !custom.hidden && (start.value !== start.defaultValue || end.value !== end.defaultValue);
+        }
         function refresh() {
             selector.querySelectorAll('[data-step]').forEach(button => {
                 const index = picker.selectedIndex + Number(button.dataset.step);
                 button.disabled = !picker.options[index];
             });
+            end.min = start.value;
+            const searching = !!search.value.trim();
+            const pending = searching || (!!picker.value && picker.value !== current);
+            const noMatch = searching && !picker.value;
+            search.setCustomValidity(noMatch ? 'Clear the search or choose a matching profile.' : '');
+            open.hidden = !pending;
+            open.disabled = noMatch;
+            profilePending.hidden = !pending;
+            profilePending.textContent = noMatch ? 'No matching profiles.' : 'Open a profile or press Enter to update results.';
+            rangePending.hidden = !datesChanged();
+            const dirty = pending || !rangePending.hidden;
+            reset.hidden = !dirty;
+            menu.inert = dirty;
+            menu.querySelector('button').disabled = dirty;
+            actions.forEach(action => {
+                action.inert = dirty;
+                if (action.matches('button')) action.disabled = dirty;
+            });
         }
         selector.querySelectorAll('[data-step]').forEach(btn => btn.onclick = () => {
             picker.selectedIndex += Number(btn.dataset.step);
+            refresh();
             selector.requestSubmit();
         });
-        search.oninput = () => {
+        function filterProfiles() {
             const term = search.value.trim().toLowerCase();
             const matches = original.filter(o => o.text.toLowerCase().includes(term));
             picker.replaceChildren(...matches);
-            if (matches.some(o => o.value === current)) picker.value = current;
             if (!matches.length) {
                 picker.add(new Option('No matching profiles', ''));
                 picker.options[0].disabled = true;
-            }
+            } else picker.value = matches.some(o => o.value === current) ? current : matches[0].value;
             refresh();
-        };
+        }
+        search.oninput = filterProfiles;
         search.addEventListener('keydown', event => {
             if (event.key === 'Enter') {
                 event.preventDefault();
                 if (picker.value) selector.requestSubmit();
             }
+        });
+        picker.onchange = () => {
+            refresh();
+            selector.requestSubmit();
+        };
+        function showCustom(show) {
+            custom.hidden = !show;
+            start.disabled = end.disabled = !show;
+        }
+        function restoreSelection() {
+            selector.reset();
+            span.value = appliedSpan;
+            showCustom(appliedSpan === 'custom');
+            filterProfiles();
+        }
+        reset.onclick = () => {
+            restoreSelection();
+            search.focus();
+        };
+        mode.onchange = () => {
+            search.value = '';
+            filterProfiles();
+            if (selector.reportValidity()) selector.requestSubmit();
+            else mode.value = mode.querySelector('[selected]').value;
+        };
+        if (departed) departed.onchange = () => {
+            if (selector.reportValidity()) selector.requestSubmit();
+            else departed.checked = departed.defaultChecked;
+        };
+        // A profile from the old list may be unavailable in the new view.
+        selector.addEventListener('formdata', event => {
+            const hideCurrent = departed && !departed.checked && picker.selectedOptions[0]?.hasAttribute('data-departed');
+            if (!mode.selectedOptions[0].defaultSelected || hideCurrent) event.formData.delete('target');
+        });
+        start.oninput = end.oninput = refresh;
+        document.querySelectorAll('[data-range]').forEach(button => button.onclick = () => {
+            if (!search.reportValidity()) return;
+            showCustom(button.dataset.range === 'custom');
+            if (custom.hidden) {
+                span.value = button.dataset.range;
+                selector.requestSubmit();
+            } else start.focus();
+        });
+        selector.addEventListener('submit', e => {
+            if (datesChanged() || e.submitter?.closest('#customRange')) span.value = 'custom';
+        });
+        window.addEventListener('pageshow', event => {
+            if (event.persisted) restoreSelection();
+            else if (search.value) filterProfiles();
+            else refresh();
         });
         refresh();
     }
@@ -243,31 +341,6 @@
         toggle.setAttribute('aria-expanded',String(!panel.hidden));
         if (!panel.hidden) panel.scrollIntoView({block:'nearest'});
     };
-    if (selector) {
-        const custom = document.getElementById('customRange');
-        const [start,end] = custom.querySelectorAll('input');
-        start.oninput = end.oninput = () => {
-            end.min = start.value;
-            const dirty = [start,end].some(field => field.value !== field.defaultValue);
-            document.getElementById('rangePending').hidden = !dirty;
-            const menu = document.querySelector('.history-toolbar .report-export');
-            menu.inert = dirty;
-            menu.querySelector('button').disabled = dirty;
-        };
-        start.oninput();
-        document.querySelectorAll('[data-range]').forEach(button => button.onclick = () => {
-            const span = button.dataset.range;
-            custom.hidden = span !== 'custom';
-            start.disabled = end.disabled = custom.hidden;
-            if (custom.hidden) {
-                selector.elements.span.value = span;
-                selector.requestSubmit();
-            } else start.focus();
-        });
-        selector.addEventListener('submit', e => {
-            if (e.submitter?.closest('#customRange')) selector.elements.span.value = 'custom';
-        });
-    }
     const panels = [...document.querySelectorAll('[data-panel]')];
     if (!panels.length) return;
     let chartLoad;

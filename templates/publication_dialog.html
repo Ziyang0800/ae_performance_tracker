@@ -31,6 +31,7 @@
                     <strong>Recipients</strong><a class="small" href="{{ url_for('access_manage',view='publishing') }}">Manage recipients</a>
                 </div>
                 <div id="pubPeople"></div>
+                <div id="pubSelection" class="small text-break fw-semibold mt-2" role="status"></div>
                 <p class="text-muted small mt-3 mb-0">Slides include working hours. Drive grants view access and emails new recipients. Unchecking a name leaves existing access unchanged.</p>
             </div>
         </section>
@@ -39,7 +40,7 @@
         <a id="pubArchive" class="btn btn-link btn-sm me-auto px-0" href="{{ url_for('quarterly_archive' if publication_quarter else 'publication_archive') }}" hidden>Historical publishing</a>
         <button type="button" class="btn btn-link btn-sm me-auto px-0" id="pubBack">All publications</button>
         <button type="button" class="btn btn-light btn-sm" data-close>Close</button>
-        <button type="button" class="btn btn-outline-primary btn-sm" id="pubRetry" hidden>Retry missing shares</button>
+        <button type="button" class="btn btn-outline-primary btn-sm" id="pubRetry" hidden>Select missing</button>
         <button type="button" class="btn btn-primary btn-sm" id="pubSubmit" hidden>Publish report</button>
     </footer>
 </dialog>
@@ -64,4 +65,4 @@
     @keyframes pubReveal {from {opacity:0;transform:translateY(7px)}}
 }
 </style>
-<script defer src="{{ url_for('static', filename='publication.js', v='quarter-4') }}"></script>
+<script defer src="{{ url_for('static', filename='publication.js', v='centre-1') }}"></script>

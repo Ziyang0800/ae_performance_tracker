@@ -1,11 +1,14 @@
 {% from 'person_link.html' import person_link with context %}
-<!-- CARD 3: DAILY MATRIX (STICKY FIRST COLUMN + DOUBLE-CLICK INLINE EDIT) -->
+{% from 'icons.html' import icon %}
 <div class="card shadow-sm mb-4 border-0">
-    <div class="card-header card-header-slate fw-bold d-flex justify-content-between align-items-center py-3">
-        <div>
+    <div class="card-header card-header-slate fw-bold d-flex flex-wrap justify-content-between align-items-center gap-2 py-3">
+        <div class="d-flex flex-wrap align-items-center gap-2">
             <span>Daily Output &amp; Attendance Logs</span>
             {% if show_working_hours %}<select aria-label="Daily rows" class="matrix-choice" id="matrixRows"><option value="both">Both</option><option value="output">Output only</option><option value="attendance">Attendance only</option></select>{% endif %}
-            {% if can_edit %}<small class="fw-normal ms-2" style="opacity: 0.85;">Double-click {{ 'hours or output' if show_working_hours else 'output' }} or press Enter to review. Use arrow keys to move between days.</small>{% endif %}
+            {% if can_edit %}
+            <button type="button" id="editDailyCells" class="btn btn-sm btn-outline-primary" aria-pressed="false" aria-describedby="dailyEditHelp">{{ icon('edit') }} Edit cells</button>
+            <small id="dailyEditHelp" class="fw-normal" aria-live="polite"><span id="dailyGesture">Double-click</span> a cell or press Enter to review. ← → move between days.</small>
+            {% endif %}
         </div>
         <small style="opacity: 0.9;">
             <span class="badge" style="background-color: #FF6720; color: #fff;">Weekend</span>
@@ -61,7 +64,7 @@
                             data-formal="{{ s.formal_name }}"
                             data-day="{{ d_info.day_num }}"
                             data-val="{{ att }}"
-                            {% if can_edit %}title="Double-click to edit hours" tabindex="{{ 0 if loop.first else -1 }}"{% endif %}>
+                            {% if can_edit %}title="Edit hours" tabindex="{{ 0 if loop.first else -1 }}"{% endif %}>
                             {{ att }}
                         </td>
                     {% endfor %}
@@ -82,7 +85,7 @@
                             data-formal="{{ s.formal_name }}"
                             data-day="{{ d_info.day_num }}"
                             data-val="{{ out.val or '0' }}"
-                            {% if can_edit %}title="Double-click to review source units" tabindex="{{ 0 if loop.first else -1 }}"{% endif %}>
+                            {% if can_edit %}title="Review source units" tabindex="{{ 0 if loop.first else -1 }}"{% endif %}>
                             {% if out.is_zero_work %}0{% elif out.has_val %}{{ out.val }}{% endif %}
                         </td>
                     {% endfor %}

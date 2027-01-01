@@ -55,25 +55,7 @@
 {% endif %}
 <form class="desktop-toolbar dashboard-toolbar" action="{{ url_for('dashboard') }}" method="get" aria-label="Monthly report controls">
     <div class="d-flex align-items-center gap-2 flex-wrap">
-        <label class="eyebrow" for="periodSelect">Month</label>
-        <div class="btn-group btn-group-sm shadow-sm">
-            <button type="button" class="btn btn-outline-secondary fw-bold" id="previousPeriod" onclick="stepPeriod(-1)" title="Previous Month" aria-label="Previous month">◀</button>
-            <select class="form-select form-select-sm fw-bold border-primary text-primary" id="periodSelect" aria-label="Reporting month" style="width: 175px;" name="period" onchange="this.form.submit()">
-                {% set current_year = namespace(val=0) %}
-                {% for p in available_periods %}
-                    {% if p.year != current_year.val %}
-                        {% if current_year.val != 0 %}</optgroup>{% endif %}
-                        {% set current_year.val = p.year %}
-                        <optgroup label="Year {{ p.year }}">
-                    {% endif %}
-                    <option value="{{ p.val }}" {{ 'selected' if p.val == selected_period else '' }}>
-                        {{ p.label }}
-                    </option>
-                {% endfor %}
-                {% if current_year.val != 0 %}</optgroup>{% endif %}
-            </select>
-            <button type="button" class="btn btn-outline-secondary fw-bold" id="nextPeriod" onclick="stepPeriod(1)" title="Next Month" aria-label="Next month">▶</button>
-        </div>
+        {% include 'month_picker.html' %}
 
         <label class="eyebrow ms-2" for="reportStation">Station</label>
         <select id="reportStation" class="form-select form-select-sm report-station" name="station" onchange="this.form.submit()">
@@ -82,7 +64,7 @@
         </select>
         {% if selected_station %}<a class="small" href="{{ url_for('dashboard',period=selected_period,station='') }}">Clear</a>{% endif %}
     </div>
-    <div class="d-flex align-items-center gap-2">
+    <div class="d-flex align-items-center gap-2 report-actions">
     {% set issue = warnings or checks.models or checks.pending or checks.stale or unmapped_techs or checks.closed is sameas false %}
     {% set readiness = 'Awaiting import' if checks.awaiting_import else ('Review needed' if can_edit else 'Review pending') if issue else 'No assessed data' if empty else 'Closed' if checks.closed else 'Ready' %}
     {% set tone = 'warn' if issue else 'ready' if readiness in ('Closed','Ready') else '' %}
@@ -96,6 +78,11 @@
     {% if not empty or can_edit %}
     {% call export_menu() %}
         {% if not empty %}
+        <div class="dropdown-header export-scope">
+            <strong>{{ selected_station or 'All stations' }} · {{ report_period }}</strong>
+            <span>Excel summary · {{ export_count }} {{ 'AE' if export_count==1 else 'AEs' }}</span>
+            <span id="exportFilterNote" hidden>Row filters only affect the screen.</span>
+        </div>
         <a href="{{ url_for('export_excel',period=selected_period,station=selected_station) }}" class="dropdown-item">Export Excel</a>
         {% if can_edit %}
         <a href="{{ url_for('export_pptx',period=selected_period,station=selected_station) }}" class="dropdown-item">Export Slides</a>
@@ -113,6 +100,7 @@
 {% if can_edit %}
 <div id="dashboardChecks" hidden>{% include 'readiness.html' %}</div>
 {% include 'publication_dialog.html' %}
+{% if not selected_station %}{% include 'monthly_workflow.html' %}{% endif %}
 {% endif %}
 
 {% if empty %}
@@ -143,7 +131,11 @@
                 <div>
                     <small class="kpi-label scope-help" tabindex="0" title="{{ 'Station output divided by its equivalent days.' if selected_station else 'Equal average of station P.I. values. Analytics uses grouped output divided by allocated equivalent days.' }}">{{ 'Station P.I.' if selected_station else 'Average station P.I.' }}</small>
                     <h2 class="fw-bold mb-0 text-success">{{ "%.1f"|format(dept_avg_pi) }} <small class="fs-6 kpi-unit">units / equiv. day</small></h2>
-                    {{ delta('pi') }}
+                    <div class="d-flex align-items-baseline flex-wrap gap-2">
+                        {{ delta('pi') }}
+                        {% set below_pi = summary|rejectattr('pi_met')|list|length %}
+                        <small class="below-count {{ 'flagged' if below_pi }}">{{ below_pi }} below</small>
+                    </div>
                 </div>
                 <span class="kpi-scope">{{ selected_station or "Station average" }}</span>
             </div>
@@ -154,7 +146,10 @@
     <div class="col-3"><div class="card shadow-sm border-0 p-3 headline-kpi" data-kpi="{{ 'quality' if threshold==98 else 'tat' }}">
         <small class="kpi-label">{{ title }} ≥ {{ threshold }}%</small>
         <h2 class="fw-bold mb-0">{{ assessed|selectattr(key,'ge',threshold)|list|length }} / {{ assessed|length }} <small class="fs-6 kpi-unit">AEs</small></h2>
-        <small class="text-muted">Assessed {{ title }} &middot; {{ summary|length - assessed|length }} N/A</small>
+        {% set below = assessed|selectattr(key,'lt',threshold)|list|length %}
+        <div class="kpi-detail"><small class="text-muted">Assessed {{ title }} &middot; {{ summary|length - assessed|length }} N/A</small>
+            <small class="below-count {{ 'flagged' if below }}">{{ below }} below</small>
+        </div>
     </div></div>
     {% endfor %}
 </div>
@@ -406,17 +401,6 @@
 {% endif %}
 
 <script>
-    function stepPeriod(delta) {
-        const select = document.getElementById('periodSelect');
-        const options = Array.from(select.querySelectorAll('option'));
-        const currentIndex = options.findIndex(o => o.value === select.value);
-        const newIndex = currentIndex - delta;
-        if (newIndex >= 0 && newIndex < options.length) {
-            select.value = options[newIndex].value;
-            select.form.submit();
-        }
-    }
-
     function sortTable(tableId, colIndex, isNumeric = false) {
         const table = document.getElementById(tableId);
         const tbody = table.querySelector('tbody');
@@ -441,5 +425,5 @@
     }
 
 </script>
-{% if can_edit and not empty %}<script src="{{ url_for('static', filename='corrections.js',v=2) }}" defer></script>{% endif %}
+{% if can_edit and not empty %}<script src="{{ url_for('static', filename='corrections.js',v=3) }}" defer></script>{% endif %}
 {% endblock %}

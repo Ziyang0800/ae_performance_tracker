@@ -183,6 +183,11 @@ def get_keysight_fiscal_info(year, month):
     return q, fy, f"{q} FY'{str(fy)[-2:]}"
 
 
+@app.template_filter('report_quarter')
+def report_quarter(period):
+    return get_keysight_fiscal_info(*map(int, period.split('-')))[2] if period else None
+
+
 def migrate_and_clean_database():
     conn = get_db()
     try:
@@ -411,7 +416,9 @@ def dashboard():
                                 (context['selected_period'],)).fetchone()
             if closed:
                 checks['closed'] = closed[0] == monthly_review.source_check(db,context,checks)[1]
+    export_count = sum(bool(row['total_units'] or row['total_hours']) for row in context['summary'])
     return render_template("dashboard.html", **context, station_options=stations, selected_station=station,
+                           export_count=export_count,
                            publication=published_link(context['report_period'], station),
                            changes=changes, checks=checks, import_links=session.pop('import_links',[]))
 
@@ -1553,9 +1560,8 @@ def analytics():
 
     valid_keys = {q["key"] for q in available_quarters}
     req_quarter = request.args.get("quarter")
-    if not req_quarter and session.get("report_period"):
-        q, fy, _ = get_keysight_fiscal_info(*map(int, session["report_period"].split("-")))
-        req_quarter = f"{q} FY'{str(fy)[-2:]}"
+    if not req_quarter:
+        req_quarter = report_quarter(session.get("report_period"))
     selected_quarter = req_quarter if (req_quarter and req_quarter in valid_keys) else available_quarters[0]["key"]
 
     try:
@@ -1569,8 +1575,14 @@ def analytics():
     today = date.today()
     _, current_fy, current_quarter = get_keysight_fiscal_info(today.year, today.month)
     active_period = selected_quarter in (current_quarter, f"FULL_FY_{current_fy}")
+    months = [f'{y:04d}-{m:02d}' for y, m in comparison['months']]
+    # Keep an existing month within the fiscal selection when linking back to monthly reports.
+    linked_month = session.get('report_period')
+    if months and linked_month not in months:
+        linked_month = max(months)
     return render_template(
         "analytics.html", has_data=True, active_period=active_period, lab_pi_target=pi_benchmark, comparison=comparison, timeline_json=json.dumps(timeline),
+        linked_month=linked_month, unavailable_quarter=req_quarter if req_quarter not in valid_keys else None,
         publication=published_link(selected_quarter.replace("'", "")),
         available_quarters=available_quarters, selected_quarter=selected_quarter,
         quarterly_group_data=group_data, overall_row=overall, unmapped_models_in_quarter=unmapped,
@@ -1954,6 +1966,37 @@ def export_pptx():
                      mimetype="application/vnd.openxmlformats-officedocument.presentationml.presentation")
 
 
+@app.get('/publications')
+def publication_centre():
+    if g.access_user['role'] != 'owner':
+        abort(403)
+    period = request.args.get('period') or session.get('report_period')
+    ctx = monthly_dashboard_context(period, daily=False)
+    selected = ctx['selected_period']
+    if period and period != selected:
+        abort(400, 'This reporting month has no source records.')
+    stations = list(ctx['station_metrics'])
+    station = request.args.get('station', session.get('report_station', ''))
+    reports = slide_publish.library(app.instance_path)
+    for item in reports:
+        if item['month'] == ctx['report_period'] and item['station'] and item['station'] not in stations:
+            stations.append(item['station'])
+    quarter = get_keysight_fiscal_info(ctx['rep_year'], ctx['rep_month'])[2]
+    with closing(get_db()) as db:
+        if station and station not in stations:
+            if not db.execute('SELECT 1 FROM stations WHERE name=?', (station,)).fetchone():
+                abort(400, 'Choose a valid station.')
+            stations.append(station)
+        months = {(y,m) for y,m in db.execute('SELECT DISTINCT cal_year,cal_month FROM calibrations')}
+    coverage = sum(pair in months for pair in quarter_months_for_key(quarter))
+    monthly = [r for r in reports if r['scope'] == (ctx['report_period'], station)]
+    quarterly = [r for r in reports if r['scope'] == (quarter.replace("'", ""), '')]
+    session.update(report_period=selected, report_station=station)
+    return render_template('publication_centre.html', **ctx, selected_station=station, station_options=stations,
+                           monthly=monthly, quarterly=quarterly, quarter=quarter, coverage=coverage,
+                           has_month=station in ctx['station_metrics'] if station else not ctx['empty'])
+
+
 @app.get('/reports/published')
 def published_reports():
     quarterly = request.args.get('view') == 'quarterly'
@@ -1965,7 +2008,7 @@ def published_reports():
 
 
 def published_link(month, station=''):
-    if not g.get('access_user') or g.access_user['role']!='manager':
+    if not g.get('access_user'):
         return None
     return next((r for r in slide_publish.library(app.instance_path)
                  if r['month']==month and r['station']==station), None)
@@ -2634,8 +2677,8 @@ def upload_inspect():
 
             matched_units, muted_units, muted_count, unmapped_units = 0, 0, 0, 0
             matched_users, unmapped_techs = set(), []
-            for user, cnt in df_cal[cal_by_col].astype(str).str.strip().value_counts().to_dict().items():
-                u_clean = user.lower()
+            usernames = df_cal[cal_by_col].astype(str).str.strip().str.lower()
+            for u_clean, cnt in usernames.value_counts().to_dict().items():
                 if u_clean in muted_usernames:
                     muted_units += cnt
                     muted_count += 1
@@ -2644,7 +2687,7 @@ def upload_inspect():
                     matched_users.add(u_clean)
                 else:
                     unmapped_units += cnt
-                    unmapped_techs.append({"username": user, "units": cnt})
+                    unmapped_techs.append({"username": u_clean, "units": cnt})
 
             mapped_db_models = {r[0].upper() for r in
                                 conn.execute("SELECT UPPER(model_id) FROM model_groups").fetchall()}
@@ -2750,6 +2793,8 @@ def upload_inspect():
         metadata = {kind: {k:summaries[kind][k] for k in ('filename','period_label')} for kind in kinds}
         for kind in kinds:
             metadata[kind]['periods'] = sorted(counts[kind])
+        if cal_summary:
+            metadata['cal']['unknown_users'] = [row['username'] for row in cal_summary['unmapped_techs']]
         import_previews.remember(conn, TEMP_UPLOAD_DIR, token, kinds, unmapped_models, metadata)
         return page
     except Exception as e:
@@ -2767,9 +2812,21 @@ def upload_confirm():
     manifest = None
     committed_items = []
     try:
-        # Model mappings and every selected file must succeed together.
+        # Mutes, model mappings and selected files commit together.
         manifest = import_previews.claim(conn, token)
         streams = import_previews.verified_files(TEMP_UPLOAD_DIR, token, manifest)
+        selected_mutes = set(request.form.getlist('mute_username'))
+        if selected_mutes:
+            allowed = manifest.get('metadata', {}).get('cal', {}).get('unknown_users', [])
+            if not selected_mutes.issubset(allowed) or '' in selected_mutes:
+                raise ValueError('Technician selection does not match this preview.')
+            roster = {clean_username(row[0]) for row in conn.execute('SELECT username FROM engineers')}
+            if selected_mutes & roster:
+                raise ValueError('A selected technician now has a staff profile. Check the roster before importing.')
+            muted = {clean_username(row[0]) for row in conn.execute('SELECT username FROM ignored_technicians')}
+            conn.executemany('INSERT INTO ignored_technicians (username) VALUES (?)',
+                             [(user,) for user in sorted(selected_mutes - muted)])
+            committed_items.append(f'Technicians muted across all months · {len(selected_mutes)}')
         assigned_models = request.form.getlist("new_model_id")
         if not set(assigned_models).issubset(manifest["models"]):
             raise ValueError("Model selection does not match this preview.")

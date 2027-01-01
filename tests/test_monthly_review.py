@@ -57,8 +57,14 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
         with patch.object(self.web.app,'instance_path',self.tmp.name), patch.object(drive,'_request',side_effect=AssertionError):
             with drive.store(self.tmp.name) as db, db:
                 db.execute('INSERT INTO reports VALUES (?,?,0)',('old',json.dumps(state)))
+            centre = self.client.get('/publications?period=2026-11').text
+            self.assertIn('Open V2', centre)
+            self.assertIn('Quarterly · Q1 FY27', centre)
+            self.assertIn('#sharing', centre)
+            self.assertNotIn('private@example.test', centre)
             with self.connection() as conn:
                 conn.execute("UPDATE access_users SET role='manager' WHERE username='test.owner'")
+            self.assertEqual(self.client.get('/publications').status_code,403)
             for path in ('/?period=2026-11','/reports/published?fy=2027'):
                 html=self.client.get(path).text
                 self.assertIn(state['link'],html)
@@ -753,6 +759,17 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
             self.assertIn('aria-keyshortcuts="Control+k Meta+k"', html, path)
             self.assertIn('id="backToTop"', html, path)
 
+    def test_review_navigation_uses_applied_month_across_fiscal_year(self):
+        self.client.get('/?period=2026-11&station=PNA')
+        overview = self.client.get('/management?period=2026-10').text
+        self.assertIn('href="/?period=2026-10&amp;station=">Dashboard</a>',overview)
+        self.assertIn('Department output',self.client.get('/').text)
+        health = self.client.get('/data-health?period=2026-10').text
+        self.assertIn('quarter=Q4+FY&#39;26#report-coverage',health)
+        self.assertIn('href="/publications?period=2026-10&amp;station="',health)
+        self.assertIn('href="/?period=2026-11&amp;station=">Dashboard</a>',
+                      self.client.get('/analytics?quarter=Q1+FY%2727').text)
+
     def test_scope_uses_historical_station_and_persists_to_other_reports(self):
         with self.connection() as conn:
             conn.execute("INSERT INTO engineers(id,formal_name,username,station_id,shift_hours,activation_date) VALUES(2,'Another AE','another',?,8,'2026-10-01')",(self.station_b,))
@@ -850,6 +867,28 @@ class MonthlyReviewTests(test_regressions.RegressionTests):
         response = self.client.post('/upload/inspect',data={'rejection_file':(stream,'rej.xlsx')})
         self.assertEqual(response.status_code,200)
         self.assertIn('October 2026, November 2026',response.text)
+
+    def test_mutes_belong_to_the_reviewed_import_and_commit_with_it(self):
+        book = io.BytesIO()
+        pd.DataFrame([dict(CalBy='External.AE',CalDate='2026-11-02',Category='CRD_NEW',MOS=1)]).to_excel(book,index=False)
+        def preview():
+            html = self.client.post('/upload/inspect',data={
+                'calibration_file':(io.BytesIO(book.getvalue()),'cal.xlsx')}).text
+            self.assertIn('name="mute_username" value="external.ae"',html)
+            return re.search(r'name="preview_token" value="(\w+)"',html)[1]
+
+        before = self.snapshot()
+        self.client.post('/upload/cancel?preview_token='+preview())
+        self.client.post('/upload/confirm',data={'preview_token':preview(),'mute_username':'not.in.preview'})
+        with patch.object(self.web,'ingest_calibrations',side_effect=ValueError('failed')):
+            self.client.post('/upload/confirm',data={'preview_token':preview(),'mute_username':'external.ae'})
+        self.assertEqual(self.snapshot(),before)
+        with self.connection() as conn:
+            self.assertEqual(conn.execute('SELECT username FROM ignored_technicians').fetchall(),[])
+        result = self.client.post('/upload/confirm',data={'preview_token':preview(),'mute_username':'external.ae'})
+        self.assertEqual(result.location,'/')
+        with self.connection() as conn:
+            self.assertEqual(conn.execute('SELECT username FROM ignored_technicians').fetchall(),[('external.ae',)])
 
     def test_preview_is_bound_to_session_and_expires(self):
         token = self.inspect_cal(6)

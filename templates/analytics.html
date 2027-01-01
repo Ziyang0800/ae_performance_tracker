@@ -35,14 +35,17 @@
     .slider-container {
         display: flex;
         align-items: center;
+        flex-wrap: wrap;
         gap: 12px;
-        padding: 6px 14px;
-        background: #f8f9fa;
-        border-radius: 20px;
-        border: 1px solid #ced4da;
+        padding: 10px 14px;
+        background: var(--bs-tertiary-bg);
+        border-radius: 7px;
+        border: 1px solid var(--workspace-border);
+        border-left: 4px solid var(--bs-primary);
+        font-size: .875rem;
     }
     .custom-range-slider {
-        flex-grow: 1;
+        flex: 1 1 180px;
         cursor: pointer;
     }
 
@@ -61,7 +64,10 @@
     }
 </style>
 
-<div class="report-page-heading"><div class="page-eyebrow">Workspace / Analysis</div><h1>Analytics & trends</h1><p>Compare fiscal-period results, then explore the patterns behind them.</p></div>
+<div class="report-page-heading"><h1>Analytics &amp; trends</h1></div>
+{% if unavailable_quarter %}
+<div class="alert alert-warning" role="status">No calibration records for {{ unavailable_quarter.replace("'", "") }}. Showing {{ selected_quarter.replace("'", "") }}. Exports use the displayed period.</div>
+{% endif %}
 
 {% if not has_data %}
 <div class="alert alert-info shadow-sm p-4 text-center">
@@ -70,19 +76,14 @@
 </div>
 {% else %}
 
-    <div class="desktop-toolbar mb-4" aria-label="Fiscal report controls">
-        <div>
-            <h5 class="fw-bold text-dark mb-0">Segment performance</h5>
-            <small class="text-muted">Group results follow this fiscal period. Trend charts have their own time window.</small>
-        </div>
-
-        <div class="d-flex align-items-center gap-2">
-            <label for="quarterSelect" class="small fw-bold text-muted text-nowrap">Fiscal period</label>
+    <div class="desktop-toolbar flex-wrap" aria-label="Fiscal report controls">
+        <div class="d-flex align-items-center gap-1">
+            <label for="quarterSelect" class="eyebrow me-2">Fiscal period for reports &amp; exports</label>
             {% set fiscal=selected_quarter.startswith('FULL_FY_') %}
             {% set choices=available_quarters|map(attribute='key')|list %}
             {% set series=[] %}{% for key in choices if key.startswith('FULL_FY_')==fiscal %}{% set _=series.append(key) %}{% endfor %}
             {% set index=series.index(selected_quarter) %}
-            <button type="button" class="btn btn-light btn-sm" aria-label="Previous fiscal period" {{ 'disabled' if index+1>=series|length }} onclick="quarterSelect.value=this.value;quarterSelect.onchange()" value="{{ series[index+1] if index+1<series|length }}">‹</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" aria-label="Previous fiscal period" {{ 'disabled' if index+1>=series|length }} onclick="quarterSelect.value=this.value;quarterSelect.onchange()" value="{{ series[index+1] if index+1<series|length }}">{{ icon('prev') }}</button>
             <select id="quarterSelect" class="form-select form-select-sm fw-bold border-primary text-primary shadow-sm" style="width: 270px;" onchange="location.href='/analytics?quarter=' + encodeURIComponent(this.value) + location.hash;">
                 {% for q in available_quarters %}
                 <option value="{{ q.key }}" {{ 'selected' if q.key == selected_quarter else '' }}>
@@ -90,7 +91,9 @@
                 </option>
                 {% endfor %}
             </select>
-            <button type="button" class="btn btn-light btn-sm" aria-label="Next fiscal period" {{ 'disabled' if not index }} onclick="quarterSelect.value=this.value;quarterSelect.onchange()" value="{{ series[index-1] if index }}">›</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" aria-label="Next fiscal period" {{ 'disabled' if not index }} onclick="quarterSelect.value=this.value;quarterSelect.onchange()" value="{{ series[index-1] if index }}">{{ icon('next') }}</button>
+        </div>
+        <div class="d-flex align-items-center flex-wrap gap-2 ms-auto">
         {% set publish_quarter = can_edit and selected_quarter and not selected_quarter.startswith('FULL_FY_') %}
         {% if publish_quarter %}<button type="button" id="publicationStatus" class="btn btn-sm btn-light" hidden></button>{% elif not can_edit and selected_quarter and not fiscal %}{% include 'published_link.html' %}{% endif %}
         {% call export_menu() %}
@@ -322,10 +325,20 @@
 </section>
 <section data-panel="performance-trends">
 <!-- 1. COMPACT 4-PANEL PERFORMANCE CHART (SPOTFIRE STYLE) -->
-<div class="section-heading"><div><span class="page-eyebrow">Historical activity</span><h2>Trends over time</h2><p>Use the chart window below to explore months independently of the fiscal-period report.</p></div></div>
+<div class="slider-container mb-3" role="group" aria-label="Trend chart controls">
+    <label for="windowSizeSelect" class="fw-semibold">Chart window</label>
+    <select class="form-select form-select-sm fw-semibold w-auto" aria-label="Months visible in trend charts" id="windowSizeSelect">
+        {% for size in [6,12,18,24] %}<option value="{{ size }}">{{ size }} months</option>{% endfor %}
+        <option value="fy">Latest FY</option>
+        <option value="all" selected>All months</option>
+    </select>
+    <strong id="sliderWindowLabel" role="status"></strong>
+    <input type="range" class="form-range custom-range-slider" aria-label="Trend chart start month" id="timelineSlider" min="0" max="10" value="0" disabled>
+    <span class="text-muted">Charts only · Exports use the fiscal period above.</span>
+</div>
 <div class="card shadow-sm p-3 bg-white border-0 mb-4">
     <div class="d-flex justify-content-between align-items-center mb-2">
-        <h6 class="fw-bold text-dark mb-0">AE Category Performance Trends (Volume & MOS %)</h6>
+        <h2 class="h6 fw-bold text-dark mb-0">Volume and MOS by category</h2>
         <div class="d-flex gap-3 align-items-center">
             <span class="small fw-bold" style="color: #4a89dc;">■ Volume</span>
             <span class="small fw-bold" style="color: #e74c3c;">● MOS (%)</span>
@@ -333,12 +346,12 @@
     </div>
 
     <div class="d-flex align-items-center gap-2 mb-2">
-        <label for="trendCategory">Focus</label>
+        <label for="trendCategory" class="small fw-semibold">Category</label>
         <select id="trendCategory" class="form-select form-select-sm w-auto">
             <option value="">All categories</option>
             {% for category in four_panel_data %}<option>{{ category }}</option>{% endfor %}
         </select>
-        <small class="text-muted">Choose one category to expand its chart.</small>
+        <small class="text-muted">Averages cover all months with activity in each category.</small>
     </div>
     <div class="panel-card shadow-sm mb-2 overflow-hidden">
         {% for cat_key, pdata in four_panel_data.items() %}
@@ -368,22 +381,6 @@
         </div>
     </div>
 
-    <div class="d-flex justify-content-center mt-2">
-        <div class="slider-container" style="width: 80%;">
-            <small class="text-muted fw-bold text-nowrap" id="sliderWindowLabel">Focus Window: All Months</small>
-            <input type="range" class="form-range custom-range-slider" aria-label="Trend chart start month" id="timelineSlider" min="0" max="10" value="0">
-            <select class="form-select form-select-sm border-0 bg-transparent fw-bold text-primary" style="width: 140px;" aria-label="Months visible in trend charts" id="windowSizeSelect">
-                <option value="6">Last 6 months</option><option value="12">Show 12 Months</option>
-                <option value="18">Show 18 Months</option>
-                <option value="24">Last 24 months</option>
-                <option value="fy">Latest FY</option>
-                <option value="all" selected>Show All</option>
-            </select>
-        </div>
-    </div>
-    <div class="text-center mt-1">
-        <small class="text-muted" style="font-size: 0.72rem;">CalDate (Month) — Drag slider to scroll through historical time periods</small>
-    </div>
 </div>
 
 <!-- 2. MIDDLE EXECUTIVE TREND CHARTS -->
@@ -700,23 +697,21 @@
         let startIndex = 0, endIndex = totalPeriods;
 
         if (!totalPeriods) return;
+        slider.disabled = true;
         if (mode === 'fy') {
-            slider.disabled = true;
             const fy = rawTimeline[totalPeriods-1].fiscal_year;
             startIndex = rawTimeline.findIndex(m => m.fiscal_year === fy);
-            windowLabel.innerText = rawTimeline[startIndex].label + ' - ' + rawTimeline[totalPeriods-1].label;
-        } else if (mode === 'all') {
-            slider.disabled = true;
-            startIndex = 0; endIndex = totalPeriods;
-            windowLabel.innerText = `Focus Window: All (${totalPeriods} Months)`;
-        } else {
-            slider.disabled = false;
+        } else if (mode !== 'all') {
             const windowSize = parseInt(mode);
+            slider.disabled = windowSize >= totalPeriods;
             slider.max = Math.max(0, totalPeriods - windowSize);
             startIndex = parseInt(slider.value);
             endIndex = Math.min(totalPeriods, startIndex + windowSize);
-            windowLabel.innerText = `Focus: ${rawTimeline[startIndex].label} — ${rawTimeline[endIndex - 1].label}`;
         }
+        const first = rawTimeline[startIndex].label;
+        const last = rawTimeline[endIndex - 1].label;
+        windowLabel.textContent = first === last ? first : first + ' – ' + last;
+        slider.setAttribute('aria-valuetext', first);
 
         Object.keys(chartInstances).forEach(catKey => {
             const chart = chartInstances[catKey];

@@ -401,7 +401,10 @@ def library(instance):
         except (ValueError, IndexError):
             continue
         manual = any(e['status']=='Verified manually' for e in record['recipients'])
-        items.append(dict(fy=fy, order=order, manual=manual, scope=(record["month"], record["station"]), **{k:record[k] for k in
+        unresolved = sum(e['status'] in ('Failed', 'Pending', 'Unconfirmed', 'No direct access')
+                         for e in record['recipients'])
+        items.append(dict(fy=fy, order=order, manual=manual, unresolved=unresolved,
+                          recipient_count=len(record['recipients']), scope=(record["month"], record["station"]), **{k:record[k] for k in
                           ('month','station','quarterly','version','published','link')}))
     return sorted(items, key=lambda item: (item['order'], item['version'] or 0), reverse=True)
 

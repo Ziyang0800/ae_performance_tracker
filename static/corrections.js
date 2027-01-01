@@ -100,6 +100,7 @@
         summary.textContent = hours ? '' : 'Checking source records…';
         save.disabled = !hours;
         save.textContent = hours ? 'Save attendance' : 'Save correction';
+        modal.addEventListener('hidden.bs.modal', () => cell.focus({preventScroll: true}), {once: true});
         bootstrap.Modal.getOrCreateInstance(modal).show();
         if (hours) {
             ['8', '10', '12', 'AL', 'MC', 'PH', 'NW'].forEach(value => preset(value));
@@ -128,8 +129,22 @@
         if (!input.hidden) input.select();
         else list.querySelector('input')?.focus();
     });
-    document.addEventListener('dblclick', event => {
-        if (event.target.matches('.editable-cell')) openEditor(event.target);
+    // The daily table and its controls arrive after the dashboard loads.
+    const daily = document.querySelector('[data-panel="daily"]');
+    daily.addEventListener('click', event => {
+        const toggle = byId('editDailyCells');
+        if (event.target.closest('#editDailyCells')) {
+            const enabled = toggle.classList.toggle('active');
+            toggle.setAttribute('aria-pressed', String(enabled));
+            byId('dailyGesture').textContent = enabled ? 'Click' : 'Double-click';
+        } else if (toggle?.classList.contains('active') && event.target.matches('.editable-cell')) {
+            openEditor(event.target);
+        }
+    });
+    daily.addEventListener('dblclick', event => {
+        if (event.target.matches('.editable-cell') && !byId('editDailyCells').classList.contains('active')) {
+            openEditor(event.target);
+        }
     });
     document.addEventListener('keydown', event => {
         const cell = event.target;

@@ -104,6 +104,7 @@
     if (!filter) return;
     const daily = document.querySelector('[data-panel="daily"]');
     const reset = document.getElementById('resetRows');
+    const exportNote = document.getElementById('exportFilterNote');
     const tabs = document.querySelector('.dashboard-tabs');
     let below = '';
     const empty = document.createElement('p');
@@ -199,10 +200,11 @@
 
         });
         reset.hidden = !below && !term;
+        exportNote.hidden = reset.hidden;
         reset.textContent = below ? (below==='pi' ? 'Below P.I. target' : below==='quality' ? 'Quality < 98%' : 'TAT < 90%') + ' \u00b7 Reset filter' : 'Reset filter';
         const count = location.hash==='#daily' ? pairs.filter(({person}) => person.textContent.toLowerCase().includes(term)).length :
             document.querySelectorAll('#piSummaryTable tbody tr[data-below]:not([hidden])').length;
-        if (!reset.hidden) reset.textContent = count + ' matching AEs - ' + reset.textContent;
+        if (!reset.hidden) reset.textContent = count + (count === 1 ? ' matching AE · ' : ' matching AEs · ') + reset.textContent;
         empty.hidden = reset.hidden || count > 0;
         empty.textContent = below ? 'No matching AEs below target.' : 'No matching AEs.';
         for (const {hours, output, person} of pairs) {

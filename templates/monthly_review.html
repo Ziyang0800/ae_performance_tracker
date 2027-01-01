@@ -2,23 +2,23 @@
 {% block content %}
 <div class="report-page-heading d-flex justify-content-between align-items-center">
     <h1>{{ 'Data health & monthly closing' if health else 'Management overview' }}</h1>
-    <div class="d-flex gap-2 align-items-center">
-        <a class="btn btn-outline-primary btn-sm" href="{{ url_for('dashboard',period=selected_period,station='') }}">Detailed dashboard</a>
+</div>
+{% if available_periods %}
+<div class="desktop-toolbar review-toolbar">
+    <form class="d-flex gap-2 align-items-center" method="get">{% include 'month_picker.html' %}</form>
+    <div class="d-flex gap-2">
         {% if can_edit and not health %}<a class="btn btn-outline-primary btn-sm" href="{{ url_for('data_health',period=selected_period) }}">Data health</a>{% endif %}
-        <form class="d-flex gap-2" method="get">
-            <select class="form-select form-select-sm" name="period" aria-label="Reporting month">
-                {% for p in available_periods %}<option value="{{ p.val }}" {{ 'selected' if p.val==selected_period }}>{{ p.label }}</option>{% endfor %}
-            </select>
-            <button class="btn btn-sm btn-primary">Show</button>
-        </form>
+        <a class="btn btn-primary btn-sm" href="{{ url_for('dashboard',period=selected_period,station='') }}">Detailed dashboard</a>
     </div>
 </div>
+{% endif %}
 {% if not available_periods %}
 <p class="alert alert-light">No reporting months available yet.</p>
 {% elif health %}
+{% include 'monthly_workflow.html' %}
 <div class="row g-3">
     <div class="col-lg-8">
-        <section class="card review-card">
+        <section class="card review-card" id="sources">
             <div class="d-flex justify-content-between align-items-center"><h2>Source records · {{ report_period }}</h2><a href="{{ url_for('upload') }}">Import data</a></div>
             <div class="review-totals">
                 {% for name,key in [('Calibrations','calibrations'),('Attendance entries','attendance'),('Rejections','rejection_logs'),('Quality records','quality_logs')] %}
@@ -27,7 +27,7 @@
             <p>Counts show records on file. Verify that each source covers the entire month, including months with zero rejections.</p>
         </section>
         {% set selected_station='' %}
-        {% include 'readiness.html' %}
+        <div id="exceptions">{% include 'readiness.html' %}</div>
         <section class="card review-card">
             <h2>Muted usernames on the staff roster · {{ conflicts|length }}</h2>
             <p>All periods, including departed staff. A mute applies across reporting months. Check the assignment before changing it.</p>
@@ -40,7 +40,7 @@
         </section>
     </div>
     <div class="col-lg-4">
-        <section class="card review-card close-checks">
+        <section class="card review-card close-checks" id="closing">
             <div class="d-flex justify-content-between align-items-center"><h2>{{ report_period }}</h2>
             <span class="{{ 'check-status' if status=='Closed' and not outstanding else 'review-pending' }}">{{ 'Closed with outstanding items' if status=='Closed' and outstanding else status }}</span></div>
             {% if closed %}
@@ -89,27 +89,33 @@
         {% set results=summary|rejectattr(key,'none')|list %}
         <div>{{ label }} &ge; {{ goal }}%<strong>{{ results|selectattr(key,'ge',goal)|list|length }} / {{ results|length }}</strong>AEs assessed</div>
         {% endfor %}
-        <div>Confirmed components<strong>RM {{ '{:,}'.format(confirmed) }}</strong>{{ eligible }} eligible &middot; <a href="{{ url_for('incentive_report',period=selected_period,station='',_anchor='review') }}">{{ pending }} {{ 'entry' if pending==1 else 'entries' }} pending review</a></div>
+        <div>Confirmed components<strong>RM {{ '{:,}'.format(confirmed) }}</strong>{{ eligible }} eligible</div>
     </div>
-    <div class="d-flex flex-wrap gap-3 mt-2">
+    {% if pending %}<a class="review-queue-link" href="{{ url_for('incentive_report',period=selected_period,station='',_anchor='review') }}">{{ icon('alert') }} {{ pending }} incentive {{ 'entry' if pending==1 else 'entries' }} pending review <span class="ms-auto">Review incentives →</span></a>{% endif %}
+    {% if links|select|list %}<div class="d-flex flex-wrap gap-3 mt-2">
     {% for r in links if r %}<a href="{{ r.link }}" target="_blank" rel="noopener noreferrer">{{ r.month }} slides &middot; {{ 'V' ~ r.version if r.version else 'Open' }} &#8599;</a>{% endfor %}
-    </div>
+    </div>{% endif %}
 </section>
 <div class="management-grid">
 <section class="card review-card">
     <h2>Station performance</h2>
-    <p>Quality and TAT show the number of AEs meeting the threshold out of those with a result. Select a station to review its dashboard.</p>
+    <p>Review flags indicate a missed station target or AEs below a P.I., quality or TAT threshold. Select a station to see details.</p>
     <table class="table align-middle overview-stations">
         <thead><tr><th>Station</th><th>AEs</th><th>Output</th><th>P.I. target</th><th>Actual P.I.</th><th>Quality ≥98%</th><th>TAT ≥90%</th></tr></thead>
         <tbody>
         {% for name,st in station_metrics.items() %}
         {% set members=summary|selectattr('station','equalto',name)|list %}
-        <tr><th><a href="{{ url_for('dashboard',period=selected_period,station=name) }}">{{ name }}</a></th>
+        {% set quality_below=members|rejectattr('quality_pct','none')|selectattr('quality_pct','lt',98)|list|length %}
+        {% set tat_below=members|rejectattr('overall_tat_val','none')|selectattr('overall_tat_val','lt',90)|list|length %}
+        {% set pi_below=members|rejectattr('pi_met')|list|length %}
+        {% set attention=not st.pi_met or quality_below or tat_below or pi_below %}
+        <tr class="{{ 'station-attention' if attention }}"><th><a href="{{ url_for('dashboard',period=selected_period,station=name) }}">{{ name }}</a>
+            {% if attention %}<span class="station-flag">{{ icon('alert') }} {{ '%s below P.I.'|format(pi_below) if pi_below else 'Review' }}</span>{% endif %}</th>
         <td>{{ st.headcount }}</td><td>{{ st.units }}</td><td>{{ st.target_pi }}</td>
         <td><span class="{{ 'check-status' if st.pi_met else 'review-pending' }}">{{ st.pi }} · {{ 'Met' if st.pi_met else 'Below' }}</span></td>
         {% for key,goal in [('quality_pct',98),('overall_tat_val',90)] %}
         {% set assessed=members|rejectattr(key,'none')|list %}
-        <td>{% if assessed %}{{ assessed|selectattr(key,'ge',goal)|list|length }} / {{ assessed|length }}{% else %}N/A{% endif %}</td>
+        <td class="{{ 'below-goal' if assessed|selectattr(key,'lt',goal)|list }}">{% if assessed %}{{ assessed|selectattr(key,'ge',goal)|list|length }} / {{ assessed|length }}{% else %}N/A{% endif %}</td>
         {% endfor %}</tr>{% else %}<tr><td colspan="7">No assessed results.</td></tr>{% endfor %}
         </tbody>
     </table>
@@ -117,10 +123,13 @@
 </section>
 <section class="card review-card">
     <h2>Last six months</h2>
-    <table class="table align-middle">
+    <table class="table align-middle monthly-trend">
         <thead><tr><th>Month</th><th>Output</th><th>Avg P.I.</th></tr></thead>
         <tbody>{% for label,row in trend %}
-        <tr><th>{{ label }}</th>{% if row %}<td>{{ '{:,}'.format(row.dept_total_units) }}</td><td>{{ '%.1f'|format(row.dept_avg_pi) }}</td>{% else %}<td colspan="2">No results</td>{% endif %}</tr>
+        <tr><th>{{ label }}</th>{% if row %}
+            <td>{{ '{:,}'.format(row.dept_total_units) }}<span class="trend-bar" aria-hidden="true" style="--value:{{ 100*row.dept_total_units/max_output if max_output else 0 }}%"></span></td>
+            <td>{{ '%.1f'|format(row.dept_avg_pi) }}<span class="trend-bar" aria-hidden="true" style="--value:{{ 100*row.dept_avg_pi/max_pi if max_pi else 0 }}%"></span></td>
+            {% else %}<td colspan="2">No results</td>{% endif %}</tr>
         {% endfor %}</tbody>
     </table>
 </section>

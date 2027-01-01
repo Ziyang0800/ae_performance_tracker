@@ -10,6 +10,7 @@
     let busy = false, ready = false;
     const failed = row => ['Failed', 'Pending', 'Unconfirmed', 'No direct access'].includes(row.status);
     const missing = report => report.recipients.filter(failed);
+    const latestReport = () => reports.find(r => r.month === cfg.month && (r.station || '') === (cfg.station || ''));
     const label = report => report.version ? 'V' + report.version : 'Earlier report';
     const describe = report => [report.month, report.station || 'All stations', label(report)].join(' · ');
 
@@ -55,8 +56,9 @@
     function updateStatus() {
         current = reports.find(r => r.key === preview?.key);
         if (!publish) return;
-        const latest = reports.find(r => r.month === cfg.month && (r.station || '') === (cfg.station || ''));
+        const latest = latestReport();
         el('publicationActions')?.remove();
+        el('sharingStatus')?.remove();
         status.onclick = () => ready && !reports.some(r => !r.filename) ? openPublish() : el('publicationHistory').click();
         status.title = 'Check publication';
         if (latest?.link) {
@@ -74,18 +76,31 @@
                 menu.append(button);
             }
             actions.append(toggle,menu);
-            status.after(actions);
+            const issues = missing(latest).length;
+            const manual = latest.recipients.some(r => r.status === 'Verified manually');
+            const sharing = node('button', issues ? 'Sharing · ' + issues + ' unresolved' :
+                manual ? 'Sharing · Manual' : latest.recipients.length ? 'Sharing · Recorded' : 'Sharing · No records',
+                'report-chip' + (issues ? ' warn' : ''));
+            sharing.id = 'sharingStatus';
+            sharing.type = 'button';
+            sharing.title = 'Review recorded access and sharing';
+            sharing.onclick = () => detail(latest);
+            status.after(sharing, actions);
+            const workflow = document.querySelector('.monthly-workflow');
+            if (workflow) {
+                workflow.querySelector('[data-stage="Publish"] span').textContent = label(latest) + ' published';
+                const access = workflow.querySelector('[data-stage="Sharing"]');
+                access.href = '#sharing';
+                access.classList.toggle('attention', issues > 0);
+                access.querySelector('span').textContent = issues ? issues + ' unresolved' : 'Check access';
+            }
             status.title = 'Open ' + label(latest) + ' in Google Drive (includes hours)';
             status.onclick = () => window.open(latest.link,'_blank','noopener,noreferrer');
         }
-        if (!preview && latest) {
-            const problem = missing(latest).length;
-            setStatus((problem ? 'Check sharing' : 'Published') + ' \u00b7 ' + label(latest), problem ? 'warn' : 'ok');
-        } else if (current && current === latest) {
-            const problem = missing(current).length;
-            setStatus((problem ? 'Sharing incomplete' : 'Published') + ' · ' + label(current), problem ? 'warn' : 'ok');
-        } else if (preview && reports.some(r => r.filename === preview.filename)) {
-            setStatus('Changed \u00b7 ' + label(latest || reports.find(r => r.filename === preview.filename)), 'warn');
+        if (latest && (!preview || current === latest)) {
+            setStatus('Published · ' + label(latest), 'ok');
+        } else if (preview && latest) {
+            setStatus('Changed · ' + label(latest), 'warn');
         } else if (reports.some(r => !r.filename)) {
             setStatus('Check publication history', 'warn');
         } else setStatus('Not published');
@@ -194,7 +209,7 @@
             check.className = 'form-check-input m-0';
             check.value = person.email;
             check.checked = !report && Boolean(person.selected);
-            check.onchange = () => submit.disabled = !people.querySelector(':checked');
+            check.onchange = updateSelection;
             item.append(check, node('strong', person.name), node('span', person.email, 'text-muted ms-auto text-break'));
             people.append(item);
         }
@@ -204,9 +219,21 @@
             ? 'Archived slides include working hours. Sharing grants viewer access without a Drive invitation.'
             : 'Slides include working hours. Drive grants view access and emails new recipients. Unchecking a name leaves existing access unchanged.';
         submit.hidden = !available.length || el('pubChoices').hidden;
-        submit.textContent = report ? 'Share with selected' : 'Publish V' + version;
-        submit.disabled = !people.querySelector(':checked');
-        retry.hidden = !available.some(c => pending.has(c.email));
+        function updateSelection() {
+            const selected = Array.from(people.querySelectorAll(':checked'), input => input.value);
+            submit.disabled = !selected.length;
+            submit.textContent = (report ? 'Share with selected' : 'Publish V' + version) + ' (' + selected.length + ')';
+            el('pubSelection').textContent = selected.length ? 'Selected · ' + selected.join(', ') : '';
+        }
+        const unresolved = available.filter(c => pending.has(c.email));
+        retry.hidden = !unresolved.length || el('pubChoices').hidden;
+        retry.textContent = 'Select missing (' + unresolved.length + ')';
+        retry.onclick = () => {
+            for (const check of people.querySelectorAll('input')) check.checked = pending.has(check.value);
+            updateSelection();
+            el('pubSelection').scrollIntoView({block:'center'});
+        };
+        updateSelection();
         if (result) notice(result.message, result.partial ? 'warning' : 'success');
         else if (!report && version > 1) notice(changeReason() + ' This will create a new version and preserve all previous files.');
     }
@@ -222,10 +249,9 @@
         } catch (error) { notice(error.message, 'danger'); }
     }
 
-    async function send(isRetry, verify = false) {
+    async function send(verify = false) {
         if (busy) return;
-        const selected = isRetry ? contacts.filter(c => missing(active).some(r => r.email === c.email)).map(c => c.email)
-                                 : Array.from(el('pubPeople').querySelectorAll(':checked'), input => input.value);
+        const selected = Array.from(el('pubPeople').querySelectorAll(':checked'), input => input.value);
         if (!selected.length && !verify) return;
         const data = new URLSearchParams(active ? {key: active.key} : {...scope, expected: preview.key});
         selected.forEach(address => data.append('recipient', address));
@@ -274,9 +300,8 @@
         try { await navigator.clipboard.writeText(active.link); el('pubCopy').textContent = 'Copied'; }
         catch { notice('Copy the link from Open in Drive.', 'warning'); }
     };
-    el('pubVerify').onclick = () => send(false, true);
-    submit.onclick = () => send(false);
-    retry.onclick = () => send(true);
+    el('pubVerify').onclick = () => send(true);
+    submit.onclick = () => send();
     el('pubBack').onclick = list;
     el('publicationHistory').onclick = async () => {
         show(quarterly ? 'Quarterly publication history' : 'Publication history', true);
@@ -285,14 +310,24 @@
         try { await refresh(); if (dialog.open) list(); }
         catch (error) { notice(error.message, 'danger'); }
     };
-    const showHistory = () => {
-        if (location.hash === '#publications' && !dialog.open) el('publicationHistory').click();
+    const showAction = () => {
+        if (dialog.open) return;
+        if (location.hash === '#publications') el('publicationHistory').click();
+        if (!ready) return;
+        if (location.hash === '#preview-slides') openPublish();
+        if (location.hash === '#sharing') {
+            const latest = latestReport();
+            if (latest) detail(latest);
+            else el('publicationHistory').click();
+        }
     };
     dialog.addEventListener('close', () => {
-        if (location.hash === '#publications') history.replaceState(null, '', location.pathname + location.search);
+        if (['#publications','#preview-slides','#sharing'].includes(location.hash)) {
+            history.replaceState(null, '', location.pathname + location.search);
+        }
     });
-    window.addEventListener('hashchange', showHistory);
-    showHistory();
+    window.addEventListener('hashchange', showAction);
+    showAction();
     if (publish) {
         publish.disabled = true;
         publish.onclick = openPublish;
@@ -302,7 +337,14 @@
                 await refresh();
                 ready = true;
                 updateStatus();
-            } catch { setStatus('Check publication history', 'warn'); }
+                if (location.hash !== '#publications') showAction();
+            } catch (error) {
+                setStatus('Check publication history', 'warn');
+                if (['#preview-slides','#sharing'].includes(location.hash)) {
+                    show(publishTitle);
+                    notice(error.message, 'danger');
+                }
+            }
             finally { publish.disabled = !ready; }
         })();
     }

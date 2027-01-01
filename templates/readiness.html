@@ -34,7 +34,7 @@
             <section><h3>Model mapping</h3>
                 <p>These models have no matching report group. Counts include calibrations and rejections.</p>
                 <div class="readiness-list">{% for model, count in checks.models %}<span>{{ model }} <b>× {{ count }}</b></span>{% endfor %}</div>
-                <a href="{{ url_for('analytics',_anchor='report-coverage') }}">Review group coverage</a>
+                <a href="{{ url_for('analytics',quarter=nav_quarter,_anchor='report-coverage') }}">Review group coverage</a>
             </section>
         {% endif %}
         {% if reviews %}

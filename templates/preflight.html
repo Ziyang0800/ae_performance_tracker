@@ -4,8 +4,8 @@
     <div class="col-12">
         <div class="d-flex justify-content-between align-items-center mb-3 page-toolbar">
             <div>
-                <div class="page-eyebrow">Workspace / Data imports</div><h1 class="report-title">Review import</h1>
-                <small class="text-muted">Review the detected periods and matching issues before saving your files.</small>
+                <h1 class="report-title">Review import</h1>
+                <small class="text-muted">This preview expires after one hour or when you inspect another batch.</small>
             </div>
             <span class="badge bg-warning text-dark px-3 py-2 fs-6">Pending Confirmation</span>
         </div>
@@ -14,32 +14,45 @@
             <li>1. Select files</li>
             <li aria-current="step">2. Review periods</li><li>3. Resolve matches below</li><li>4. Confirm import</li>
         </ol>
-        <div class="alert alert-warning py-2 small mb-4" role="note">
-            <strong>Replacement notice:</strong> Saving will replace existing records for every month present in the selected files. Check the months below. Replacing a month can retire previous corrections. This preview expires after one hour or when you inspect another batch.
-        </div>
-
-        <section class="card p-3 mb-4">
+        <section class="card p-3 mb-3">
             <h2 class="h5">What will change</h2>
-            <p class="small text-muted">Source rows before assessment. Counts include daily attendance entries. Duplicate checks cover successful imports recorded since this feature was introduced.</p>
+            <div class="d-flex flex-wrap gap-3 small mb-2">
+                <strong>Reporting months · {{ impacts|map(attribute='period')|unique|list|length }}</strong>
+                <strong>Rows to replace · {{ '{:,}'.format(impacts|sum(attribute='existing')) }}</strong>
+                {% if cal_summary and cal_summary.unmapped_techs %}
+                <a href="#unknown-technicians">Unknown technicians · {{ cal_summary.unmapped_techs|length }}</a>
+                {% endif %}
+                {% if unmapped_models %}<a href="#unmapped-models">Unassigned models · {{ unmapped_models|length }}</a>{% endif %}
+                {% if att_summary and att_summary.missing_roster_names %}
+                <a href="#missing-attendance">Staff missing from attendance · {{ att_summary.missing_roster_names|length }}</a>
+                {% endif %}
+                {% if att_summary and att_summary.unmatched_staff_count %}
+                <a href="#attendance-review">Names outside active roster · {{ att_summary.unmatched_staff_count }}</a>
+                {% endif %}
+            </div>
+            <p class="small text-warning-emphasis mb-2">Saving replaces all existing rows for each source and month below. Replacing a month can retire previous corrections.</p>
+            <div class="table-responsive">
             <table class="table align-middle mb-0"><thead><tr><th>Source</th><th>Month</th><th>Existing</th><th>Incoming</th><th>Change</th><th>Review before replacing</th></tr></thead>
             <tbody>{% for row in impacts %}<tr><td>{{ row.label }}</td><td>{{ row.period }}</td>
               <td>{{ row.existing }}</td><td>{{ row.incoming }}</td><td>{{ '%+d'|format(row.incoming-row.existing) }}</td>
               <td>{% if row.flags %}<div class="text-warning-emphasis fw-semibold">{{ row.flags|join(' · ') }}</div>
-              Review after import. Existing published files stay unchanged.{% endif %}
+              Review after import. Published files retain their original versions.{% endif %}
               {% if row.prior %}<div class="text-warning-emphasis fw-semibold">Identical file imported {{ row.prior|my_time }} MYT</div>{% endif %}
               {% if row.warnings %}<details><summary class="text-danger">{{ row.warnings|length }} affected item(s)</summary>
                 {% for warning in row.warnings %}<div>{{ warning }}</div>{% endfor %}</details>{% endif %}
-              {% if not row.warnings and not row.prior %}{{ 'Replace month' if row.existing else 'New records' }}{% endif %}</td>
+              {% if not row.warnings and not row.prior and not row.flags %}{{ 'Replace month' if row.existing else 'New records' }}{% endif %}</td>
             </tr>{% endfor %}</tbody></table>
+            </div>
+            <p class="small text-muted mt-2 mb-0">Counts include daily attendance entries before assessment. Duplicate checks cover successful imports recorded since this feature was introduced.</p>
         </section>
         <form method="POST" action="/upload/confirm" id="confirmUploadForm">
             <input type="hidden" name="preview_token" value="{{ preview_token }}">
-            <div class="import-review-heading"><h2>Review & resolve</h2><p>Check each detected period and resolve the matching issues shown below. Then confirm the import.</p></div>
+            <h2 class="h5">Review matches</h2>
             <!-- 1. CALIBRATIONS INSPECTION CARD -->
             {% if cal_summary %}
             <div class="card shadow-sm mb-4 border-0">
                 <div class="card-header bg-dark text-white fw-bold d-flex justify-content-between align-items-center py-2">
-                    <span>1. Calibration File Inspection: {{ cal_summary.filename }}</span>
+                    <span>Calibrations · {{ cal_summary.filename }}</span>
                     <span class="badge bg-primary">{{ cal_summary.period_label }}</span>
                 </div>
                 <div class="card-body bg-white p-3">
@@ -77,22 +90,20 @@
                     </div>
 
                     {% if cal_summary.unmapped_techs %}
-                    <div class="alert alert-danger py-2 mb-3">
+                    <div class="alert alert-warning py-2 mb-3" id="unknown-technicians" tabindex="-1">
                         <div class="d-flex justify-content-between align-items-center mb-1">
-                            <strong>{{ icon('alert') }} Unmapped Technicians Detected:</strong>
-                            <a href="/team" target="_blank" class="btn btn-outline-danger btn-xs fw-bold">
-                                + Open Team Roster (New Tab)
+                            <strong>{{ icon('alert') }} Unknown technicians</strong>
+                            <a href="{{ url_for('team', view='staff') }}" target="_blank" rel="noopener" class="btn btn-outline-secondary btn-xs fw-bold">
+                                Open staff roster in a new tab
                             </a>
                         </div>
-                        <p class="small mb-2">These users are not in your active team roster and are not muted. Review the roster or mute status before saving. Their units may be excluded from performance summaries.</p>
+                        <p class="small mb-2" id="mute-scope">Check the roster for missing staff. Select only FTE or untracked technicians to mute. <strong>Confirming the import applies these mutes across all reporting months.</strong> You can undo them in Team &gt; Muted technicians.</p>
                         <div class="d-flex flex-wrap gap-2">
                             {% for u in cal_summary.unmapped_techs %}
-                            <span class="badge bg-white text-dark border p-2">
-                                <code>{{ u.username }}</code> ({{ u.units }} units)
-                                <button type="button" data-post-action="/mute_technician?username={{ u.username | urlencode }}&redirect=preflight" class="btn btn-outline-secondary btn-xs py-0 ms-2" title="Permanently mute (FTE/untracked)">
-                                    {{ icon('settings') }} Mute
-                                </button>
-                            </span>
+                            <label class="d-flex align-items-center gap-2 bg-white border rounded p-2 small">
+                                <input type="checkbox" class="form-check-input m-0" name="mute_username" value="{{ u.username }}" aria-describedby="mute-scope" {{ 'disabled' if not u.username }}>
+                                Mute <strong>{{ u.username or 'Blank username' }}</strong> ({{ u.units }} unit{{ 's' if u.units != 1 }})
+                            </label>
                             {% endfor %}
                         </div>
                     </div>
@@ -103,9 +114,9 @@
                     {% endif %}
 
                     {% if unmapped_models %}
-                    <div class="alert alert-warning py-2 mb-0">
-                        <strong>{{ icon('edit') }} {{ unmapped_models|length }} Unmapped Model ID(s) Detected (Option B Segment Groups):</strong>
-                        <p class="small mb-2">Assign segment groups below so these models are included in Quarterly P.I. reports immediately after commit.</p>
+                    <div class="alert alert-warning py-2 mb-0" id="unmapped-models" tabindex="-1">
+                        <strong>{{ icon('edit') }} Unassigned models · {{ unmapped_models|length }}</strong>
+                        <p class="small mb-2">Assign a segment group to include each model in grouped quarterly results.</p>
                         <div class="table-responsive bg-white rounded border" style="max-height: 240px; overflow-y: auto;">
                             <table class="table table-sm table-bordered align-middle mb-0" style="font-size: 0.82rem;">
                                 <thead class="table-light sticky-top">
@@ -116,18 +127,17 @@
                                 </thead>
                                 <tbody>
                                     {% for m in unmapped_models %}
-                                    <input type="hidden" name="new_model_id" value="{{ m }}">
                                     <tr>
-                                        <td class="fw-bold font-monospace">{{ m }}</td>
+                                        <td class="fw-bold font-monospace"><input type="hidden" name="new_model_id" value="{{ m }}">{{ m }}</td>
                                         <td>
-                                            <select name="group_for_{{ m }}" class="form-select form-select-sm" onchange="toggleCustomGroup(this, 'custom_{{ loop.index }}')">
+                                            <select name="group_for_{{ m }}" aria-label="Segment group for {{ m }}" class="form-select form-select-sm" onchange="toggleCustomGroup(this, 'custom_{{ loop.index }}')">
                                                 <option value="">-- Skip / Assign Later --</option>
                                                 {% for grp in existing_groups %}
                                                 <option value="{{ grp }}">{{ grp }}</option>
                                                 {% endfor %}
                                                 <option value="__NEW__">+ Custom Group...</option>
                                             </select>
-                                            <input type="text" name="custom_group_for_{{ m }}" id="custom_{{ loop.index }}" class="form-control form-control-sm mt-1 d-none" placeholder="Enter group name">
+                                            <input type="text" name="custom_group_for_{{ m }}" aria-label="Custom group for {{ m }}" id="custom_{{ loop.index }}" class="form-control form-control-sm mt-1 d-none" placeholder="Enter group name">
                                         </td>
                                     </tr>
                                     {% endfor %}
@@ -142,9 +152,9 @@
 
             <!-- 2. ATTENDANCE INSPECTION CARD -->
             {% if att_summary %}
-            <div class="card shadow-sm mb-4 border-0">
+            <div class="card shadow-sm mb-4 border-0" id="attendance-review" tabindex="-1">
                 <div class="card-header bg-dark text-white fw-bold d-flex justify-content-between align-items-center py-2">
-                    <span>2. Attendance File Inspection: {{ att_summary.filename }}</span>
+                    <span>Attendance · {{ att_summary.filename }}</span>
                     <span class="badge bg-primary">{{ att_summary.period_label }}</span>
                 </div>
                 <div class="card-body bg-white p-3">
@@ -173,7 +183,7 @@
                     </div>
 
                     {% if att_summary.missing_roster_names %}
-                    <div class="alert alert-warning py-2 mb-0 small">
+                    <div class="alert alert-warning py-2 mb-0 small" id="missing-attendance" tabindex="-1">
                         <strong>{{ icon('alert') }} Active Roster Members Missing from Attendance Sheet:</strong>
                         <ul class="mb-0">
                             {% for name in att_summary.missing_roster_names %}
@@ -194,7 +204,7 @@
             {% if rej_summary %}
             <div class="card shadow-sm mb-4 border-0">
                 <div class="card-header bg-danger text-white fw-bold d-flex justify-content-between align-items-center py-2">
-                    <span>3. Outgoing Inspection File: {{ rej_summary.filename }}</span>
+                    <span>Outgoing inspection · {{ rej_summary.filename }}</span>
                     <span class="badge bg-white text-danger fw-bold">{{ rej_summary.period_label }}</span>
                 </div>
                 <div class="card-body bg-white p-3">
@@ -223,6 +233,7 @@
                 <button type="button" data-post-action="{{ url_for('upload_cancel', preview_token=preview_token) }}" class="btn btn-outline-secondary px-4 fw-bold">
                     Cancel Import
                 </button>
+                <span role="status" id="mute-count" class="small fw-semibold text-warning-emphasis"></span>
                 <button type="submit" id="confirmCommitBtn" class="btn btn-success px-5 fw-bold shadow-sm">
                     Confirm & Save Import
                 </button>
@@ -240,7 +251,16 @@
         }
     }
 
-    document.getElementById('confirmUploadForm').addEventListener('submit', function () {
+    const importForm = document.getElementById('confirmUploadForm');
+    function updateMuteCount() {
+        const count = importForm.querySelectorAll('[name="mute_username"]:checked').length;
+        document.getElementById('mute-count').textContent = count
+            ? count + ' technician' + (count === 1 ? '' : 's') + ' will be muted across all months.'
+            : '';
+    }
+    importForm.addEventListener('change', updateMuteCount);
+    window.addEventListener('pageshow', updateMuteCount);
+    importForm.addEventListener('submit', function () {
         const btn = document.getElementById('confirmCommitBtn');
         btn.disabled = true;
         btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Saving import...';
